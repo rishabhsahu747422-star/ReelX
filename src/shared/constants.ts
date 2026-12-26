@@ -3,9 +3,9 @@ export const APP_INFO = {
   subtitle: 'Desktop Video Editor',
   version: '0.1.0',
   phase: 'Phase 1',
-  currentMilestone: 'M1',
-  currentMilestoneTitle: 'Desktop Application Shell',
-  nextMilestone: 'M2 — Home and Projects',
+  currentMilestone: 'M8',
+  currentMilestoneTitle: 'Stabilization & Release Readiness',
+  nextMilestone: 'Phase 2 (not started)',
   srsVersion: '1.0'
 } as const
 
@@ -15,13 +15,19 @@ export const SUPPORTED_MEDIA_EXTENSIONS = {
   image: ['.png', '.jpg', '.jpeg', '.webp']
 } as const
 
-export const MILESTONE_STATUS = [
-  { id: 'M1', label: 'Desktop shell', status: 'active' as const },
-  { id: 'M2', label: 'Home & projects', status: 'planned' as const },
-  { id: 'M3', label: 'Media bin & FFprobe', status: 'planned' as const },
-  { id: 'M4', label: 'Source preview', status: 'planned' as const },
-  { id: 'M5', label: 'Timeline core', status: 'planned' as const },
-  { id: 'M6', label: 'Timeline playback', status: 'planned' as const },
-  { id: 'M7', label: 'FFmpeg export', status: 'planned' as const },
-  { id: 'M8', label: 'Stabilization & QA', status: 'planned' as const }
-] as const
+export type MilestoneState = 'done' | 'active' | 'planned'
+
+export const MILESTONE_STATUS: readonly {
+  readonly id: string
+  readonly label: string
+  readonly status: MilestoneState
+}[] = [
+  { id: 'M1', label: 'Desktop shell', status: 'done' },
+  { id: 'M2', label: 'Home & projects', status: 'done' },
+  { id: 'M3', label: 'Media bin & FFprobe', status: 'done' },
+  { id: 'M4', label: 'Source preview', status: 'done' },
+  { id: 'M5', label: 'Timeline core', status: 'done' },
+  { id: 'M6', label: 'Timeline playback', status: 'done' },
+  { id: 'M7', label: 'FFmpeg export', status: 'done' },
+  { id: 'M8', label: 'Stabilization & QA', status: 'done' }
+]

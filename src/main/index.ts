@@ -1,8 +1,33 @@
-import { app, BrowserWindow, session } from 'electron'
+import path from 'node:path'
+import { app, BrowserWindow, protocol, session } from 'electron'
 import { registerIpcHandlers } from './ipc'
-import { createMainWindow } from './window'
+import { createMainWindow, forceCloseWindow } from './window'
 import { buildContentSecurityPolicy } from './services/security'
+import { RecentProjectsStore } from './services/recentProjectsStore'
+import { ProjectService } from './services/projectService'
+import { ThumbnailService } from './services/thumbnailService'
+import { ExportService } from './services/exportService'
+import {
+  MediaStreamRegistry,
+  PREVIEW_PROTOCOL_SCHEME,
+  handlePreviewMediaRequest
+} from './services/mediaProtocol'
 import { logger } from './services/logger'
+
+// Register the custom streaming scheme BEFORE app.whenReady().
+// bypassCSP remains false so Content Security Policy still strictly governs access.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: PREVIEW_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      bypassCSP: false
+    }
+  }
+])
 
 // Keep only one primary desktop instance open at a time.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -11,6 +36,8 @@ if (!gotSingleInstanceLock) {
   app.quit()
 } else {
   let primaryWindow: BrowserWindow | null = null
+  const mediaStreamRegistry = new MediaStreamRegistry()
+  const exportService = new ExportService()
 
   app.on('second-instance', () => {
     if (!primaryWindow || primaryWindow.isDestroyed()) return
@@ -26,12 +53,22 @@ if (!gotSingleInstanceLock) {
     })
   })
 
+  app.on('will-quit', () => {
+    exportService.dispose()
+    mediaStreamRegistry.clearAllTokens()
+  })
+
   void app.whenReady().then(() => {
     const devServerUrl = process.env['ELECTRON_RENDERER_URL']
     const csp = buildContentSecurityPolicy({
       isDev: Boolean(devServerUrl),
       devServerUrl
     })
+
+    // Register token-gated HTTP Byte-Range streaming handler for local video preview.
+    protocol.handle(PREVIEW_PROTOCOL_SCHEME, (request) =>
+      handlePreviewMediaRequest(request, mediaStreamRegistry)
+    )
 
     // Apply Content Security Policy header to all app responses.
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -49,8 +86,29 @@ if (!gotSingleInstanceLock) {
       callback(false)
     })
 
-    registerIpcHandlers()
-    primaryWindow = createMainWindow()
+    const recentStorePath = path.join(app.getPath('userData'), 'recent-projects.json')
+    const recentProjectsStore = new RecentProjectsStore(recentStorePath)
+    const projectService = new ProjectService(recentProjectsStore, {
+      onAuthorizeMediaPaths: (paths) => mediaStreamRegistry.authorizePaths(paths)
+    })
+
+    const thumbnailCacheDir = path.join(app.getPath('userData'), 'thumbnails')
+    const thumbnailService = new ThumbnailService(thumbnailCacheDir)
+    void thumbnailService.pruneStaleCache()
+
+    registerIpcHandlers({
+      projectService,
+      thumbnailService,
+      mediaStreamRegistry,
+      exportService,
+      onForceClose: forceCloseWindow
+    })
+
+    primaryWindow = createMainWindow({
+      isProjectDirty: () => projectService.isDirty(),
+      isSavingProject: () => projectService.isSaving(),
+      hasActiveExport: () => exportService.hasActiveExport()
+    })
 
     logger.info('app', 'ReelX main process ready', {
       electron: process.versions.electron,
@@ -60,7 +118,11 @@ if (!gotSingleInstanceLock) {
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        primaryWindow = createMainWindow()
+        primaryWindow = createMainWindow({
+          isProjectDirty: () => projectService.isDirty(),
+          isSavingProject: () => projectService.isSaving(),
+          hasActiveExport: () => exportService.hasActiveExport()
+        })
       }
     })
   })

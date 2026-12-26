@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Film, Minus, Square, Copy, X } from 'lucide-react'
 import { APP_INFO } from '@shared/constants'
 import { ROUTE_METADATA, type AppRoute } from '@shared/routes'
+import { useProjectStore } from '../store/projectStore'
 import { bridge } from '../lib/bridge'
 import { Badge } from './ui/Badge'
 
@@ -11,6 +12,8 @@ interface TopBarProps {
 
 export function TopBar({ activeRoute }: TopBarProps) {
   const [isMaximized, setIsMaximized] = useState(false)
+  const activeProject = useProjectStore((state) => state.activeProject)
+  const isDirty = useProjectStore((state) => state.isDirty)
 
   useEffect(() => {
     let mounted = true
@@ -52,9 +55,25 @@ export function TopBar({ activeRoute }: TopBarProps) {
         </Badge>
       </div>
 
-      {/* Center subtle hint for drag region */}
-      <div className="hidden md:flex items-center text-[11px] text-[#667085]">
-        No project loaded · Shell Foundation
+      {/* Center: Live active project indicator */}
+      <div className="hidden md:flex items-center gap-2 min-w-0 px-3 text-[11.5px]">
+        {activeProject ? (
+          <>
+            <span className="truncate max-w-[260px] font-medium text-[#c8cfdc]">
+              {activeProject.name}
+            </span>
+            {isDirty ? (
+              <span className="inline-flex items-center gap-1 text-amber-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                Unsaved
+              </span>
+            ) : (
+              <span className="text-[#667085]">Saved</span>
+            )}
+          </>
+        ) : (
+          <span className="text-[#667085]">No project loaded</span>
+        )}
       </div>
 
       {/* Right: Custom Windows frame controls via validated IPC */}

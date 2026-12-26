@@ -1,0 +1,273 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { nanoid } from 'nanoid'
+import {
+  MAX_PROJECT_FILE_BYTES,
+  ProjectSchema,
+  buildNewProjectDocument,
+  type Project,
+  type ProjectSettings,
+  type RecentProjectEntry
+} from '@shared/project'
+import { migrateAndValidateProject } from '@shared/projectMigrations'
+import type { ProjectDocumentResult } from '@shared/schemas'
+import {
+  IpcAppError,
+  atomicWriteJson,
+  ensureProjectExtension,
+  fileExists,
+  hasSupportedProjectExtension,
+  mapNodeFsError,
+  normalizeAbsolutePath,
+  sanitizeProjectFileName
+} from './fileUtils'
+import { RecentProjectsStore } from './recentProjectsStore'
+import { logger } from './logger'
+
+export class ProjectService {
+  private readonly recentStore: RecentProjectsStore
+  private readonly onAuthorizeMediaPaths?: (paths: readonly string[]) => void
+  private dirty = false
+  private activeSaves = 0
+
+  constructor(
+    recentStore: RecentProjectsStore,
+    options?: { onAuthorizeMediaPaths?: (paths: readonly string[]) => void }
+  ) {
+    this.recentStore = recentStore
+    this.onAuthorizeMediaPaths = options?.onAuthorizeMediaPaths
+  }
+
+  setDirty(isDirty: boolean): void {
+    this.dirty = isDirty
+  }
+
+  isDirty(): boolean {
+    return this.dirty
+  }
+
+  isSaving(): boolean {
+    return this.activeSaves > 0
+  }
+
+  async listRecent(): Promise<RecentProjectEntry[]> {
+    return this.recentStore.list()
+  }
+
+  async removeRecent(filePath: string): Promise<RecentProjectEntry[]> {
+    return this.recentStore.remove(filePath)
+  }
+
+  async createProject(params: {
+    name: string
+    directory: string
+    settings: ProjectSettings
+  }): Promise<ProjectDocumentResult> {
+    const dirPath = normalizeAbsolutePath(params.directory)
+
+    const dirStat = await fs.stat(dirPath).catch((error) => {
+      throw mapNodeFsError(error, 'Selected project folder does not exist or cannot be accessed.')
+    })
+    if (!dirStat.isDirectory()) {
+      throw new IpcAppError('INVALID_PATH', 'Selected project save location must be a folder.')
+    }
+
+    const fileName = sanitizeProjectFileName(params.name)
+    const targetPath = path.join(dirPath, fileName)
+
+    if (await fileExists(targetPath)) {
+      throw new IpcAppError(
+        'FILE_EXISTS',
+        `A project file named "${fileName}" already exists in this folder. Choose a different name or location.`
+      )
+    }
+
+    const project = buildNewProjectDocument({
+      name: params.name,
+      settings: params.settings,
+      generateId: () => nanoid(16)
+    })
+
+    await atomicWriteJson(targetPath, project)
+    await this.recentStore.upsert({
+      id: project.id,
+      name: project.name,
+      filePath: targetPath,
+      updatedAt: project.updatedAt
+    })
+
+    this.dirty = false
+    logger.info('project', 'Created new project', {
+      projectId: project.id,
+      schemaVersion: project.schemaVersion
+    })
+
+    return {
+      project,
+      filePath: targetPath,
+      migratedFromVersion: null
+    }
+  }
+
+  async openProject(filePath: string): Promise<ProjectDocumentResult> {
+    const normalizedPath = normalizeAbsolutePath(filePath)
+
+    if (!hasSupportedProjectExtension(normalizedPath)) {
+      throw new IpcAppError(
+        'INVALID_PROJECT',
+        'Only ReelX project JSON files (.reelx.json or .json) can be opened.'
+      )
+    }
+
+    const stat = await fs.stat(normalizedPath).catch((error) => {
+      throw mapNodeFsError(error, 'Could not access project file.')
+    })
+
+    if (!stat.isFile()) {
+      throw new IpcAppError('INVALID_PATH', 'Selected project path is not a file.')
+    }
+
+    if (stat.size > MAX_PROJECT_FILE_BYTES) {
+      throw new IpcAppError(
+        'FILE_TOO_LARGE',
+        'Selected file exceeds the maximum supported project size (50 MB).'
+      )
+    }
+
+    let rawText: string
+    try {
+      rawText = await fs.readFile(normalizedPath, 'utf8')
+    } catch (error) {
+      throw mapNodeFsError(error, 'Failed to read project file.')
+    }
+
+    let parsedJson: unknown
+    try {
+      parsedJson = JSON.parse(rawText)
+    } catch {
+      throw new IpcAppError(
+        'INVALID_PROJECT',
+        'Project file is corrupted or does not contain valid JSON.'
+      )
+    }
+
+    const migrated = migrateAndValidateProject(parsedJson)
+    if (!migrated.ok) {
+      throw new IpcAppError(migrated.code, migrated.message)
+    }
+
+    await this.recentStore.upsert({
+      id: migrated.project.id,
+      name: migrated.project.name,
+      filePath: normalizedPath,
+      updatedAt: migrated.project.updatedAt
+    })
+
+    // Authorize project asset paths for token-gated preview streaming.
+    this.onAuthorizeMediaPaths?.(migrated.project.assets.map((asset) => asset.path))
+
+    this.dirty = false
+    logger.info('project', 'Opened project', {
+      projectId: migrated.project.id,
+      schemaVersion: migrated.project.schemaVersion,
+      migratedFromVersion: migrated.migratedFromVersion
+    })
+
+    return {
+      project: migrated.project,
+      filePath: normalizedPath,
+      migratedFromVersion: migrated.migratedFromVersion
+    }
+  }
+
+  /**
+   * Saves a validated ReelX project document atomically.
+   * Refuses to overwrite existing non-ReelX files to protect unrelated user data.
+   */
+  async saveProject(params: {
+    project: Project
+    filePath: string
+    enforceReelXExtension?: boolean
+  }): Promise<ProjectDocumentResult> {
+    const validatedInput = ProjectSchema.safeParse(params.project)
+    if (!validatedInput.success) {
+      throw new IpcAppError('INVALID_PROJECT', 'Project data failed validation before saving.')
+    }
+
+    const targetPath = params.enforceReelXExtension
+      ? ensureProjectExtension(params.filePath)
+      : normalizeAbsolutePath(params.filePath)
+
+    if (!hasSupportedProjectExtension(targetPath)) {
+      throw new IpcAppError(
+        'INVALID_PATH',
+        'Projects can only be saved to .reelx.json or .json files.'
+      )
+    }
+
+    // Guard against accidentally overwriting an unrelated existing JSON file.
+    if (await fileExists(targetPath)) {
+      const existingStat = await fs.stat(targetPath).catch((error) => {
+        throw mapNodeFsError(error, 'Could not inspect target file before saving.')
+      })
+      if (!existingStat.isFile()) {
+        throw new IpcAppError('INVALID_PATH', 'Save target must be a file path, not a folder.')
+      }
+      if (existingStat.size > MAX_PROJECT_FILE_BYTES) {
+        throw new IpcAppError(
+          'INVALID_PROJECT',
+          'Refusing to overwrite an existing file that is not a valid ReelX project.'
+        )
+      }
+      try {
+        const existingText = await fs.readFile(targetPath, 'utf8')
+        const existingJson: unknown = JSON.parse(existingText)
+        const existingCheck = migrateAndValidateProject(existingJson)
+        if (!existingCheck.ok) {
+          throw new IpcAppError(
+            'INVALID_PROJECT',
+            'Refusing to overwrite an existing file that is not a valid ReelX project.'
+          )
+        }
+      } catch (error) {
+        if (error instanceof IpcAppError) throw error
+        throw new IpcAppError(
+          'INVALID_PROJECT',
+          'Refusing to overwrite an existing file that is not a valid ReelX project.'
+        )
+      }
+    }
+
+    const updatedProject: Project = ProjectSchema.parse({
+      ...validatedInput.data,
+      updatedAt: new Date().toISOString()
+    })
+
+    this.activeSaves += 1
+    try {
+      await atomicWriteJson(targetPath, updatedProject)
+      await this.recentStore.upsert({
+        id: updatedProject.id,
+        name: updatedProject.name,
+        filePath: targetPath,
+        updatedAt: updatedProject.updatedAt
+      })
+    } finally {
+      this.activeSaves = Math.max(0, this.activeSaves - 1)
+    }
+
+    this.onAuthorizeMediaPaths?.(updatedProject.assets.map((asset) => asset.path))
+
+    this.dirty = false
+    logger.info('project', 'Saved project', {
+      projectId: updatedProject.id,
+      schemaVersion: updatedProject.schemaVersion
+    })
+
+    return {
+      project: updatedProject,
+      filePath: targetPath,
+      migratedFromVersion: null
+    }
+  }
+}

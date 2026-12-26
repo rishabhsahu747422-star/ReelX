@@ -1,0 +1,19 @@
+appId: com.reelx.desktop
+productName: ReelX
+copyright: Copyright © 2026 ReelX Contributors
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${arch}-portable.${ext}
+  signAndEditExecutable: false

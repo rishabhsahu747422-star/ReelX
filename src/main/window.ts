@@ -1,11 +1,23 @@
 import { join } from 'node:path'
-import { BrowserWindow, shell } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import { APP_INFO } from '@shared/constants'
 import { ELECTRON_SECURITY_PREFERENCES, isTrustedRendererUrl } from './services/security'
 import { logger } from './services/logger'
 
-export function createMainWindow(): BrowserWindow {
+const forceCloseWindowIds = new WeakSet<BrowserWindow>()
+
+export function forceCloseWindow(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  forceCloseWindowIds.add(win)
+  win.close()
+}
+
+export function createMainWindow(options: {
+  isProjectDirty: () => boolean
+  isSavingProject?: () => boolean
+  hasActiveExport?: () => boolean
+}): BrowserWindow {
   const devServerUrl = process.env['ELECTRON_RENDERER_URL']
   const isDev = Boolean(devServerUrl)
 
@@ -35,6 +47,48 @@ export function createMainWindow(): BrowserWindow {
 
   mainWindow.on('maximize', sendWindowState)
   mainWindow.on('unmaximize', sendWindowState)
+
+  // Intercept window close (title bar X, Alt+F4, taskbar close) to protect in-flight saves, exports, and unsaved edits.
+  mainWindow.on('close', (event) => {
+    if (forceCloseWindowIds.has(mainWindow)) {
+      return
+    }
+    if (options.isSavingProject?.()) {
+      event.preventDefault()
+      dialog.showMessageBoxSync(mainWindow, {
+        type: 'info',
+        title: 'Save in Progress',
+        message: 'ReelX is currently saving your project.',
+        detail: 'Please wait for the save to finish before closing the window.',
+        buttons: ['OK'],
+        defaultId: 0
+      })
+      logger.info('window', 'Intercepted close during active project save')
+      return
+    }
+    if (options.hasActiveExport?.()) {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'warning',
+        title: 'Export in Progress',
+        message: 'An MP4 export is currently running.',
+        detail: 'Closing ReelX now will cancel the export and discard the partial output file.',
+        buttons: ['Keep Exporting', 'Cancel Export & Quit'],
+        defaultId: 0,
+        cancelId: 0
+      })
+      if (choice === 0) {
+        event.preventDefault()
+        logger.info('window', 'User kept ReelX open during active export')
+        return
+      }
+      logger.info('window', 'User confirmed closing ReelX during active export')
+    }
+    if (options.isProjectDirty() && !mainWindow.webContents.isDestroyed()) {
+      event.preventDefault()
+      mainWindow.webContents.send(IPC_CHANNELS.window.closeRequested)
+      logger.info('window', 'Intercepted close due to unsaved project changes')
+    }
+  })
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()

@@ -7,7 +7,7 @@ function resolveTargetWindow(sender: Electron.WebContents): BrowserWindow | null
   return BrowserWindow.fromWebContents(sender)
 }
 
-export function registerWindowHandlers(): void {
+export function registerWindowHandlers(onForceClose: (win: BrowserWindow) => void): void {
   registerValidatedIpcHandler({
     channel: IPC_CHANNELS.window.minimize,
     schema: EmptyPayloadSchema,
@@ -40,6 +40,18 @@ export function registerWindowHandlers(): void {
       const win = resolveTargetWindow(event.sender)
       win?.close()
       return { isMaximized: false }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.window.forceClose,
+    schema: EmptyPayloadSchema,
+    handler: (event): { closing: true } => {
+      const win = resolveTargetWindow(event.sender)
+      if (win) {
+        onForceClose(win)
+      }
+      return { closing: true }
     }
   })
 

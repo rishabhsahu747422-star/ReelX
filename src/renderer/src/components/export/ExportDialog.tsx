@@ -1,0 +1,558 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  Loader2,
+  X,
+  XCircle
+} from 'lucide-react'
+import { formatFrameRate, type Project } from '@shared/project'
+import {
+  EXPORT_AUDIO_BITRATES_KBPS,
+  EXPORT_QUALITY_PRESETS,
+  QUALITY_PRESET_CONFIG,
+  resolveFpsProfile,
+  resolveResolutionProfile,
+  type ExportFpsProfile,
+  type ExportQualityPreset,
+  type ExportResolutionProfile
+} from '@shared/export'
+import { formatFileSize } from '@shared/media'
+import { formatTimelineTimecode, getProjectTimelineDurationUs } from '@shared/timeline'
+import type { ExportCompletedEvent, ExportProgressEvent } from '@shared/schemas'
+import { bridge } from '../../lib/bridge'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+
+interface ExportDialogProps {
+  isOpen: boolean
+  project: Project | null
+  onClose: () => void
+}
+
+function formatElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  const min = Math.floor(totalSec / 60)
+  const sec = totalSec % 60
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+}
+
+export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
+  const [outputPath, setOutputPath] = useState('')
+  const [confirmedOverwritePath, setConfirmedOverwritePath] = useState<string | null>(null)
+  const [needsOverwriteConfirm, setNeedsOverwriteConfirm] = useState(false)
+  const [resProfile, setResProfile] = useState<ExportResolutionProfile>('project')
+  const [fpsProfile, setFpsProfile] = useState<ExportFpsProfile>('project')
+  const [quality, setQuality] = useState<ExportQualityPreset>('balanced')
+  const [audioBitrateKbps, setAudioBitrateKbps] = useState<number>(192)
+
+  const [capabilities, setCapabilities] = useState<{
+    ffmpegAvailable: boolean
+    libx264: boolean
+    aac: boolean
+  } | null>(null)
+  const [isCheckingCaps, setIsCheckingCaps] = useState(false)
+
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
+  const activeTaskIdRef = useRef<string | null>(null)
+  activeTaskIdRef.current = activeTaskId
+  const [progress, setProgress] = useState<ExportProgressEvent | null>(null)
+  const [completion, setCompletion] = useState<ExportCompletedEvent | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [isCanceling, setIsCanceling] = useState(false)
+  const [showLog, setShowLog] = useState(false)
+
+  const totalDurationUs = useMemo(
+    () => (project ? getProjectTimelineDurationUs(project.tracks) : 0),
+    [project]
+  )
+
+  const resolvedRes = useMemo(
+    () =>
+      project
+        ? resolveResolutionProfile(resProfile, project.settings.width, project.settings.height)
+        : { width: 1920, height: 1080 },
+    [project, resProfile]
+  )
+
+  const resolvedFps = useMemo(
+    () =>
+      project
+        ? resolveFpsProfile(fpsProfile, project.settings.fpsNumerator, project.settings.fpsDenominator)
+        : { fpsNumerator: 30, fpsDenominator: 1 },
+    [project, fpsProfile]
+  )
+
+  // Check real FFmpeg encoder support whenever the dialog opens.
+  useEffect(() => {
+    if (!isOpen) return
+    setFormError(null)
+    setNeedsOverwriteConfirm(false)
+    setShowLog(false)
+    if (!activeTaskIdRef.current) {
+      setCompletion(null)
+      setProgress(null)
+      setConfirmedOverwritePath(null)
+    }
+    setIsCheckingCaps(true)
+    void bridge.export
+      .checkCapabilities()
+      .then((res) => {
+        if (res.ok) setCapabilities(res.data)
+        else setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false })
+      })
+      .catch(() => setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false }))
+      .finally(() => setIsCheckingCaps(false))
+  }, [isOpen])
+
+  // Subscribe once to real FFmpeg progress & completion events from main process.
+  useEffect(() => {
+    const unsubProgress = bridge.export.onProgress((event) => {
+      const currentTaskId = activeTaskIdRef.current
+      if (currentTaskId && event.taskId !== currentTaskId) return
+      setProgress(event)
+    })
+    const unsubCompleted = bridge.export.onCompleted((event) => {
+      const currentTaskId = activeTaskIdRef.current
+      if (currentTaskId && event.taskId !== currentTaskId) return
+      activeTaskIdRef.current = null
+      setActiveTaskId(null)
+      setIsCanceling(false)
+      setCompletion(event)
+      if (event.status === 'completed') {
+        setConfirmedOverwritePath(null)
+        setProgress((prev) =>
+          prev
+            ? { ...prev, status: 'completed', percent: 100, outTimeUs: prev.totalDurationUs }
+            : prev
+        )
+      }
+    })
+    return () => {
+      unsubProgress()
+      unsubCompleted()
+    }
+  }, [])
+
+  if (!isOpen || !project) return null
+
+  const isExporting = activeTaskId !== null
+  const encodersReady = Boolean(
+    capabilities?.ffmpegAvailable && capabilities.libx264 && capabilities.aac
+  )
+
+  const handleBrowseOutput = async (): Promise<void> => {
+    setFormError(null)
+    setNeedsOverwriteConfirm(false)
+    try {
+      const result = await bridge.export.pickOutputPath({
+        defaultFileName: `${project.name}.mp4`
+      })
+      if (!result.ok) {
+        setFormError(result.error.message)
+        return
+      }
+      if (result.data.path) {
+        setOutputPath(result.data.path)
+        // Native OS Save dialog prompted for overwrite confirmation for this selection.
+        setConfirmedOverwritePath(result.data.path)
+      }
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to open save dialog.')
+    }
+  }
+
+  const handleStartExport = async (explicitOverwrite = false): Promise<void> => {
+    setFormError(null)
+    setNeedsOverwriteConfirm(false)
+    setCompletion(null)
+    setProgress(null)
+    setShowLog(false)
+
+    if (totalDurationUs <= 0) {
+      setFormError('Timeline is empty. Add at least one clip before exporting.')
+      return
+    }
+    const trimmedPath = outputPath.trim()
+    if (!trimmedPath) {
+      setFormError('Choose an output file path (.mp4).')
+      return
+    }
+    if (!encodersReady) {
+      setFormError('FFmpeg with libx264 and aac encoders is required for MP4 export.')
+      return
+    }
+
+    const overwriteConfirmed = explicitOverwrite || confirmedOverwritePath === trimmedPath
+
+    try {
+      const result = await bridge.export.start({
+        project,
+        settings: {
+          outputPath: trimmedPath,
+          width: resolvedRes.width,
+          height: resolvedRes.height,
+          fpsNumerator: resolvedFps.fpsNumerator,
+          fpsDenominator: resolvedFps.fpsDenominator,
+          quality,
+          audioSampleRate: project.settings.audioSampleRate,
+          audioBitrateKbps,
+          overwriteConfirmed
+        }
+      })
+
+      if (!result.ok) {
+        if (result.error.code === 'FILE_EXISTS') {
+          setNeedsOverwriteConfirm(true)
+        }
+        setFormError(result.error.message)
+        return
+      }
+
+      activeTaskIdRef.current = result.data.taskId
+      setActiveTaskId(result.data.taskId)
+      setProgress({
+        taskId: result.data.taskId,
+        status: 'running',
+        percent: 0,
+        outTimeUs: 0,
+        totalDurationUs: result.data.totalDurationUs,
+        elapsedMs: 0,
+        etaMs: null,
+        speed: null
+      })
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Failed to start export.')
+    }
+  }
+
+  const handleCancelExport = async (): Promise<void> => {
+    if (!activeTaskId) return
+    setIsCanceling(true)
+    try {
+      await bridge.export.cancel({ taskId: activeTaskId })
+    } catch {
+      setIsCanceling(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="export-dialog-title"
+    >
+      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+          <div>
+            <h2 id="export-dialog-title" className="text-[15px] font-semibold text-[#f4f6fa]">
+              Export Video
+            </h2>
+            <p className="mt-0.5 text-[12px] text-[#8c96a7]">
+              Renders the active timeline via FFmpeg (H.264 / AAC · MP4 · yuv420p).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isExporting}
+            aria-label="Close export dialog"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#8c96a7] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex flex-col gap-4 p-5">
+          {/* Encoder capability status */}
+          {!isCheckingCaps && capabilities && !encodersReady && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[12px] text-amber-200">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                {!capabilities.ffmpegAvailable
+                  ? 'FFmpeg was not detected on PATH.'
+                  : `Installed FFmpeg is missing required encoder(s): ${!capabilities.libx264 ? 'libx264 ' : ''}${!capabilities.aac ? 'aac' : ''}.`}
+              </span>
+            </div>
+          )}
+
+          {formError && (
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-[12px] text-red-200">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <span>{formError}</span>
+              </div>
+              {needsOverwriteConfirm && (
+                <button
+                  type="button"
+                  onClick={() => void handleStartExport(true)}
+                  className="shrink-0 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-500/30"
+                >
+                  Overwrite &amp; Export
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Output Path */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="export-output-path"
+              className="block text-[12px] font-medium text-[#cfd6e3]"
+            >
+              Output File
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="export-output-path"
+                type="text"
+                value={outputPath}
+                readOnly
+                placeholder="Choose destination .mp4 file…"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0b0d11] px-3 font-mono text-[12px] text-[#e6eaf2] placeholder-[#586274]"
+              />
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => void handleBrowseOutput()}
+                disabled={isExporting}
+              >
+                <FolderOpen className="h-4 w-4" />
+                Browse
+              </Button>
+            </div>
+          </div>
+
+          {/* Profiles Grid */}
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1 text-[11.5px] text-[#98a2b3]">
+              <span>Resolution Profile</span>
+              <select
+                value={resProfile}
+                disabled={isExporting}
+                onChange={(e) => setResProfile(e.target.value as ExportResolutionProfile)}
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+              >
+                <option value="project">
+                  Project ({project.settings.width}×{project.settings.height})
+                </option>
+                <option value="1080p">
+                  1080p ({project.settings.height > project.settings.width ? '1080×1920' : '1920×1080'})
+                </option>
+                <option value="720p">
+                  720p ({project.settings.height > project.settings.width ? '720×1280' : '1280×720'})
+                </option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11.5px] text-[#98a2b3]">
+              <span>Frame Rate</span>
+              <select
+                value={fpsProfile}
+                disabled={isExporting}
+                onChange={(e) => setFpsProfile(e.target.value as ExportFpsProfile)}
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+              >
+                <option value="project">
+                  Project ({formatFrameRate(project.settings.fpsNumerator, project.settings.fpsDenominator)})
+                </option>
+                <option value="30">30 fps</option>
+                <option value="60">60 fps</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11.5px] text-[#98a2b3]">
+              <span>Quality (H.264)</span>
+              <select
+                value={quality}
+                disabled={isExporting}
+                onChange={(e) => setQuality(e.target.value as ExportQualityPreset)}
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+              >
+                {EXPORT_QUALITY_PRESETS.map((key) => (
+                  <option key={key} value={key}>
+                    {QUALITY_PRESET_CONFIG[key].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11.5px] text-[#98a2b3]">
+              <span>Audio Bitrate (AAC)</span>
+              <select
+                value={audioBitrateKbps}
+                disabled={isExporting}
+                onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+              >
+                {EXPORT_AUDIO_BITRATES_KBPS.map((kbps) => (
+                  <option key={kbps} value={kbps}>
+                    {kbps} kbps · {project.settings.audioSampleRate} Hz
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Output Summary */}
+          <div className="rounded-lg border border-white/[0.07] bg-[#0c0e13] px-3.5 py-2.5 text-[11.5px] text-[#98a2b3]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[#eef1f6]">
+                {resolvedRes.width}×{resolvedRes.height} ·{' '}
+                {formatFrameRate(resolvedFps.fpsNumerator, resolvedFps.fpsDenominator)} · MP4
+              </span>
+              <span className="font-mono text-[#c8cfdc]">
+                Duration {formatTimelineTimecode(totalDurationUs)}
+              </span>
+            </div>
+            <p className="mt-1 text-[10.5px] text-[#6e788a]">
+              {QUALITY_PRESET_CONFIG[quality].description}. Top-most visible video track wins on
+              overlap; unmuted audio tracks mix at unity gain.
+            </p>
+          </div>
+
+          {/* Live FFmpeg Progress */}
+          {progress && (isExporting || progress.status === 'verifying') && (
+            <div className="space-y-2 rounded-lg border border-[#6384f5]/30 bg-[#6384f5]/[0.07] p-3.5">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
+                  {progress.status === 'verifying'
+                    ? 'Verifying output with FFprobe…'
+                    : isCanceling
+                      ? 'Cancelling export…'
+                      : 'Rendering with FFmpeg…'}
+                </span>
+                <span className="font-mono text-[12px] tabular-nums text-[#b3c4ff]">
+                  {progress.percent.toFixed(1)}%
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+                  className="h-full bg-[#6384f5] transition-[width] duration-150"
+                />
+              </div>
+              <div className="flex flex-wrap justify-between gap-2 font-mono text-[10.5px] text-[#98a2b3]">
+                <span>
+                  {formatTimelineTimecode(progress.outTimeUs)} /{' '}
+                  {formatTimelineTimecode(progress.totalDurationUs)}
+                </span>
+                <span>
+                  Elapsed {formatElapsed(progress.elapsedMs)}
+                  {progress.speed ? ` · ${progress.speed}` : ''}
+                  {progress.etaMs !== null ? ` · ETA ${formatElapsed(progress.etaMs)}` : ''}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Completion Banner */}
+          {completion && (
+            <div
+              className={`rounded-lg border p-3.5 text-[12px] ${
+                completion.status === 'completed'
+                  ? 'border-emerald-500/30 bg-emerald-500/[0.09] text-emerald-100'
+                  : completion.status === 'cancelled'
+                    ? 'border-amber-500/30 bg-amber-500/[0.09] text-amber-100'
+                    : 'border-red-500/30 bg-red-500/[0.09] text-red-100'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  {completion.status === 'completed' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : completion.status === 'cancelled' ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  ) : (
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                  )}
+                  <div className="space-y-1">
+                    <p className="font-medium">
+                      {completion.status === 'completed'
+                        ? 'Export completed and verified'
+                        : completion.status === 'cancelled'
+                          ? 'Export cancelled — partial output removed'
+                          : 'Export failed'}
+                    </p>
+                    {completion.status === 'completed' && (
+                      <p className="break-all font-mono text-[11px] opacity-90">
+                        {completion.outputPath} ·{' '}
+                        {formatFileSize(completion.fileSizeBytes ?? undefined)} ·{' '}
+                        {formatElapsed(completion.elapsedMs)}
+                      </p>
+                    )}
+                    {completion.error && <p className="text-[11.5px] opacity-90">{completion.error}</p>}
+                  </div>
+                </div>
+                <Badge
+                  tone={
+                    completion.status === 'completed'
+                      ? 'success'
+                      : completion.status === 'cancelled'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                  className="capitalize"
+                >
+                  {completion.status}
+                </Badge>
+              </div>
+              {completion.diagnosticLog && (
+                <div className="mt-2.5 border-t border-white/[0.1] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowLog((v) => !v)}
+                    className="text-[11px] underline opacity-85 hover:opacity-100"
+                  >
+                    {showLog ? 'Hide diagnostic log' : 'Show diagnostic log'}
+                  </button>
+                  {showLog && (
+                    <pre className="mt-1.5 max-h-32 overflow-auto rounded bg-black/50 p-2 font-mono text-[10px] whitespace-pre-wrap text-[#dce2ec]">
+                      {completion.diagnosticLog}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex items-center justify-end gap-2 border-t border-white/[0.07] bg-[#0d1015] px-5 py-3.5">
+          {isExporting ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleCancelExport()}
+              disabled={isCanceling}
+              className="border-red-500/40 bg-red-500/15 text-red-100 hover:bg-red-500/25"
+            >
+              {isCanceling ? 'Cancelling…' : 'Cancel Export'}
+            </Button>
+          ) : (
+            <>
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handleStartExport()}
+                disabled={!encodersReady || totalDurationUs <= 0 || isCheckingCaps}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Start Export
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

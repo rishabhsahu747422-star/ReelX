@@ -28,5 +28,8 @@
     "src/preload/**/*.d.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
+  ],
+  "exclude": [
+    "tests/project-store.test.ts"
   ]
 }

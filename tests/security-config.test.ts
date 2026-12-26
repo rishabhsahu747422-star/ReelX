@@ -18,6 +18,8 @@ describe('Electron security posture', () => {
     const csp = buildContentSecurityPolicy({ isDev: false })
     expect(csp).toContain("default-src 'self'")
     expect(csp).toContain("script-src 'self'")
+    expect(csp).toContain("img-src 'self' data: reelx-media:")
+    expect(csp).toContain("media-src 'self' reelx-media:")
     expect(csp).not.toContain('http://')
     expect(csp).not.toContain('https://')
     expect(csp).toContain("object-src 'none'")

@@ -2,6 +2,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { z } from 'zod'
 import type { IpcResult } from '@shared/ipc'
 import { isTrustedRendererUrl } from '../services/security'
+import { IpcAppError } from '../services/fileUtils'
 import { logger } from '../services/logger'
 
 interface RegisterHandlerOptions<TSchema extends z.ZodTypeAny, TResponse> {
@@ -65,6 +66,20 @@ export function registerValidatedIpcHandler<TSchema extends z.ZodTypeAny, TRespo
         const data = await options.handler(event, parsed.data)
         return { ok: true, data }
       } catch (error) {
+        if (error instanceof IpcAppError) {
+          logger.warn('ipc', `Handled domain error on ${options.channel}`, {
+            code: error.code,
+            message: error.message
+          })
+          return {
+            ok: false,
+            error: {
+              code: error.code,
+              message: error.message
+            }
+          }
+        }
+
         const message = error instanceof Error ? error.message : 'Unexpected main-process error.'
         logger.error('ipc', `Handler failure on ${options.channel}`, { message })
         return {
