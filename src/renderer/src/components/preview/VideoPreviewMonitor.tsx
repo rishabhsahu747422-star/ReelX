@@ -36,6 +36,7 @@ import {
   type PlaybackSpeed
 } from '@shared/preview'
 import { bridge } from '../../lib/bridge'
+import { useMediaStore } from '../../store/mediaStore'
 import { Badge } from '../ui/Badge'
 
 interface VideoPreviewMonitorProps {
@@ -303,6 +304,20 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
       void el.requestFullscreen().catch(() => undefined)
     }
   }, [])
+
+  // Honor explicit preview seek requests (e.g., jumping to a detected scene boundary in M10).
+  const pendingPreviewSeek = useMediaStore((state) => state.pendingPreviewSeek)
+  const clearPendingPreviewSeek = useMediaStore((state) => state.clearPendingPreviewSeek)
+  useEffect(() => {
+    if (!pendingPreviewSeek || !assetId || pendingPreviewSeek.assetId !== assetId) return
+    const targetSec = microsecondsToSeconds(pendingPreviewSeek.timeUs)
+    const video = videoRef.current
+    if (video && !video.paused) {
+      video.pause()
+    }
+    seekToSeconds(targetSec)
+    clearPendingPreviewSeek()
+  }, [pendingPreviewSeek, assetId, seekToSeconds, clearPendingPreviewSeek])
 
   // Keyboard shortcuts (Space, ArrowLeft, ArrowRight, Home, M) guarded against text inputs.
   useEffect(() => {

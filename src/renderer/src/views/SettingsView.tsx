@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   RefreshCw,
   ShieldCheck,
@@ -7,8 +7,10 @@ import {
   XCircle,
   Cpu,
   Radio,
-  Lock
+  Lock,
+  Activity
 } from 'lucide-react'
+import type { WorkerStatus } from '@shared/analysis'
 import type { SystemDiagnostics, ToolStatus } from '@shared/schemas'
 import { bridge } from '../lib/bridge'
 import { Badge } from '../components/ui/Badge'
@@ -69,6 +71,25 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [pingResult, setPingResult] = useState<string | null>(null)
   const [isPinging, setIsPinging] = useState(false)
+  const [workerStatus, setWorkerStatus] = useState<WorkerStatus | null>(null)
+  const [isProbingWorker, setIsProbingWorker] = useState(false)
+
+  // Read-only lazy worker status query — does NOT start the Python worker.
+  useEffect(() => {
+    void bridge.analysis.getStatus().then((res) => {
+      if (res.ok) setWorkerStatus(res.data.worker)
+    })
+  }, [])
+
+  const handleProbeWorker = async (): Promise<void> => {
+    setIsProbingWorker(true)
+    try {
+      const res = await bridge.analysis.probeWorker()
+      if (res.ok) setWorkerStatus(res.data)
+    } finally {
+      setIsProbingWorker(false)
+    }
+  }
 
   const handlePing = async (): Promise<void> => {
     setIsPinging(true)
@@ -222,16 +243,62 @@ export function SettingsView({
           </section>
         </div>
 
+        {/* Local Python Analysis Worker (M9) */}
+        <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#101319] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#6384f5]" />
+              <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">
+                Python Analysis Worker (Phase 2 · M9)
+              </h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge
+                tone={
+                  workerStatus?.state === 'ready'
+                    ? 'success'
+                    : workerStatus?.state === 'crashed' ||
+                        workerStatus?.state === 'error' ||
+                        workerStatus?.state === 'unavailable'
+                      ? 'warning'
+                      : 'neutral'
+                }
+                className="capitalize"
+              >
+                {workerStatus?.state ?? 'stopped'}
+              </Badge>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleProbeWorker()}
+                disabled={isProbingWorker}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isProbingWorker ? 'animate-spin' : ''}`} />
+                {workerStatus?.state === 'ready' ? 'Check Health' : 'Start & Probe'}
+              </Button>
+            </div>
+          </div>
+          <p className="font-mono text-[11px] text-[#8c96a7]">
+            {workerStatus?.pythonVersion
+              ? `Python ${workerStatus.pythonVersion} · Protocol v${workerStatus.protocolVersion ?? 1} · Default device: ${workerStatus.deviceInfo?.defaultDevice ?? 'cpu'}${workerStatus.deviceInfo?.cudaAvailable ? ` (CUDA ×${workerStatus.deviceInfo.cudaDeviceCount} detected)` : ''}`
+              : 'Lazy startup enabled — worker process starts only when analysis or health probe is requested.'}
+          </p>
+          {workerStatus?.lastError && (
+            <p className="font-mono text-[11px] text-amber-300">{workerStatus.lastError}</p>
+          )}
+        </section>
+
         {/* Planned Preferences Notice */}
         <section className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-[#0e1116] p-4">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#667085]" />
           <div className="space-y-1">
             <h3 className="text-[12.5px] font-medium text-[#cfd6e3]">
-              Project &amp; Export Preferences
+              Model Weights &amp; AI Providers
             </h3>
             <p className="text-[12px] text-[#7c8698] leading-relaxed">
-              User preferences for default project folders, frame rates, cache location, and export
-              presets are not implemented in M1 and will be added alongside their owning milestones.
+              No Whisper or ML model weights are downloaded automatically. Scene detection,
+              transcription, silence detection, keyframe extraction, and AI editing belong to
+              upcoming Phase 2 milestones (M10+).
             </p>
           </div>
         </section>

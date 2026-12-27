@@ -1,16 +1,33 @@
+import type {
+  AnalysisCacheStats,
+  AnalysisJob,
+  AssetIntelligenceOverview,
+  AudioStreamInfo,
+  ModelDownloadProgress,
+  ModelStatus,
+  WorkerStatus
+} from '@shared/analysis'
 import type { IpcResult } from '@shared/ipc'
 import type { RecentProjectEntry } from '@shared/project'
 import type {
+  AnalysisStatusResponse,
   AppInfoResponse,
+  CancelAnalysisJobRequest,
   CancelExportRequest,
   CheckAssetsRequest,
   CheckAssetsResponse,
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  DeleteWhisperModelRequest,
+  DownloadWhisperModelRequest,
   ExportCompletedEvent,
   ExportProgressEvent,
+  GetAnalysisKeyframeRequest,
+  GetAnalysisStatusRequest,
+  GetAssetIntelligenceOverviewRequest,
   GetThumbnailRequest,
+  ListAudioStreamsRequest,
   MediaImportResult,
   OpenProjectRequest,
   PickExportPathRequest,
@@ -27,6 +44,8 @@ import type {
   SetDirtyStateRequest,
   StartExportRequest,
   StartExportResponse,
+  SubmitAnalysisJobRequest,
+  SubmitAnalysisJobResponse,
   SystemDiagnostics,
   ThumbnailResponse,
   WindowStateResponse
@@ -102,5 +121,47 @@ export const bridge = {
       getApi().export.onProgress(listener),
     onCompleted: (listener: (event: ExportCompletedEvent) => void): (() => void) =>
       getApi().export.onCompleted(listener)
+  },
+  analysis: {
+    getStatus: (payload?: GetAnalysisStatusRequest): Promise<IpcResult<AnalysisStatusResponse>> =>
+      getApi().analysis.getStatus(payload),
+    getAssetOverview: (
+      payload: GetAssetIntelligenceOverviewRequest
+    ): Promise<IpcResult<AssetIntelligenceOverview>> =>
+      getApi().analysis.getAssetOverview(payload),
+    probeWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.probeWorker(),
+    shutdownWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.shutdownWorker(),
+    submitJob: (payload: SubmitAnalysisJobRequest): Promise<IpcResult<SubmitAnalysisJobResponse>> =>
+      getApi().analysis.submitJob(payload),
+    cancelJob: (payload: CancelAnalysisJobRequest): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().analysis.cancelJob(payload),
+    getKeyframe: (
+      payload: GetAnalysisKeyframeRequest
+    ): Promise<IpcResult<{ dataUrl: string | null }>> =>
+      getApi().analysis.getKeyframe(payload),
+    listAudioStreams: (
+      payload: ListAudioStreamsRequest
+    ): Promise<IpcResult<{ streams: AudioStreamInfo[] }>> =>
+      getApi().analysis.listAudioStreams(payload),
+    listModels: (): Promise<IpcResult<{ modelsDir: string; models: ModelStatus[] }>> =>
+      getApi().analysis.listModels(),
+    downloadModel: (
+      payload: DownloadWhisperModelRequest
+    ): Promise<IpcResult<{ model: ModelStatus }>> =>
+      getApi().analysis.downloadModel(payload),
+    cancelModelDownload: (): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().analysis.cancelModelDownload(),
+    deleteModel: (
+      payload: DeleteWhisperModelRequest
+    ): Promise<IpcResult<{ deleted: boolean }>> =>
+      getApi().analysis.deleteModel(payload),
+    clearCache: (): Promise<IpcResult<{ removed: number; cacheStats: AnalysisCacheStats }>> =>
+      getApi().analysis.clearCache(),
+    onJobUpdated: (listener: (job: AnalysisJob) => void): (() => void) =>
+      getApi().analysis.onJobUpdated(listener),
+    onWorkerStatus: (listener: (status: WorkerStatus) => void): (() => void) =>
+      getApi().analysis.onWorkerStatus(listener),
+    onModelDownloadProgress: (listener: (event: ModelDownloadProgress) => void): (() => void) =>
+      getApi().analysis.onModelDownloadProgress(listener)
   }
 }

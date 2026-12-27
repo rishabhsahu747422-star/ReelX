@@ -507,3 +507,66 @@ export async function checkAssetsAvailability(
   }
   return availability
 }
+
+export interface ProbedAudioStream {
+  audioIndex: number
+  streamIndex: number
+  codecName: string | null
+  language: string | null
+  title: string | null
+  channels: number | null
+  sampleRate: number | null
+}
+
+/**
+ * Enumerates all audio streams inside a media file using FFprobe so multi-track
+ * videos expose explicit, predictable audio stream selection for M11 transcription.
+ */
+export async function probeAudioStreams(
+  rawFilePath: string,
+  options?: { ffprobePath?: string }
+): Promise<ProbedAudioStream[]> {
+  const filePath = normalizeAbsolutePath(rawFilePath)
+  const stat = await fs.stat(filePath).catch((error) => {
+    throw mapNodeFsError(error, 'Could not access the selected media file.')
+  })
+  if (!stat.isFile()) {
+    throw new IpcAppError('INVALID_PATH', 'Media path is not a regular file.')
+  }
+
+  const rawOutput = await runFfprobe(filePath, options?.ffprobePath ?? 'ffprobe')
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(rawOutput)
+  } catch {
+    throw new IpcAppError('UNSUPPORTED_MEDIA', 'FFprobe returned malformed JSON metadata.')
+  }
+
+  if (typeof parsedJson !== 'object' || parsedJson === null) {
+    return []
+  }
+  const streams = Array.isArray((parsedJson as FfprobeOutput).streams)
+    ? ((parsedJson as FfprobeOutput).streams as Array<Record<string, unknown>>)
+    : []
+
+  const audioStreams: ProbedAudioStream[] = []
+  let audioIndex = 0
+  for (const stream of streams) {
+    if (stream?.['codec_type'] !== 'audio') continue
+    const tags =
+      typeof stream['tags'] === 'object' && stream['tags'] !== null
+        ? (stream['tags'] as Record<string, unknown>)
+        : {}
+    audioStreams.push({
+      audioIndex,
+      streamIndex: typeof stream['index'] === 'number' ? stream['index'] : audioIndex,
+      codecName: parseNonEmptyString(stream['codec_name']) ?? null,
+      language: parseNonEmptyString(tags['language']) ?? null,
+      title: parseNonEmptyString(tags['title']) ?? null,
+      channels: parsePositiveInt(stream['channels']) ?? null,
+      sampleRate: parsePositiveInt(stream['sample_rate']) ?? null
+    })
+    audioIndex += 1
+  }
+  return audioStreams
+}

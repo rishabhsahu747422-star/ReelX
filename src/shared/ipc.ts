@@ -1,16 +1,34 @@
+import type {
+  AnalysisCacheStats,
+  AnalysisJob,
+  AnalysisProviderDescriptor,
+  AssetIntelligenceOverview,
+  AudioStreamInfo,
+  ModelDownloadProgress,
+  ModelStatus,
+  WorkerStatus
+} from './analysis'
 import type { RecentProjectEntry } from './project'
 import type {
+  AnalysisStatusResponse,
   AppInfoResponse,
+  CancelAnalysisJobRequest,
   CancelExportRequest,
   CheckAssetsRequest,
   CheckAssetsResponse,
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  DeleteWhisperModelRequest,
+  DownloadWhisperModelRequest,
   ExportCompletedEvent,
   ExportProgressEvent,
+  GetAnalysisKeyframeRequest,
+  GetAnalysisStatusRequest,
+  GetAssetIntelligenceOverviewRequest,
   GetThumbnailRequest,
   IpcError,
+  ListAudioStreamsRequest,
   MediaImportResult,
   OpenProjectRequest,
   PickExportPathRequest,
@@ -28,6 +46,8 @@ import type {
   SetDirtyStateRequest,
   StartExportRequest,
   StartExportResponse,
+  SubmitAnalysisJobRequest,
+  SubmitAnalysisJobResponse,
   SystemDiagnostics,
   ThumbnailResponse,
   WindowStateResponse
@@ -78,6 +98,24 @@ export const IPC_CHANNELS = {
     cancel: 'export:v1:cancel',
     progress: 'export:v1:progress',
     completed: 'export:v1:completed'
+  },
+  analysis: {
+    getStatus: 'analysis:v1:get-status',
+    getAssetOverview: 'analysis:v1:get-asset-overview',
+    probeWorker: 'analysis:v1:probe-worker',
+    shutdownWorker: 'analysis:v1:shutdown-worker',
+    submitJob: 'analysis:v1:submit-job',
+    cancelJob: 'analysis:v1:cancel-job',
+    getKeyframe: 'analysis:v1:get-keyframe',
+    listAudioStreams: 'analysis:v1:list-audio-streams',
+    listModels: 'analysis:v1:list-models',
+    downloadModel: 'analysis:v1:download-model',
+    cancelModelDownload: 'analysis:v1:cancel-model-download',
+    deleteModel: 'analysis:v1:delete-model',
+    clearCache: 'analysis:v1:clear-cache',
+    jobUpdated: 'analysis:v1:job-updated',
+    workerStatus: 'analysis:v1:worker-status',
+    modelDownloadProgress: 'analysis:v1:model-download-progress'
   }
 } as const
 
@@ -133,4 +171,26 @@ export interface ReelXPreloadApi {
     onProgress: (listener: (event: ExportProgressEvent) => void) => () => void
     onCompleted: (listener: (event: ExportCompletedEvent) => void) => () => void
   }
+  readonly analysis: {
+    getStatus: (payload?: GetAnalysisStatusRequest) => Promise<IpcResult<AnalysisStatusResponse>>
+    getAssetOverview: (
+      payload: GetAssetIntelligenceOverviewRequest
+    ) => Promise<IpcResult<AssetIntelligenceOverview>>
+    probeWorker: () => Promise<IpcResult<WorkerStatus>>
+    shutdownWorker: () => Promise<IpcResult<WorkerStatus>>
+    submitJob: (payload: SubmitAnalysisJobRequest) => Promise<IpcResult<SubmitAnalysisJobResponse>>
+    cancelJob: (payload: CancelAnalysisJobRequest) => Promise<IpcResult<{ cancelled: boolean }>>
+    getKeyframe: (payload: GetAnalysisKeyframeRequest) => Promise<IpcResult<{ dataUrl: string | null }>>
+    listAudioStreams: (payload: ListAudioStreamsRequest) => Promise<IpcResult<{ streams: AudioStreamInfo[] }>>
+    listModels: () => Promise<IpcResult<{ modelsDir: string; models: ModelStatus[] }>>
+    downloadModel: (payload: DownloadWhisperModelRequest) => Promise<IpcResult<{ model: ModelStatus }>>
+    cancelModelDownload: () => Promise<IpcResult<{ cancelled: boolean }>>
+    deleteModel: (payload: DeleteWhisperModelRequest) => Promise<IpcResult<{ deleted: boolean }>>
+    clearCache: () => Promise<IpcResult<{ removed: number; cacheStats: AnalysisCacheStats }>>
+    onJobUpdated: (listener: (job: AnalysisJob) => void) => () => void
+    onWorkerStatus: (listener: (status: WorkerStatus) => void) => () => void
+    onModelDownloadProgress: (listener: (event: ModelDownloadProgress) => void) => () => void
+  }
 }
+
+export type { AnalysisProviderDescriptor }

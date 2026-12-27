@@ -1,8 +1,13 @@
 import type { BrowserWindow } from 'electron'
+import type { AnalysisCache } from '../services/analysisCache'
+import type { AnalysisJobQueue } from '../services/analysisJobQueue'
 import type { ExportService } from '../services/exportService'
 import type { MediaStreamRegistry } from '../services/mediaProtocol'
 import type { ProjectService } from '../services/projectService'
 import type { ThumbnailService } from '../services/thumbnailService'
+import type { WhisperModelService } from '../services/whisperModelService'
+import type { WorkerService } from '../services/workerService'
+import { registerAnalysisHandlers } from './analysisHandlers'
 import { registerAppHandlers } from './appHandlers'
 import { registerExportHandlers } from './exportHandlers'
 import { registerMediaHandlers } from './mediaHandlers'
@@ -14,6 +19,10 @@ export function registerIpcHandlers(options: {
   thumbnailService: ThumbnailService
   mediaStreamRegistry: MediaStreamRegistry
   exportService: ExportService
+  workerService: WorkerService
+  analysisCache: AnalysisCache
+  analysisJobQueue: AnalysisJobQueue
+  whisperModelService: WhisperModelService
   onForceClose: (win: BrowserWindow) => void
 }): void {
   registerAppHandlers()
@@ -21,4 +30,11 @@ export function registerIpcHandlers(options: {
   registerProjectHandlers(options.projectService)
   registerMediaHandlers(options.thumbnailService, options.mediaStreamRegistry)
   registerExportHandlers(options.exportService)
+  registerAnalysisHandlers({
+    workerService: options.workerService,
+    analysisCache: options.analysisCache,
+    analysisJobQueue: options.analysisJobQueue,
+    whisperModelService: options.whisperModelService,
+    mediaStreamRegistry: options.mediaStreamRegistry
+  })
 }

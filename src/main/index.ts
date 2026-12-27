@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { app, BrowserWindow, protocol, session } from 'electron'
+import { IPC_CHANNELS } from '@shared/ipc'
 import { registerIpcHandlers } from './ipc'
 import { createMainWindow, forceCloseWindow } from './window'
 import { buildContentSecurityPolicy } from './services/security'
@@ -7,6 +8,10 @@ import { RecentProjectsStore } from './services/recentProjectsStore'
 import { ProjectService } from './services/projectService'
 import { ThumbnailService } from './services/thumbnailService'
 import { ExportService } from './services/exportService'
+import { AnalysisCache } from './services/analysisCache'
+import { AnalysisJobQueue } from './services/analysisJobQueue'
+import { WhisperModelService } from './services/whisperModelService'
+import { WorkerService } from './services/workerService'
 import {
   MediaStreamRegistry,
   PREVIEW_PROTOCOL_SCHEME,
@@ -38,6 +43,8 @@ if (!gotSingleInstanceLock) {
   let primaryWindow: BrowserWindow | null = null
   const mediaStreamRegistry = new MediaStreamRegistry()
   const exportService = new ExportService()
+  let analysisJobQueue: AnalysisJobQueue | null = null
+  let workerService: WorkerService | null = null
 
   app.on('second-instance', () => {
     if (!primaryWindow || primaryWindow.isDestroyed()) return
@@ -54,6 +61,8 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('will-quit', () => {
+    analysisJobQueue?.dispose()
+    workerService?.dispose()
     exportService.dispose()
     mediaStreamRegistry.clearAllTokens()
   })
@@ -96,11 +105,45 @@ if (!gotSingleInstanceLock) {
     const thumbnailService = new ThumbnailService(thumbnailCacheDir)
     void thumbnailService.pruneStaleCache()
 
+    // M9 Phase 2: Lazy Python analysis worker + persistent cache + bounded job queue.
+    // The Python worker is NOT started at launch; it starts only on demand.
+    const analysisCache = new AnalysisCache(path.join(app.getPath('userData'), 'analysis-cache'))
+    workerService = new WorkerService({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      onStatusChanged: (status) => {
+        if (primaryWindow && !primaryWindow.isDestroyed()) {
+          primaryWindow.webContents.send(IPC_CHANNELS.analysis.workerStatus, status)
+        }
+      }
+    })
+    const whisperModelService = new WhisperModelService(
+      path.join(app.getPath('userData'), 'models', 'whisper'),
+      workerService
+    )
+    analysisJobQueue = new AnalysisJobQueue({
+      workerService,
+      cache: analysisCache,
+      whisperModelService,
+      jobsFilePath: path.join(app.getPath('userData'), 'analysis-jobs.json'),
+      maxConcurrency: 1,
+      onJobUpdated: (job) => {
+        if (primaryWindow && !primaryWindow.isDestroyed()) {
+          primaryWindow.webContents.send(IPC_CHANNELS.analysis.jobUpdated, job)
+        }
+      }
+    })
+    void analysisJobQueue.initialize()
+
     registerIpcHandlers({
       projectService,
       thumbnailService,
       mediaStreamRegistry,
       exportService,
+      workerService,
+      analysisCache,
+      analysisJobQueue,
+      whisperModelService,
       onForceClose: forceCloseWindow
     })
 

@@ -9,6 +9,12 @@ export type ThumbnailViewState = {
 
 export type MediaBinViewMode = 'grid' | 'list'
 
+export interface PreviewSeekRequest {
+  assetId: string
+  timeUs: number
+  nonce: number
+}
+
 export interface MediaStoreState {
   selectedAssetId: string | null
   viewMode: MediaBinViewMode
@@ -17,6 +23,7 @@ export interface MediaStoreState {
   importNotice: string | null
   thumbnails: Record<string, ThumbnailViewState>
   availability: Record<string, boolean>
+  pendingPreviewSeek: PreviewSeekRequest | null
 
   selectAsset: (assetId: string | null) => void
   setViewMode: (mode: MediaBinViewMode) => void
@@ -28,6 +35,8 @@ export interface MediaStoreState {
   clearImportFeedback: () => void
   setThumbnailState: (assetId: string, state: ThumbnailViewState) => void
   setAvailabilityMap: (availability: Record<string, boolean>) => void
+  requestPreviewSeek: (assetId: string, timeUs: number) => void
+  clearPendingPreviewSeek: () => void
   removeAssetState: (assetId: string) => void
   resetForProject: () => void
 }
@@ -44,6 +53,7 @@ export const useMediaStore = create<MediaStoreState>((set) => ({
   importNotice: null,
   thumbnails: {},
   availability: {},
+  pendingPreviewSeek: null,
 
   selectAsset: (assetId) => set({ selectedAssetId: assetId }),
   setViewMode: (mode) => set({ viewMode: mode }),
@@ -65,6 +75,15 @@ export const useMediaStore = create<MediaStoreState>((set) => ({
         ...availability
       }
     })),
+  requestPreviewSeek: (assetId, timeUs) =>
+    set({
+      pendingPreviewSeek: {
+        assetId,
+        timeUs: Math.max(0, Math.round(timeUs)),
+        nonce: Date.now()
+      }
+    }),
+  clearPendingPreviewSeek: () => set({ pendingPreviewSeek: null }),
   removeAssetState: (assetId) =>
     set((prev) => {
       const nextThumbs = { ...prev.thumbnails }
@@ -84,6 +103,7 @@ export const useMediaStore = create<MediaStoreState>((set) => ({
       importFailures: [],
       importNotice: null,
       thumbnails: {},
-      availability: {}
+      availability: {},
+      pendingPreviewSeek: null
     })
 }))

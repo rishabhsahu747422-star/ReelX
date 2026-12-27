@@ -7,6 +7,17 @@ import {
   RecentProjectEntrySchema
 } from './project'
 import { ExportSettingsSchema } from './export'
+import {
+  AnalysisCacheStatsSchema,
+  AnalysisJobSchema,
+  AnalysisProviderDescriptorSchema,
+  AnalysisTypeSchema,
+  AudioStreamInfoSchema,
+  ModelDownloadProgressSchema,
+  ModelStatusSchema,
+  WhisperModelSizeSchema,
+  WorkerStatusSchema
+} from './analysis'
 
 /**
  * Shared Zod schemas for IPC payload validation (SRS §6.4, §8.1, NFR-006).
@@ -306,6 +317,95 @@ export const ExportCompletedEventSchema = z
   })
   .strict()
 
+// --- M9 Media Analysis IPC Schemas ---
+
+export const GetAnalysisStatusRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128).optional()
+  })
+  .strict()
+  .optional()
+
+export const GetAssetIntelligenceOverviewRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    assetId: z.string().min(1).max(128),
+    filePath: ValidFilePathSchema
+  })
+  .strict()
+
+export const AnalysisStatusResponseSchema = z
+  .object({
+    worker: WorkerStatusSchema,
+    jobs: z.array(AnalysisJobSchema),
+    providers: z.array(AnalysisProviderDescriptorSchema),
+    cacheStats: AnalysisCacheStatsSchema
+  })
+  .strict()
+
+export const SubmitAnalysisJobRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    assetId: z.string().min(1).max(128),
+    filePath: ValidFilePathSchema,
+    analysisType: AnalysisTypeSchema,
+    settings: z.record(z.string(), z.unknown()).optional()
+  })
+  .strict()
+
+export const SubmitAnalysisJobResponseSchema = z
+  .object({
+    job: AnalysisJobSchema,
+    deduplicated: z.boolean()
+  })
+  .strict()
+
+export const CancelAnalysisJobRequestSchema = z
+  .object({
+    jobId: z.string().min(1).max(128)
+  })
+  .strict()
+
+export const GetAnalysisKeyframeRequestSchema = z
+  .object({
+    cacheKey: z.string().regex(/^[a-f0-9]{64}$/),
+    fileName: z.string().regex(/^[a-zA-Z0-9_-]+\.jpg$/)
+  })
+  .strict()
+
+export const ListAudioStreamsRequestSchema = z
+  .object({
+    filePath: ValidFilePathSchema
+  })
+  .strict()
+
+export const DownloadWhisperModelRequestSchema = z
+  .object({
+    modelSize: WhisperModelSizeSchema
+  })
+  .strict()
+
+export const DeleteWhisperModelRequestSchema = z
+  .object({
+    modelSize: WhisperModelSizeSchema
+  })
+  .strict()
+
+export const ListAudioStreamsResponseSchema = z
+  .object({
+    streams: z.array(AudioStreamInfoSchema)
+  })
+  .strict()
+
+export const ListModelsResponseSchema = z
+  .object({
+    modelsDir: z.string().min(1),
+    models: z.array(ModelStatusSchema)
+  })
+  .strict()
+
+export { ModelDownloadProgressSchema }
+
 export const IpcErrorCodeSchema = z.enum([
   'INVALID_PAYLOAD',
   'UNAUTHORIZED_SENDER',
@@ -363,6 +463,18 @@ export type StartExportResponse = z.infer<typeof StartExportResponseSchema>
 export type CancelExportRequest = z.infer<typeof CancelExportRequestSchema>
 export type ExportProgressEvent = z.infer<typeof ExportProgressEventSchema>
 export type ExportCompletedEvent = z.infer<typeof ExportCompletedEventSchema>
+export type GetAnalysisStatusRequest = z.infer<typeof GetAnalysisStatusRequestSchema>
+export type GetAssetIntelligenceOverviewRequest = z.infer<
+  typeof GetAssetIntelligenceOverviewRequestSchema
+>
+export type AnalysisStatusResponse = z.infer<typeof AnalysisStatusResponseSchema>
+export type SubmitAnalysisJobRequest = z.infer<typeof SubmitAnalysisJobRequestSchema>
+export type SubmitAnalysisJobResponse = z.infer<typeof SubmitAnalysisJobResponseSchema>
+export type CancelAnalysisJobRequest = z.infer<typeof CancelAnalysisJobRequestSchema>
+export type GetAnalysisKeyframeRequest = z.infer<typeof GetAnalysisKeyframeRequestSchema>
+export type ListAudioStreamsRequest = z.infer<typeof ListAudioStreamsRequestSchema>
+export type DownloadWhisperModelRequest = z.infer<typeof DownloadWhisperModelRequestSchema>
+export type DeleteWhisperModelRequest = z.infer<typeof DeleteWhisperModelRequestSchema>
 export type RecentProjectEntryList = z.infer<typeof RecentProjectEntrySchema>[]
 export type IpcErrorCode = z.infer<typeof IpcErrorCodeSchema>
 export type IpcError = z.infer<typeof IpcErrorSchema>

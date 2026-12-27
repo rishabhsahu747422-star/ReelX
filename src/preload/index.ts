@@ -1,17 +1,34 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS, type IpcResult, type ReelXPreloadApi } from '../shared/ipc'
+import type {
+  AnalysisCacheStats,
+  AnalysisJob,
+  AssetIntelligenceOverview,
+  AudioStreamInfo,
+  ModelDownloadProgress,
+  ModelStatus,
+  WorkerStatus
+} from '../shared/analysis'
 import type { RecentProjectEntry } from '../shared/project'
 import type {
+  AnalysisStatusResponse,
   AppInfoResponse,
+  CancelAnalysisJobRequest,
   CancelExportRequest,
   CheckAssetsRequest,
   CheckAssetsResponse,
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  DeleteWhisperModelRequest,
+  DownloadWhisperModelRequest,
   ExportCompletedEvent,
   ExportProgressEvent,
+  GetAnalysisKeyframeRequest,
+  GetAnalysisStatusRequest,
+  GetAssetIntelligenceOverviewRequest,
   GetThumbnailRequest,
+  ListAudioStreamsRequest,
   MediaImportResult,
   OpenProjectRequest,
   PickExportPathRequest,
@@ -29,6 +46,8 @@ import type {
   SetDirtyStateRequest,
   StartExportRequest,
   StartExportResponse,
+  SubmitAnalysisJobRequest,
+  SubmitAnalysisJobResponse,
   SystemDiagnostics,
   ThumbnailResponse,
   WindowStateResponse
@@ -137,6 +156,71 @@ const api: ReelXPreloadApi = {
       ipcRenderer.on(IPC_CHANNELS.export.completed, handler)
       return (): void => {
         ipcRenderer.removeListener(IPC_CHANNELS.export.completed, handler)
+      }
+    }
+  },
+  analysis: {
+    getStatus: (payload?: GetAnalysisStatusRequest): Promise<IpcResult<AnalysisStatusResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.getStatus, payload),
+    getAssetOverview: (
+      payload: GetAssetIntelligenceOverviewRequest
+    ): Promise<IpcResult<AssetIntelligenceOverview>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.getAssetOverview, payload),
+    probeWorker: (): Promise<IpcResult<WorkerStatus>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.probeWorker),
+    shutdownWorker: (): Promise<IpcResult<WorkerStatus>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.shutdownWorker),
+    submitJob: (payload: SubmitAnalysisJobRequest): Promise<IpcResult<SubmitAnalysisJobResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.submitJob, payload),
+    cancelJob: (payload: CancelAnalysisJobRequest): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.cancelJob, payload),
+    getKeyframe: (
+      payload: GetAnalysisKeyframeRequest
+    ): Promise<IpcResult<{ dataUrl: string | null }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.getKeyframe, payload),
+    listAudioStreams: (
+      payload: ListAudioStreamsRequest
+    ): Promise<IpcResult<{ streams: AudioStreamInfo[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.listAudioStreams, payload),
+    listModels: (): Promise<IpcResult<{ modelsDir: string; models: ModelStatus[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.listModels),
+    downloadModel: (
+      payload: DownloadWhisperModelRequest
+    ): Promise<IpcResult<{ model: ModelStatus }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.downloadModel, payload),
+    cancelModelDownload: (): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.cancelModelDownload),
+    deleteModel: (
+      payload: DeleteWhisperModelRequest
+    ): Promise<IpcResult<{ deleted: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.deleteModel, payload),
+    clearCache: (): Promise<IpcResult<{ removed: number; cacheStats: AnalysisCacheStats }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.clearCache),
+    onJobUpdated: (listener: (job: AnalysisJob) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, data: AnalysisJob): void => {
+        listener(data)
+      }
+      ipcRenderer.on(IPC_CHANNELS.analysis.jobUpdated, handler)
+      return (): void => {
+        ipcRenderer.removeListener(IPC_CHANNELS.analysis.jobUpdated, handler)
+      }
+    },
+    onWorkerStatus: (listener: (status: WorkerStatus) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, data: WorkerStatus): void => {
+        listener(data)
+      }
+      ipcRenderer.on(IPC_CHANNELS.analysis.workerStatus, handler)
+      return (): void => {
+        ipcRenderer.removeListener(IPC_CHANNELS.analysis.workerStatus, handler)
+      }
+    },
+    onModelDownloadProgress: (listener: (event: ModelDownloadProgress) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, data: ModelDownloadProgress): void => {
+        listener(data)
+      }
+      ipcRenderer.on(IPC_CHANNELS.analysis.modelDownloadProgress, handler)
+      return (): void => {
+        ipcRenderer.removeListener(IPC_CHANNELS.analysis.modelDownloadProgress, handler)
       }
     }
   }

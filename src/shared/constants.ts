@@ -2,10 +2,10 @@ export const APP_INFO = {
   name: 'ReelX',
   subtitle: 'Desktop Video Editor',
   version: '0.1.0',
-  phase: 'Phase 1',
-  currentMilestone: 'M8',
-  currentMilestoneTitle: 'Stabilization & Release Readiness',
-  nextMilestone: 'Phase 2 (not started)',
+  phase: 'Phase 2',
+  currentMilestone: 'M13',
+  currentMilestoneTitle: 'Media Intelligence Integration',
+  nextMilestone: 'Phase 3 — AI Editing (not started)',
   srsVersion: '1.0'
 } as const
 

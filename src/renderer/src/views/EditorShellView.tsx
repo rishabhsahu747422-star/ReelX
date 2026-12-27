@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  Activity,
   FolderOpen,
   FolderPlus,
   Save,
@@ -26,6 +27,7 @@ import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { VideoPreviewMonitor } from '../components/preview/VideoPreviewMonitor'
 import { TimelinePreviewMonitor } from '../components/preview/TimelinePreviewMonitor'
 import { ExportDialog } from '../components/export/ExportDialog'
+import { AnalysisDialog } from '../components/analysis/AnalysisDialog'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 
@@ -78,6 +80,7 @@ export function EditorShellView({
   const setPreviewMode = useTimelineStore((state) => state.setPreviewMode)
   const clearClipSelection = useTimelineStore((state) => state.clearClipSelection)
   const [isExportOpen, setIsExportOpen] = useState(false)
+  const [isAnalysisOpen, setIsAnalysisOpen] = useState(false)
 
   const timelineDurationUs = activeProject ? getProjectTimelineDurationUs(activeProject.tracks) : 0
 
@@ -198,6 +201,15 @@ export function EditorShellView({
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
           <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsAnalysisOpen(true)}
+            title="Open local Python media analysis status and job queue"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Analysis
+          </Button>
           <Button
             variant="primary"
             size="sm"
@@ -504,6 +516,14 @@ export function EditorShellView({
         isOpen={isExportOpen}
         project={activeProject}
         onClose={() => setIsExportOpen(false)}
+      />
+
+      {/* M9 Local Media Analysis Infrastructure Dialog */}
+      <AnalysisDialog
+        isOpen={isAnalysisOpen}
+        project={activeProject}
+        selectedAssetId={selectedAssetId}
+        onClose={() => setIsAnalysisOpen(false)}
       />
     </div>
   )

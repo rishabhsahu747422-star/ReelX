@@ -6,6 +6,12 @@ directories:
 files:
   - out/**/*
   - package.json
+extraResources:
+  - from: python/reelx_worker
+    to: python/reelx_worker
+    filter:
+      - "**/*.py"
+      - "**/*.txt"
 asar: true
 win:
   target:

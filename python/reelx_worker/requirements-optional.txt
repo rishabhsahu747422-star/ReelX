@@ -1,0 +1,11 @@
+# ReelX Python Analysis Worker Dependencies
+#
+# Installed for M10 (Scene Detection & Keyframe Extraction):
+#   scenedetect==0.7.4
+#   opencv-python-headless==5.1.0.95  (note: scenedetect pulls opencv-python==5.1.0.95)
+#   numpy==2.5.5
+#
+# Future milestones (NOT auto-installed or downloaded in M10):
+#   - Speech transcription (M11+): faster-whisper (no model weights downloaded automatically)
+#
+# Always preserve CPU fallback for systems without CUDA/cuDNN or with <= 4 GB VRAM.
