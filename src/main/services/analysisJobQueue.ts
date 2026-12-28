@@ -27,6 +27,37 @@ import type { WhisperModelService } from './whisperModelService'
 import { WorkerProtocolError, type WorkerService } from './workerService'
 
 const MAX_PERSISTED_JOBS = 100
+const SCENE_DETECTION_IDLE_TIMEOUT_MS = 3 * 60 * 1000 // 3 min stall watchdog (resets on real progress)
+
+export function computeOperationTimeouts(
+  analysisType: AnalysisType,
+  durationUs: number
+): { timeoutMs?: number; idleTimeoutMs?: number } {
+  const durationSec = Math.max(0, durationUs / 1_000_000)
+  if (analysisType === 'scene_detection') {
+    // Hard ceiling scales with real media duration (min 15 min, max 4 hr), while idleTimeoutMs catches hangs fast.
+    const scaledMs = Math.ceil(durationSec * 4) * 1000
+    return {
+      timeoutMs: Math.max(15 * 60 * 1000, Math.min(4 * 60 * 60 * 1000, scaledMs)),
+      idleTimeoutMs: SCENE_DETECTION_IDLE_TIMEOUT_MS
+    }
+  }
+  if (analysisType === 'transcription') {
+    const scaledMs = Math.ceil(durationSec * 6) * 1000
+    return {
+      timeoutMs: Math.max(30 * 60 * 1000, Math.min(6 * 60 * 60 * 1000, scaledMs)),
+      idleTimeoutMs: 5 * 60 * 1000
+    }
+  }
+  if (analysisType === 'audio_analysis') {
+    const scaledMs = Math.ceil(durationSec * 2) * 1000
+    return {
+      timeoutMs: Math.max(10 * 60 * 1000, Math.min(2 * 60 * 60 * 1000, scaledMs)),
+      idleTimeoutMs: 2 * 60 * 1000
+    }
+  }
+  return {}
+}
 
 interface QueuedJobInternal {
   job: AnalysisJob
@@ -41,6 +72,7 @@ export interface AnalysisJobQueueOptions {
   jobsFilePath: string
   whisperModelService?: WhisperModelService
   maxConcurrency?: number
+  ffmpegPath?: string
   ffprobePath?: string
   onJobUpdated?: (job: AnalysisJob) => void
 }
@@ -56,6 +88,7 @@ export class AnalysisJobQueue {
   private readonly jobsFilePath: string
   private readonly whisperModelService?: WhisperModelService
   private readonly maxConcurrency: number
+  private readonly ffmpegPath: string
   private readonly ffprobePath: string
   private readonly onJobUpdated?: (job: AnalysisJob) => void
 
@@ -72,6 +105,7 @@ export class AnalysisJobQueue {
     this.jobsFilePath = normalizeAbsolutePath(options.jobsFilePath)
     this.whisperModelService = options.whisperModelService
     this.maxConcurrency = Math.max(1, Math.min(4, options.maxConcurrency ?? 1))
+    this.ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
     this.ffprobePath = options.ffprobePath ?? 'ffprobe'
     this.onJobUpdated = options.onJobUpdated
   }
@@ -520,10 +554,13 @@ export class AnalysisJobQueue {
     })
 
     try {
+      const jobStartMs = Date.now()
       // 1. Validate source media file exists, is readable, and passes FFprobe.
+      const probeStartMs = Date.now()
       const probed = await analyzeMediaFile(item.filePath, {
         ffprobePath: this.ffprobePath
       })
+      const probeMs = Date.now() - probeStartMs
 
       if (!contract.supportedMediaTypes.includes(probed.mediaType)) {
         throw new IpcAppError(
@@ -580,6 +617,7 @@ export class AnalysisJobQueue {
       })
 
       // 2. Fast fingerprint & cache lookup (does NOT start Python worker on cache hit!).
+      const cacheLookupStartMs = Date.now()
       const fileIdentity = await computeFileIdentity(probed.path)
       const cacheLookup = await this.cache.lookup({
         fileIdentity,
@@ -588,6 +626,7 @@ export class AnalysisJobQueue {
         analyzerVersion: contract.version,
         settings: item.job.settings
       })
+      const cacheLookupMs = Date.now() - cacheLookupStartMs
 
       if (cacheLookup.entry) {
         const validatedCached = contract.resultSchema.safeParse(cacheLookup.entry.result)
@@ -670,6 +709,8 @@ export class AnalysisJobQueue {
       const keyframeOutputDir = isSceneDetection
         ? this.cache.getKeyframeDir(cacheLookup.cacheKey)
         : undefined
+      const timeouts = computeOperationTimeouts(current.analysisType, probed.durationUs)
+      const workerStartMs = Date.now()
       const rawResult = await this.workerService.runAnalysisJob({
         requestId: item.requestId,
         jobId: current.jobId,
@@ -682,11 +723,14 @@ export class AnalysisJobQueue {
         keyframeOutputDir,
         keyframeDirKey: isSceneDetection ? cacheLookup.cacheKey : undefined,
         modelPath,
+        ffmpegPath: this.ffmpegPath,
+        ffprobePath: this.ffprobePath,
         audioSampleRate: selectedAudioMeta?.sampleRate,
         audioChannels: selectedAudioMeta?.channels,
         audioCodecName: selectedAudioMeta?.codecName,
         settings: current.settings,
-        timeoutMs: isTranscription ? 30 * 60 * 1000 : undefined,
+        timeoutMs: timeouts.timeoutMs,
+        idleTimeoutMs: timeouts.idleTimeoutMs,
         onProgress: (evt) => {
           current = this.updateJob(current, {
             status: 'processing',
@@ -696,6 +740,7 @@ export class AnalysisJobQueue {
           })
         }
       })
+      const workerMs = Date.now() - workerStartMs
 
       if (item.cancelledBeforeStart) {
         this.updateJob(current, {
@@ -740,6 +785,7 @@ export class AnalysisJobQueue {
       }
 
       // 4. Persist validated result atomically in local cache.
+      const cacheWriteStartMs = Date.now()
       await this.cache.store({
         cacheKey: cacheLookup.cacheKey,
         fileIdentity,
@@ -749,6 +795,7 @@ export class AnalysisJobQueue {
         settings: current.settings,
         result: validatedResult.data
       })
+      const cacheWriteMs = Date.now() - cacheWriteStartMs
 
       this.updateJob(current, {
         status: 'completed',
@@ -759,10 +806,28 @@ export class AnalysisJobQueue {
         result: validatedResult.data,
         completedAt: new Date().toISOString()
       })
-      logger.info('analysis-queue', 'Analysis job completed', {
+      const timingSummary: Record<string, unknown> = {
         jobId: current.jobId,
-        analysisType: current.analysisType
-      })
+        analysisType: current.analysisType,
+        probeMs,
+        cacheLookupMs,
+        workerMs,
+        cacheWriteMs,
+        totalMs: Date.now() - jobStartMs
+      }
+      if (isSceneDetection) {
+        const sceneRes = validatedResult.data as SceneDetectionResult
+        timingSummary['sceneCount'] = sceneRes.scenes.length
+        timingSummary['framesProcessed'] = sceneRes.totalFramesProcessed
+        if (sceneRes.timings) {
+          timingSummary['decodeBackend'] = sceneRes.timings.decodeBackend
+          timingSummary['keyframeBackend'] = sceneRes.timings.keyframeBackend
+          timingSummary['detectMs'] = sceneRes.timings.detectMs
+          timingSummary['keyframeMs'] = sceneRes.timings.keyframeMs
+          timingSummary['effectiveFps'] = sceneRes.timings.effectiveFps
+        }
+      }
+      logger.info('analysis-queue', 'Analysis job completed', timingSummary)
     } catch (error) {
       const isCancelled =
         item.cancelledBeforeStart ||

@@ -43,7 +43,16 @@ def get_device_info(probe_cuda: bool = False) -> dict[str, Any]:
         except Exception:
             cuda_device_count = 0
 
-    cuda_available = cuda_device_count > 0
+    cuda_runtime_ok = False
+    if cuda_device_count > 0:
+        try:
+            from .transcription import probe_cuda_runtime
+
+            cuda_runtime_ok, _ = probe_cuda_runtime()
+        except Exception:
+            cuda_runtime_ok = False
+
+    cuda_available = cuda_device_count > 0 and cuda_runtime_ok
     return {
         "platform": sys.platform,
         "arch": platform.machine() or "unknown",

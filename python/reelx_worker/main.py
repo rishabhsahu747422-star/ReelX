@@ -60,6 +60,15 @@ class WorkerRuntime:
             )
         except ValueError as exc:
             self.writer.error(request_id, "INVALID_ARGUMENT", str(exc), retryable=False)
+        except RuntimeError as exc:
+            detail = " ".join(str(exc).split()).strip()[:240]
+            self.writer.log("error", "worker", f"RuntimeError in op '{op}': {detail}")
+            self.writer.error(
+                request_id,
+                "WORKER_ERROR",
+                detail or f"Worker failed while running '{op}': RuntimeError",
+                retryable=False,
+            )
         except Exception as exc:  # noqa: BLE001
             self.writer.log("error", "worker", f"Unhandled error in op '{op}': {type(exc).__name__}")
             self.writer.error(

@@ -37,6 +37,8 @@ interface PendingRequest {
   id: string
   op: string
   timer: ReturnType<typeof setTimeout> | null
+  idleTimer: ReturnType<typeof setTimeout> | null
+  idleTimeoutMs: number | null
   onProgress?: (event: WorkerProgressEvent) => void
   resolve: (value: unknown) => void
   reject: (error: Error) => void
@@ -146,11 +148,22 @@ export class WorkerService {
     this.options.onStatusChanged?.(this.getStatus())
   }
 
+  private clearPendingTimers(req: PendingRequest): void {
+    if (req.timer) {
+      clearTimeout(req.timer)
+      req.timer = null
+    }
+    if (req.idleTimer) {
+      clearTimeout(req.idleTimer)
+      req.idleTimer = null
+    }
+  }
+
   private rejectAllPending(code: string, message: string): void {
     const entries = Array.from(this.pending.values())
     this.pending.clear()
     for (const req of entries) {
-      if (req.timer) clearTimeout(req.timer)
+      this.clearPendingTimers(req)
       req.reject(new WorkerProtocolError(code, message, true))
     }
   }
@@ -255,16 +268,19 @@ export class WorkerService {
 
     if (msg.type === 'progress') {
       const pending = this.pending.get(msg.id)
-      pending?.onProgress?.({
-        requestId: msg.id,
-        stage: msg.stage,
-        percent: msg.percent,
-        message: msg.message,
-        processedUnits: msg.processedUnits,
-        totalUnits: msg.totalUnits,
-        currentTimeUs: msg.currentTimeUs,
-        keyframesExtracted: msg.keyframesExtracted
-      })
+      if (pending) {
+        this.resetIdleTimer(pending)
+        pending.onProgress?.({
+          requestId: msg.id,
+          stage: msg.stage,
+          percent: msg.percent,
+          message: msg.message,
+          processedUnits: msg.processedUnits,
+          totalUnits: msg.totalUnits,
+          currentTimeUs: msg.currentTimeUs,
+          keyframesExtracted: msg.keyframesExtracted
+        })
+      }
       return
     }
 
@@ -272,7 +288,7 @@ export class WorkerService {
       const pending = this.pending.get(msg.id)
       if (!pending) return
       this.pending.delete(msg.id)
-      if (pending.timer) clearTimeout(pending.timer)
+      this.clearPendingTimers(pending)
       this.emitStatus()
       pending.resolve(msg.data)
       return
@@ -282,7 +298,7 @@ export class WorkerService {
       const pending = this.pending.get(msg.id)
       if (!pending) return
       this.pending.delete(msg.id)
-      if (pending.timer) clearTimeout(pending.timer)
+      this.clearPendingTimers(pending)
       this.emitStatus()
       pending.reject(
         new WorkerProtocolError(msg.code, msg.message, Boolean(msg.retryable))
@@ -468,12 +484,86 @@ export class WorkerService {
     })
   }
 
+  private resetIdleTimer(pending: PendingRequest): void {
+    if (!pending.idleTimeoutMs || pending.idleTimeoutMs <= 0) return
+    if (pending.idleTimer) clearTimeout(pending.idleTimer)
+    const idleMs = pending.idleTimeoutMs
+    pending.idleTimer = setTimeout(() => {
+      this.handleRequestTimeout(
+        pending.id,
+        pending.op,
+        `Worker operation "${pending.op}" stalled with no progress for ${idleMs}ms.`
+      )
+    }, idleMs)
+  }
+
+  private handleRequestTimeout(id: string, _op: string, message: string): void {
+    const pending = this.pending.get(id)
+    if (!pending) return
+    this.pending.delete(id)
+    this.clearPendingTimers(pending)
+    this.emitStatus()
+
+    // Send graceful cancellation first, then verify worker stays responsive.
+    // If the worker is truly wedged inside a blocking call, force-kill its process tree
+    // so zero orphan Python/FFmpeg subprocesses survive and subsequent retries recover cleanly.
+    const timedOutPid = this.child?.pid ?? null
+    try {
+      this.writeJsonLine({ type: 'cancel', id: `can_${nanoid(8)}`, targetId: id })
+    } catch {
+      // Ignore write failure on dead worker.
+    }
+
+    if (timedOutPid && this.child) {
+      const healthReqId = `hlth_${nanoid(8)}`
+      let healthSettled = false
+      const healthGrace = setTimeout(() => {
+        if (healthSettled) return
+        healthSettled = true
+        this.pending.delete(healthReqId)
+        if (this.child?.pid === timedOutPid) {
+          logger.warn('worker', 'Worker unresponsive after timeout cancel; terminating process tree', {
+            pid: timedOutPid
+          })
+          this.lastCrashAtMs = Date.now()
+          forceKillTree(timedOutPid)
+        }
+      }, 2_500)
+      healthGrace.unref?.()
+
+      this.pending.set(healthReqId, {
+        id: healthReqId,
+        op: 'health',
+        timer: null,
+        idleTimer: null,
+        idleTimeoutMs: null,
+        resolve: () => {
+          healthSettled = true
+          clearTimeout(healthGrace)
+        },
+        reject: () => {
+          healthSettled = true
+          clearTimeout(healthGrace)
+        }
+      })
+      try {
+        this.writeJsonLine({ type: 'request', id: healthReqId, op: 'health', args: {} })
+      } catch {
+        clearTimeout(healthGrace)
+        this.pending.delete(healthReqId)
+      }
+    }
+
+    pending.reject(new WorkerProtocolError('TIMEOUT', message, true))
+  }
+
   async sendRequest<TResult = unknown>(
     op: string,
     args: Record<string, unknown>,
     options?: {
       requestId?: string
       timeoutMs?: number
+      idleTimeoutMs?: number
       onProgress?: (event: WorkerProgressEvent) => void
     }
   ): Promise<TResult> {
@@ -481,40 +571,35 @@ export class WorkerService {
 
     const id = options?.requestId ?? `req_${nanoid(12)}`
     const timeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+    const idleTimeoutMs = options?.idleTimeoutMs ?? null
 
     return new Promise<TResult>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(id)
-        this.emitStatus()
-        // Attempt graceful cancellation in worker on timeout.
-        try {
-          this.writeJsonLine({ type: 'cancel', id: `can_${nanoid(8)}`, targetId: id })
-        } catch {
-          // Ignore write failure on dead worker.
-        }
-        reject(
-          new WorkerProtocolError(
-            'TIMEOUT',
-            `Worker operation "${op}" timed out after ${timeoutMs}ms.`,
-            true
-          )
+        this.handleRequestTimeout(
+          id,
+          op,
+          `Worker operation "${op}" timed out after ${timeoutMs}ms.`
         )
       }, timeoutMs)
 
-      this.pending.set(id, {
+      const entry: PendingRequest = {
         id,
         op,
         timer,
+        idleTimer: null,
+        idleTimeoutMs,
         onProgress: options?.onProgress,
         resolve: resolve as (value: unknown) => void,
         reject
-      })
+      }
+      this.pending.set(id, entry)
+      this.resetIdleTimer(entry)
       this.emitStatus()
 
       try {
         this.writeJsonLine({ type: 'request', id, op, args })
       } catch (error) {
-        clearTimeout(timer)
+        this.clearPendingTimers(entry)
         this.pending.delete(id)
         this.emitStatus()
         reject(
@@ -563,7 +648,10 @@ export class WorkerService {
     audioChannels?: number | null
     audioCodecName?: string | null
     settings: Record<string, unknown>
+    ffmpegPath?: string
+    ffprobePath?: string
     timeoutMs?: number
+    idleTimeoutMs?: number
     onProgress?: (event: WorkerProgressEvent) => void
   }): Promise<unknown> {
     return this.sendRequest(
@@ -579,6 +667,8 @@ export class WorkerService {
         ...(params.keyframeOutputDir ? { keyframeOutputDir: params.keyframeOutputDir } : {}),
         ...(params.keyframeDirKey ? { keyframeDirKey: params.keyframeDirKey } : {}),
         ...(params.modelPath ? { modelPath: params.modelPath } : {}),
+        ...(params.ffmpegPath ? { ffmpegPath: params.ffmpegPath } : {}),
+        ...(params.ffprobePath ? { ffprobePath: params.ffprobePath } : {}),
         ...(params.audioSampleRate ? { audioSampleRate: params.audioSampleRate } : {}),
         ...(params.audioChannels ? { audioChannels: params.audioChannels } : {}),
         ...(params.audioCodecName ? { audioCodecName: params.audioCodecName } : {}),
@@ -587,6 +677,7 @@ export class WorkerService {
       {
         requestId: params.requestId,
         timeoutMs: params.timeoutMs ?? DEFAULT_JOB_TIMEOUT_MS,
+        idleTimeoutMs: params.idleTimeoutMs,
         onProgress: params.onProgress
       }
     )

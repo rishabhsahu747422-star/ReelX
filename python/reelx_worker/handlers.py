@@ -181,7 +181,7 @@ def dispatch_operation(
         if analysis_type in UNIMPLEMENTED_ANALYZERS:
             return False, (
                 "NOT_IMPLEMENTED",
-                f"Analyzer '{analysis_type}' contract is registered but not implemented in M9.",
+                f"Standalone analyzer '{analysis_type}' is not runnable directly (silence detection is in 'audio_analysis', scene keyframes are in 'scene_detection', visual analysis is planned).",
                 False,
             )
         return False, (

@@ -11,11 +11,13 @@ Design guarantees:
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,6 +40,91 @@ VOCAB_CANDIDATE_FILES = ("vocabulary.txt", "vocabulary.json")
 
 CHUNK_DURATION_SEC = 600.0  # 10 minutes per extracted WAV chunk
 CHUNK_OVERLAP_SEC = 4.0     # 4s overlap to preserve words straddling chunk borders
+
+_CUDA_POISONED = False
+_DLL_DIRS_REGISTERED = False
+
+
+def _register_nvidia_pip_dll_dirs() -> None:
+    """Adds pip-installed nvidia/*/bin directories on Windows if present (no-op otherwise)."""
+    global _DLL_DIRS_REGISTERED
+    if _DLL_DIRS_REGISTERED or sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
+        return
+    _DLL_DIRS_REGISTERED = True
+    try:
+        import site
+
+        roots: list[str] = []
+        try:
+            roots.extend(site.getsitepackages())
+        except Exception:
+            pass
+        try:
+            user_site = site.getusersitepackages()
+            if isinstance(user_site, str):
+                roots.append(user_site)
+        except Exception:
+            pass
+        for root in roots:
+            nvidia_dir = os.path.join(root, "nvidia")
+            if not os.path.isdir(nvidia_dir):
+                continue
+            for entry in os.listdir(nvidia_dir):
+                bin_dir = os.path.join(nvidia_dir, entry, "bin")
+                if os.path.isdir(bin_dir):
+                    try:
+                        os.add_dll_directory(bin_dir)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+
+def probe_cuda_runtime() -> tuple[bool, str | None]:
+    """Checks whether CUDA 12 runtime DLLs required by CTranslate2 can actually be loaded.
+
+    Prevents initializing CTranslate2 on CUDA when only the GPU driver is present without
+    cuBLAS (which otherwise throws RuntimeError: cublas64_12.dll missing on transcribe and
+    can poison CTranslate2's loader state so subsequent CUDA retries deadlock in-process).
+    """
+    if _CUDA_POISONED:
+        return False, "CUDA runtime failed earlier in this worker session; using CPU fallback."
+
+    _register_nvidia_pip_dll_dirs()
+
+    libs: tuple[str, ...]
+    if sys.platform == "win32":
+        libs = ("cublas64_12.dll", "cublasLt64_12.dll")
+    elif sys.platform.startswith("linux"):
+        libs = ("libcublas.so.12",)
+    else:
+        return False, "CUDA is not supported on this platform."
+
+    for lib_name in libs:
+        try:
+            ctypes.CDLL(lib_name)
+        except OSError:
+            return (
+                False,
+                f"CUDA runtime library '{lib_name}' is not installed or cannot be loaded.",
+            )
+    return True, None
+
+
+def _is_cuda_runtime_error(message: str) -> bool:
+    low = message.lower()
+    return any(
+        token in low
+        for token in (
+            "cuda",
+            "cublas",
+            "cudnn",
+            "nvcuda",
+            "libcudart",
+            "out of memory",
+            "cannot be loaded",
+        )
+    )
 
 
 def _to_int_us(seconds: float) -> int:
@@ -204,12 +291,13 @@ def _extract_audio_chunk(
     duration_sec: float,
     output_wav: str,
     cancel_event: threading.Event,
+    ffmpeg_bin: str = "ffmpeg",
 ) -> None:
     """Extracts a bounded mono 16 kHz PCM WAV chunk via FFmpeg with cancellation."""
     from .handlers import JobCancelledError
 
     cmd = [
-        "ffmpeg",
+        ffmpeg_bin,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -240,6 +328,14 @@ def _extract_audio_chunk(
         shell=False,
         creationflags=creationflags,
     )
+    stderr_chunks: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        if proc.stderr is not None:
+            stderr_chunks.append(proc.stderr.read())
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
     try:
         while proc.poll() is None:
             if cancel_event.is_set():
@@ -248,17 +344,25 @@ def _extract_audio_chunk(
                     proc.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
                 raise JobCancelledError("Transcription cancelled during audio extraction.")
             time.sleep(0.05)
 
+        err_thread.join(timeout=2.0)
         if proc.returncode != 0:
-            err_text = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", errors="replace").strip()
+            err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
             if "does not contain any stream" in err_text or "matches no streams" in err_text:
                 raise ValueError(f"Audio stream #{audio_stream_index} was not found in the source file.")
             raise RuntimeError(err_text or f"FFmpeg audio extraction failed (code {proc.returncode}).")
     finally:
         if proc.stderr:
-            proc.stderr.close()
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
 
 
 def _resolve_device_and_compute(
@@ -289,6 +393,11 @@ def _resolve_device_and_compute(
     if requested_device == "cuda":
         if cuda_count <= 0:
             raise RuntimeError("CUDA was explicitly requested, but no compatible CUDA GPU was detected.")
+        runtime_ok, runtime_err = probe_cuda_runtime()
+        if not runtime_ok:
+            raise RuntimeError(
+                f"{runtime_err} Install CUDA 12 runtime / nvidia-cublas-cu12 or switch Device to Auto or CPU."
+            )
         compute = requested_compute if requested_compute != "auto" else (
             "float16" if "float16" in cuda_supported else "int8_float16" if "int8_float16" in cuda_supported else "int8"
         )
@@ -304,14 +413,22 @@ def _resolve_device_and_compute(
             raise RuntimeError(f"CPU compute type '{compute}' is not supported ({sorted(cpu_supported)}).")
         return "cpu", compute, None
 
-    # Auto mode: prefer CUDA when available, otherwise explicitly note CPU fallback.
+    # Auto mode: prefer CUDA ONLY when both device and CUDA 12 runtime DLLs are actually loadable.
     if cuda_count > 0 and cuda_supported:
+        runtime_ok, runtime_err = probe_cuda_runtime()
+        if runtime_ok:
+            compute = (
+                requested_compute
+                if requested_compute != "auto" and requested_compute in cuda_supported
+                else ("int8_float16" if "int8_float16" in cuda_supported else "float16" if "float16" in cuda_supported else "int8")
+            )
+            return "cuda", compute, None
         compute = (
             requested_compute
-            if requested_compute != "auto" and requested_compute in cuda_supported
-            else ("int8_float16" if "int8_float16" in cuda_supported else "float16" if "float16" in cuda_supported else "int8")
+            if requested_compute != "auto" and requested_compute in cpu_supported
+            else ("int8" if "int8" in cpu_supported else "float32")
         )
-        return "cuda", compute, None
+        return "cpu", compute, f"{runtime_err} Using CPU {compute} fallback."
 
     compute = (
         requested_compute
@@ -357,6 +474,7 @@ def run_transcription(
 
     file_path = args.get("filePath")
     model_path = args.get("modelPath")
+    ffmpeg_bin = str(args.get("ffmpegPath") or "ffmpeg")
     duration_us = int(args.get("durationUs", 0) or 0)
     settings = args.get("settings") if isinstance(args.get("settings"), dict) else {}
 
@@ -416,9 +534,11 @@ def run_transcription(
                 local_files_only=True,
             )
         except Exception as exc:
+            global _CUDA_POISONED
             msg = str(exc)
-            is_oom_or_cuda = "cuda" in msg.lower() or "out of memory" in msg.lower() or "cublas" in msg.lower() or "cudnn" in msg.lower()
-            if requested_device == "auto" and actual_device == "cuda" and is_oom_or_cuda:
+            is_cuda_err = _is_cuda_runtime_error(msg)
+            if requested_device == "auto" and actual_device == "cuda" and is_cuda_err:
+                _CUDA_POISONED = True
                 # Explicit transparent fallback to CPU when auto-selected CUDA fails.
                 fallback_reason = f"CUDA failed ({type(exc).__name__}); switched to CPU int8 fallback."
                 actual_device = "cpu"
@@ -435,7 +555,8 @@ def run_transcription(
                     compute_type="int8",
                     local_files_only=True,
                 )
-            elif is_oom_or_cuda:
+            elif is_cuda_err:
+                _CUDA_POISONED = True
                 raise RuntimeError(f"CUDA_ERROR: {msg}") from exc
             else:
                 raise
@@ -481,6 +602,19 @@ def run_transcription(
                 duration_sec=chunk_len_sec,
                 output_wav=wav_path,
                 cancel_event=cancel_event,
+                ffmpeg_bin=ffmpeg_bin,
+            )
+
+            base_pct = max(1.0, min(98.0, (chunk_start_sec / total_duration_sec) * 100.0))
+            writer.progress(
+                request_id,
+                stage="transcribing",
+                percent=base_pct,
+                message=(
+                    f"Analyzing speech in chunk {chunk_idx + 1}/{len(chunks)} "
+                    f"on {actual_device.upper()} ({actual_compute})…"
+                ),
+                current_time_us=_to_int_us(chunk_start_sec),
             )
 
             try:
@@ -494,14 +628,59 @@ def run_transcription(
                 )
             except Exception as exc:
                 msg = str(exc)
-                if "out of memory" in msg.lower() or "cuda" in msg.lower():
-                    raise RuntimeError(f"CUDA_OOM: {msg}. Try a smaller model or switch Device to CPU.") from exc
-                raise
+                if _is_cuda_runtime_error(msg):
+                    _CUDA_POISONED = True
+                    if requested_device == "auto" and actual_device == "cuda":
+                        fallback_reason = (
+                            f"CUDA failed during transcription ({msg}); switched to CPU int8 fallback."
+                        )
+                        actual_device = "cpu"
+                        actual_compute = "int8"
+                        writer.progress(
+                            request_id,
+                            stage="loading-model",
+                            percent=base_pct,
+                            message=fallback_reason,
+                            current_time_us=_to_int_us(chunk_start_sec),
+                        )
+                        del model
+                        gc.collect()
+                        model = WhisperModel(
+                            model_path,
+                            device="cpu",
+                            compute_type="int8",
+                            local_files_only=True,
+                        )
+                        seg_gen, info = model.transcribe(
+                            wav_path,
+                            language=language_arg,
+                            task="transcribe",
+                            word_timestamps=word_timestamps,
+                            vad_filter=vad_filter,
+                            beam_size=5,
+                        )
+                    else:
+                        raise RuntimeError(
+                            f"CUDA_ERROR: {msg}. Install CUDA 12 runtime / nvidia-cublas-cu12 or switch Device to Auto or CPU."
+                        ) from exc
+                else:
+                    raise
 
             if chunk_idx == 0 and language_arg is None:
                 detected_language = getattr(info, "language", None)
                 prob = getattr(info, "language_probability", None)
                 language_prob = round(float(prob), 4) if isinstance(prob, (int, float)) else None
+
+            writer.progress(
+                request_id,
+                stage="transcribing",
+                percent=max(base_pct, 1.5),
+                message=(
+                    f"Transcribing chunk {chunk_idx + 1}/{len(chunks)} "
+                    f"(lang={detected_language or 'auto'}, {actual_device.upper()}/{actual_compute})…"
+                ),
+                current_time_us=_to_int_us(chunk_start_sec),
+            )
 
             chunk_offset_us = _to_int_us(chunk_start_sec)
             chunk_segments: list[dict[str, Any]] = []

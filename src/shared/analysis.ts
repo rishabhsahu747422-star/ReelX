@@ -143,6 +143,21 @@ export const SceneEntrySchema = z
 
 export type SceneEntry = z.infer<typeof SceneEntrySchema>
 
+export const SceneDetectionTimingsSchema = z
+  .object({
+    probeMs: z.number().nonnegative(),
+    detectMs: z.number().nonnegative(),
+    boundaryMs: z.number().nonnegative(),
+    keyframeMs: z.number().nonnegative(),
+    serializeMs: z.number().nonnegative(),
+    effectiveFps: z.number().nonnegative(),
+    decodeBackend: z.string().min(1),
+    keyframeBackend: z.string().min(1).nullable()
+  })
+  .strict()
+
+export type SceneDetectionTimings = z.infer<typeof SceneDetectionTimingsSchema>
+
 export const SceneDetectionResultSchema = z
   .object({
     analyzerId: z.literal('reelx.scene_detection'),
@@ -155,6 +170,8 @@ export const SceneDetectionResultSchema = z
     totalFramesProcessed: z.number().int().nonnegative(),
     keyframeDirKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     elapsedMs: z.number().nonnegative(),
+    decodeBackend: z.string().min(1).optional(),
+    timings: SceneDetectionTimingsSchema.optional(),
     scenes: z.array(SceneEntrySchema)
   })
   .strict()
@@ -600,8 +617,9 @@ export const ANALYSIS_PROVIDER_CONTRACTS: Readonly<Record<AnalysisType, Analysis
       analyzerId: 'reelx.silence_detection',
       version: '0.1.0-contract',
       analysisType: 'silence_detection',
-      label: 'Silence Detection',
-      description: 'Identifies low-energy audio gaps (contract only — implementation planned after M9).',
+      label: 'Silence Detection (Standalone)',
+      description:
+        'Included in Audio & Silence Analysis (M12). Standalone contract is reserved if silence scanning is later run separately.',
       supportedMediaTypes: ['video', 'audio'],
       implemented: false,
       supportsCancellation: true,
@@ -614,8 +632,9 @@ export const ANALYSIS_PROVIDER_CONTRACTS: Readonly<Record<AnalysisType, Analysis
       analyzerId: 'reelx.keyframe_extraction',
       version: '0.1.0-contract',
       analysisType: 'keyframe_extraction',
-      label: 'Keyframe Extraction',
-      description: 'Extracts representative visual frames (contract only — implementation planned after M9).',
+      label: 'Keyframe Extraction (Standalone)',
+      description:
+        'Scene keyframes are extracted inside Scene Detection (M10). Standalone interval/I-frame extraction is planned for a future milestone.',
       supportedMediaTypes: ['video'],
       implemented: false,
       supportsCancellation: true,
@@ -644,7 +663,8 @@ export const ANALYSIS_PROVIDER_CONTRACTS: Readonly<Record<AnalysisType, Analysis
       version: '0.1.0-contract',
       analysisType: 'visual_analysis',
       label: 'Visual Analysis',
-      description: 'Samples luminance and motion metrics across video frames (contract only — planned after M9).',
+      description:
+        'Samples luminance and motion metrics across video frames (contract only — planned for a future milestone).',
       supportedMediaTypes: ['video', 'image'],
       implemented: false,
       supportsCancellation: true,

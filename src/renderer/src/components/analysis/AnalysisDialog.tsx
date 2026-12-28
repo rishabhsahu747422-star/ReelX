@@ -719,6 +719,8 @@ export function AnalysisDialog({
                     </div>
                     <span className="font-mono text-[10.5px] text-[#7c8698]">
                       {sceneResult.totalFramesProcessed} frames · {Math.round(sceneResult.elapsedMs)} ms
+                      {sceneResult.timings ? ` · ${sceneResult.timings.effectiveFps.toFixed(0)} fps` : ''}
+                      {sceneResult.decodeBackend ? ` · ${sceneResult.decodeBackend}` : ''}
                     </span>
                   </div>
 
@@ -989,30 +991,43 @@ export function AnalysisDialog({
                 )}
               </div>
 
-              {/* Registered Future Contracts */}
+              {/* Additional Standalone Analyzer Contracts */}
               <div className="space-y-2 border-t border-white/[0.06] pt-3">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#7c8698]">
-                  Registered Analyzer Contracts (Planned for M11+)
+                  Additional Analyzer Contracts
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {futureProviders.map((provider) => (
-                    <div
-                      key={provider.analysisType}
-                      className="rounded-lg border border-white/[0.05] bg-[#0c0e13] px-3 py-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11.5px] font-medium text-[#cfd6e3]">
-                          {provider.label}
-                        </span>
-                        <Badge tone="planned" className="text-[9.5px]">
-                          Contract only
-                        </Badge>
+                  {futureProviders.map((provider) => {
+                    const statusLabel =
+                      provider.analysisType === 'silence_detection'
+                        ? 'Included in M12'
+                        : provider.analysisType === 'keyframe_extraction'
+                          ? 'Included in M10'
+                          : 'Planned'
+                    const badgeTone =
+                      provider.analysisType === 'silence_detection' ||
+                      provider.analysisType === 'keyframe_extraction'
+                        ? 'success'
+                        : 'planned'
+                    return (
+                      <div
+                        key={provider.analysisType}
+                        className="rounded-lg border border-white/[0.05] bg-[#0c0e13] px-3 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-medium text-[#cfd6e3]">
+                            {provider.label}
+                          </span>
+                          <Badge tone={badgeTone} className="text-[9.5px]">
+                            {statusLabel}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 text-[10.5px] text-[#6e788a] leading-snug">
+                          {provider.description}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-[10.5px] text-[#6e788a] leading-snug">
-                        {provider.description}
-                      </p>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             </>
