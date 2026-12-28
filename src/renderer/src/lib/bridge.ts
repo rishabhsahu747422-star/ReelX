@@ -1,4 +1,26 @@
 import type {
+  AiCredentialStatus,
+  AiGenerationRequest,
+  AiGenerationResponse,
+  AiModelInfo,
+  AiProviderHealth,
+  AiProviderId,
+  AiSettings,
+  AiSettingsStateResponse
+} from '@shared/ai'
+import type {
+  AiEditPlan,
+  AiEditPlanListEntry,
+  EditPlanAnalysisReadiness,
+  GenerateEditPlanRequest
+} from '@shared/editPlan'
+import type {
+  CompileTimelineDraftRequest,
+  TimelineDraft,
+  ValidateDraftApplyRequest,
+  ValidateDraftApplyResponse
+} from '@shared/timelineDraft'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AssetIntelligenceOverview,
@@ -163,5 +185,53 @@ export const bridge = {
       getApi().analysis.onWorkerStatus(listener),
     onModelDownloadProgress: (listener: (event: ModelDownloadProgress) => void): (() => void) =>
       getApi().analysis.onModelDownloadProgress(listener)
+  },
+  ai: {
+    getSettings: (): Promise<IpcResult<AiSettingsStateResponse>> => getApi().ai.getSettings(),
+    updateSettings: (payload: AiSettings): Promise<IpcResult<AiSettingsStateResponse>> =>
+      getApi().ai.updateSettings(payload),
+    getCredentialStatus: (): Promise<IpcResult<AiCredentialStatus>> =>
+      getApi().ai.getCredentialStatus(),
+    setGroqApiKey: (payload: { apiKey: string }): Promise<IpcResult<AiCredentialStatus>> =>
+      getApi().ai.setGroqApiKey(payload),
+    removeGroqApiKey: (): Promise<IpcResult<AiCredentialStatus>> =>
+      getApi().ai.removeGroqApiKey(),
+    checkHealth: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+      model?: string
+    }): Promise<IpcResult<AiProviderHealth>> => getApi().ai.checkHealth(payload),
+    listModels: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+    }): Promise<IpcResult<{ models: AiModelInfo[] }>> => getApi().ai.listModels(payload),
+    generateText: (payload: AiGenerationRequest): Promise<IpcResult<AiGenerationResponse>> =>
+      getApi().ai.generateText(payload),
+    cancelRequest: (payload: { requestId: string }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().ai.cancelRequest(payload),
+    getEditPlanReadiness: (payload: {
+      projectId: string
+      assetId: string
+      filePath: string
+    }): Promise<IpcResult<EditPlanAnalysisReadiness>> =>
+      getApi().ai.getEditPlanReadiness(payload),
+    generateEditPlan: (payload: GenerateEditPlanRequest): Promise<IpcResult<AiEditPlan>> =>
+      getApi().ai.generateEditPlan(payload),
+    cancelEditPlan: (payload: { requestId: string }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().ai.cancelEditPlan(payload),
+    listEditPlans: (payload: {
+      projectId: string
+      assetId?: string
+      filePath?: string
+    }): Promise<IpcResult<{ plans: AiEditPlanListEntry[] }>> => getApi().ai.listEditPlans(payload),
+    deleteEditPlan: (payload: { planId: string }): Promise<IpcResult<{ deleted: boolean }>> =>
+      getApi().ai.deleteEditPlan(payload),
+    compileTimelineDraft: (
+      payload: CompileTimelineDraftRequest
+    ): Promise<IpcResult<TimelineDraft>> => getApi().ai.compileTimelineDraft(payload),
+    validateTimelineDraftApply: (
+      payload: ValidateDraftApplyRequest
+    ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
+      getApi().ai.validateTimelineDraftApply(payload)
   }
 }

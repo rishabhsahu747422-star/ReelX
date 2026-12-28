@@ -1,4 +1,26 @@
 import type {
+  AiCredentialStatus,
+  AiGenerationRequest,
+  AiGenerationResponse,
+  AiModelInfo,
+  AiProviderHealth,
+  AiProviderId,
+  AiSettings,
+  AiSettingsStateResponse
+} from './ai'
+import type {
+  AiEditPlan,
+  AiEditPlanListEntry,
+  EditPlanAnalysisReadiness,
+  GenerateEditPlanRequest
+} from './editPlan'
+import type {
+  CompileTimelineDraftRequest,
+  TimelineDraft,
+  ValidateDraftApplyRequest,
+  ValidateDraftApplyResponse
+} from './timelineDraft'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AnalysisProviderDescriptor,
@@ -116,6 +138,24 @@ export const IPC_CHANNELS = {
     jobUpdated: 'analysis:v1:job-updated',
     workerStatus: 'analysis:v1:worker-status',
     modelDownloadProgress: 'analysis:v1:model-download-progress'
+  },
+  ai: {
+    getSettings: 'ai:v1:get-settings',
+    updateSettings: 'ai:v1:update-settings',
+    getCredentialStatus: 'ai:v1:get-credential-status',
+    setGroqApiKey: 'ai:v1:set-groq-api-key',
+    removeGroqApiKey: 'ai:v1:remove-groq-api-key',
+    checkHealth: 'ai:v1:check-health',
+    listModels: 'ai:v1:list-models',
+    generateText: 'ai:v1:generate-text',
+    cancelRequest: 'ai:v1:cancel-request',
+    getEditPlanReadiness: 'ai:v1:get-edit-plan-readiness',
+    generateEditPlan: 'ai:v1:generate-edit-plan',
+    cancelEditPlan: 'ai:v1:cancel-edit-plan',
+    listEditPlans: 'ai:v1:list-edit-plans',
+    deleteEditPlan: 'ai:v1:delete-edit-plan',
+    compileTimelineDraft: 'ai:v1:compile-timeline-draft',
+    validateTimelineDraftApply: 'ai:v1:validate-timeline-draft-apply'
   }
 } as const
 
@@ -190,6 +230,43 @@ export interface ReelXPreloadApi {
     onJobUpdated: (listener: (job: AnalysisJob) => void) => () => void
     onWorkerStatus: (listener: (status: WorkerStatus) => void) => () => void
     onModelDownloadProgress: (listener: (event: ModelDownloadProgress) => void) => () => void
+  }
+  readonly ai: {
+    getSettings: () => Promise<IpcResult<AiSettingsStateResponse>>
+    updateSettings: (payload: AiSettings) => Promise<IpcResult<AiSettingsStateResponse>>
+    getCredentialStatus: () => Promise<IpcResult<AiCredentialStatus>>
+    setGroqApiKey: (payload: { apiKey: string }) => Promise<IpcResult<AiCredentialStatus>>
+    removeGroqApiKey: () => Promise<IpcResult<AiCredentialStatus>>
+    checkHealth: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+      model?: string
+    }) => Promise<IpcResult<AiProviderHealth>>
+    listModels: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+    }) => Promise<IpcResult<{ models: AiModelInfo[] }>>
+    generateText: (payload: AiGenerationRequest) => Promise<IpcResult<AiGenerationResponse>>
+    cancelRequest: (payload: { requestId: string }) => Promise<IpcResult<{ cancelled: boolean }>>
+    getEditPlanReadiness: (payload: {
+      projectId: string
+      assetId: string
+      filePath: string
+    }) => Promise<IpcResult<EditPlanAnalysisReadiness>>
+    generateEditPlan: (payload: GenerateEditPlanRequest) => Promise<IpcResult<AiEditPlan>>
+    cancelEditPlan: (payload: { requestId: string }) => Promise<IpcResult<{ cancelled: boolean }>>
+    listEditPlans: (payload: {
+      projectId: string
+      assetId?: string
+      filePath?: string
+    }) => Promise<IpcResult<{ plans: AiEditPlanListEntry[] }>>
+    deleteEditPlan: (payload: { planId: string }) => Promise<IpcResult<{ deleted: boolean }>>
+    compileTimelineDraft: (
+      payload: CompileTimelineDraftRequest
+    ) => Promise<IpcResult<TimelineDraft>>
+    validateTimelineDraftApply: (
+      payload: ValidateDraftApplyRequest
+    ) => Promise<IpcResult<ValidateDraftApplyResponse>>
   }
 }
 

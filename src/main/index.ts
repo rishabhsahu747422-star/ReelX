@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { app, BrowserWindow, protocol, session } from 'electron'
+import { app, BrowserWindow, protocol, safeStorage, session } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import { registerIpcHandlers } from './ipc'
 import { createMainWindow, forceCloseWindow } from './window'
@@ -12,6 +12,14 @@ import { AnalysisCache } from './services/analysisCache'
 import { AnalysisJobQueue } from './services/analysisJobQueue'
 import { WhisperModelService } from './services/whisperModelService'
 import { WorkerService } from './services/workerService'
+import { AiCredentialStore } from './services/ai/credentialStore'
+import { AiSettingsStore } from './services/ai/settingsStore'
+import { GroqProvider } from './services/ai/groqProvider'
+import { OllamaProvider } from './services/ai/ollamaProvider'
+import { AiProviderService } from './services/ai/aiProviderService'
+import { AiEditPlanStore } from './services/ai/editPlanStore'
+import { AiEditPlanService } from './services/ai/editPlanService'
+import { TimelineDraftService } from './services/ai/timelineDraftService'
 import {
   MediaStreamRegistry,
   PREVIEW_PROTOCOL_SCHEME,
@@ -45,6 +53,7 @@ if (!gotSingleInstanceLock) {
   const exportService = new ExportService()
   let analysisJobQueue: AnalysisJobQueue | null = null
   let workerService: WorkerService | null = null
+  let aiProviderService: AiProviderService | null = null
 
   app.on('second-instance', () => {
     if (!primaryWindow || primaryWindow.isDestroyed()) return
@@ -61,6 +70,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('will-quit', () => {
+    aiProviderService?.dispose()
     analysisJobQueue?.dispose()
     workerService?.dispose()
     exportService.dispose()
@@ -135,6 +145,41 @@ if (!gotSingleInstanceLock) {
     })
     void analysisJobQueue.initialize()
 
+    // M14 Phase 3: Provider-independent AI architecture (Groq via safeStorage + local Ollama).
+    const aiSettingsStore = new AiSettingsStore(path.join(app.getPath('userData'), 'ai-settings.json'))
+    const aiCredentialStore = new AiCredentialStore(
+      path.join(app.getPath('userData'), 'ai-credentials.enc.json'),
+      safeStorage
+    )
+    const groqProvider = new GroqProvider({
+      getApiKey: () => aiCredentialStore.getGroqApiKeyInternal(),
+      getDefaultModel: async () => (await aiSettingsStore.get()).groqModel,
+      getDefaultTimeoutMs: async () => (await aiSettingsStore.get()).requestTimeoutMs
+    })
+    const ollamaProvider = new OllamaProvider({
+      getEndpoint: async () => (await aiSettingsStore.get()).ollamaEndpoint,
+      getDefaultModel: async () => (await aiSettingsStore.get()).ollamaModel,
+      getDefaultTimeoutMs: async () => (await aiSettingsStore.get()).requestTimeoutMs
+    })
+    aiProviderService = new AiProviderService({
+      settingsStore: aiSettingsStore,
+      credentialStore: aiCredentialStore,
+      groqProvider,
+      ollamaProvider
+    })
+    const aiEditPlanStore = new AiEditPlanStore(
+      path.join(app.getPath('userData'), 'ai-edit-plans.json')
+    )
+    const editPlanService = new AiEditPlanService({
+      aiProviderService,
+      analysisJobQueue,
+      editPlanStore: aiEditPlanStore
+    })
+    const timelineDraftService = new TimelineDraftService({
+      editPlanStore: aiEditPlanStore,
+      analysisJobQueue
+    })
+
     registerIpcHandlers({
       projectService,
       thumbnailService,
@@ -144,6 +189,9 @@ if (!gotSingleInstanceLock) {
       analysisCache,
       analysisJobQueue,
       whisperModelService,
+      aiProviderService,
+      editPlanService,
+      timelineDraftService,
       onForceClose: forceCloseWindow
     })
 

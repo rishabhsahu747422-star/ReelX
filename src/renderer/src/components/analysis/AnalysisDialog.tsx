@@ -35,6 +35,7 @@ import { Button } from '../ui/Button'
 import { TranscriptPanel } from './TranscriptPanel'
 import { AudioAnalysisPanel } from './AudioAnalysisPanel'
 import { MediaIntelligenceOverviewPanel } from './MediaIntelligenceOverviewPanel'
+import { EditPlanPanel } from './EditPlanPanel'
 
 interface AnalysisDialogProps {
   isOpen: boolean
@@ -63,7 +64,7 @@ export function AnalysisDialog({
   selectedAssetId,
   onClose
 }: AnalysisDialogProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'scenes' | 'transcript' | 'audio' | 'system'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'>('overview')
   const [overviewRefreshToken, setOverviewRefreshToken] = useState(0)
   const [worker, setWorker] = useState<WorkerStatus | null>(null)
   const [jobs, setJobs] = useState<AnalysisJob[]>([])
@@ -436,6 +437,17 @@ export function AnalysisDialog({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('plan')}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  activeTab === 'plan'
+                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
+                    : 'text-[#8c96a7] hover:text-white'
+                }`}
+              >
+                Edit Plan
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('system')}
                 className={`rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'system'
@@ -475,6 +487,13 @@ export function AnalysisDialog({
               onSelectAssetId={(id) => setTargetAssetId(id)}
               onOpenTab={(tab) => setActiveTab(tab)}
               onClose={onClose}
+            />
+          ) : activeTab === 'plan' ? (
+            <EditPlanPanel
+              project={project}
+              initialAssetId={targetAssetId || selectedAssetId || ''}
+              refreshToken={overviewRefreshToken}
+              onJumpAndClose={onClose}
             />
           ) : activeTab === 'audio' ? (
             <AudioAnalysisPanel

@@ -1,6 +1,28 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS, type IpcResult, type ReelXPreloadApi } from '../shared/ipc'
 import type {
+  AiCredentialStatus,
+  AiGenerationRequest,
+  AiGenerationResponse,
+  AiModelInfo,
+  AiProviderHealth,
+  AiProviderId,
+  AiSettings,
+  AiSettingsStateResponse
+} from '../shared/ai'
+import type {
+  AiEditPlan,
+  AiEditPlanListEntry,
+  EditPlanAnalysisReadiness,
+  GenerateEditPlanRequest
+} from '../shared/editPlan'
+import type {
+  CompileTimelineDraftRequest,
+  TimelineDraft,
+  ValidateDraftApplyRequest,
+  ValidateDraftApplyResponse
+} from '../shared/timelineDraft'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AssetIntelligenceOverview,
@@ -223,6 +245,59 @@ const api: ReelXPreloadApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.analysis.modelDownloadProgress, handler)
       }
     }
+  },
+  ai: {
+    getSettings: (): Promise<IpcResult<AiSettingsStateResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.getSettings),
+    updateSettings: (payload: AiSettings): Promise<IpcResult<AiSettingsStateResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.updateSettings, payload),
+    getCredentialStatus: (): Promise<IpcResult<AiCredentialStatus>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.getCredentialStatus),
+    setGroqApiKey: (payload: { apiKey: string }): Promise<IpcResult<AiCredentialStatus>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.setGroqApiKey, payload),
+    removeGroqApiKey: (): Promise<IpcResult<AiCredentialStatus>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.removeGroqApiKey),
+    checkHealth: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+      model?: string
+    }): Promise<IpcResult<AiProviderHealth>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.checkHealth, payload),
+    listModels: (payload: {
+      provider: AiProviderId
+      ollamaEndpoint?: string
+    }): Promise<IpcResult<{ models: AiModelInfo[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.listModels, payload),
+    generateText: (payload: AiGenerationRequest): Promise<IpcResult<AiGenerationResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.generateText, payload),
+    cancelRequest: (payload: { requestId: string }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelRequest, payload),
+    getEditPlanReadiness: (payload: {
+      projectId: string
+      assetId: string
+      filePath: string
+    }): Promise<IpcResult<EditPlanAnalysisReadiness>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.getEditPlanReadiness, payload),
+    generateEditPlan: (payload: GenerateEditPlanRequest): Promise<IpcResult<AiEditPlan>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.generateEditPlan, payload),
+    cancelEditPlan: (payload: { requestId: string }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelEditPlan, payload),
+    listEditPlans: (payload: {
+      projectId: string
+      assetId?: string
+      filePath?: string
+    }): Promise<IpcResult<{ plans: AiEditPlanListEntry[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.listEditPlans, payload),
+    deleteEditPlan: (payload: { planId: string }): Promise<IpcResult<{ deleted: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.deleteEditPlan, payload),
+    compileTimelineDraft: (
+      payload: CompileTimelineDraftRequest
+    ): Promise<IpcResult<TimelineDraft>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.compileTimelineDraft, payload),
+    validateTimelineDraftApply: (
+      payload: ValidateDraftApplyRequest
+    ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.validateTimelineDraftApply, payload)
   }
 }
 

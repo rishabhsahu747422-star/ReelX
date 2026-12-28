@@ -1,4 +1,7 @@
 import type { BrowserWindow } from 'electron'
+import type { AiProviderService } from '../services/ai/aiProviderService'
+import type { AiEditPlanService } from '../services/ai/editPlanService'
+import type { TimelineDraftService } from '../services/ai/timelineDraftService'
 import type { AnalysisCache } from '../services/analysisCache'
 import type { AnalysisJobQueue } from '../services/analysisJobQueue'
 import type { ExportService } from '../services/exportService'
@@ -7,6 +10,7 @@ import type { ProjectService } from '../services/projectService'
 import type { ThumbnailService } from '../services/thumbnailService'
 import type { WhisperModelService } from '../services/whisperModelService'
 import type { WorkerService } from '../services/workerService'
+import { registerAiHandlers } from './aiHandlers'
 import { registerAnalysisHandlers } from './analysisHandlers'
 import { registerAppHandlers } from './appHandlers'
 import { registerExportHandlers } from './exportHandlers'
@@ -23,6 +27,9 @@ export function registerIpcHandlers(options: {
   analysisCache: AnalysisCache
   analysisJobQueue: AnalysisJobQueue
   whisperModelService: WhisperModelService
+  aiProviderService: AiProviderService
+  editPlanService: AiEditPlanService
+  timelineDraftService: TimelineDraftService
   onForceClose: (win: BrowserWindow) => void
 }): void {
   registerAppHandlers()
@@ -35,6 +42,12 @@ export function registerIpcHandlers(options: {
     analysisCache: options.analysisCache,
     analysisJobQueue: options.analysisJobQueue,
     whisperModelService: options.whisperModelService,
+    mediaStreamRegistry: options.mediaStreamRegistry
+  })
+  registerAiHandlers({
+    aiProviderService: options.aiProviderService,
+    editPlanService: options.editPlanService,
+    timelineDraftService: options.timelineDraftService,
     mediaStreamRegistry: options.mediaStreamRegistry
   })
 }

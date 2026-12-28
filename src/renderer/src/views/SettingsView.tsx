@@ -15,6 +15,7 @@ import type { SystemDiagnostics, ToolStatus } from '@shared/schemas'
 import { bridge } from '../lib/bridge'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { AiProviderSettingsSection } from '../components/settings/AiProviderSettingsSection'
 
 interface SettingsViewProps {
   diagnostics: SystemDiagnostics | null
@@ -288,17 +289,20 @@ export function SettingsView({
           )}
         </section>
 
-        {/* Planned Preferences Notice */}
+        {/* AI Providers (Phase 3 · M14) */}
+        <AiProviderSettingsSection />
+
+        {/* Phase 3 Scope Notice */}
         <section className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-[#0e1116] p-4">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#667085]" />
           <div className="space-y-1">
             <h3 className="text-[12.5px] font-medium text-[#cfd6e3]">
-              Model Weights &amp; AI Providers
+              Model Weights &amp; AI Editing Scope
             </h3>
             <p className="text-[12px] text-[#7c8698] leading-relaxed">
-              No Whisper or ML model weights are downloaded automatically. Scene detection,
-              transcription, silence detection, keyframe extraction, and AI editing belong to
-              upcoming Phase 2 milestones (M10+).
+              No Whisper or Ollama model weights are downloaded automatically. M14 provides AI
+              provider architecture, connectivity, and encrypted credential storage only — AI edit
+              plans and automatic timeline editing are not implemented yet (planned for M15+).
             </p>
           </div>
         </section>

@@ -1,0 +1,255 @@
+import type { Track } from '@shared/project'
+import {
+  computeProjectRevision,
+  type TimelineDraft,
+  type ValidateDraftApplyRequest,
+  type ValidateDraftApplyResponse
+} from '@shared/timelineDraft'
+import { useProjectStore } from '../store/projectStore'
+import { useTimelineStore } from '../store/timelineStore'
+import { bridge } from './bridge'
+
+export type ApplyDraftErrorCode =
+  | 'NO_PROJECT'
+  | 'WRONG_PROJECT'
+  | 'ALREADY_APPLIED'
+  | 'STALE_PROJECT'
+  | 'VALIDATION_FAILED'
+  | 'COMMIT_FAILED'
+
+export type ApplyDraftResult =
+  | {
+      ok: true
+      draftId: string
+      appliedClipCount: number
+      warnings: string[]
+    }
+  | {
+      ok: false
+      code: ApplyDraftErrorCode
+      message: string
+      errors: string[]
+    }
+
+const appliedDraftKeys = new Set<string>()
+
+function draftKey(projectId: string, draftId: string): string {
+  return `${projectId}:${draftId}`
+}
+
+export function hasDraftBeenApplied(projectId: string, draftId: string): boolean {
+  return appliedDraftKeys.has(draftKey(projectId, draftId))
+}
+
+export function resetAppliedDraftsForTest(): void {
+  appliedDraftKeys.clear()
+}
+
+export interface ApplyTimelineDraftOptions {
+  /**
+   * Optional override used strictly by unit/integration tests to supply the
+   * pre-apply main-process validation step without mocking Electron globals.
+   */
+  validateFn?: (
+    payload: ValidateDraftApplyRequest
+  ) => Promise<{ ok: true; data: ValidateDraftApplyResponse } | { ok: false; error: { message: string } }>
+  /**
+   * Optional hook invoked right before `commitTracks` (used in tests to simulate
+   * an unexpected mid-apply exception and verify atomic rollback).
+   */
+  beforeCommitHook?: () => void
+  /**
+   * Optional hook invoked right after `commitTracks` (used in tests to verify
+   * post-commit failure rolls back tracks, undoStack, redoStack, and isDirty).
+   */
+  afterCommitHook?: () => void
+}
+
+/**
+ * Atomically applies a validated M16 TimelineDraft to the active project via
+ * the canonical `useProjectStore.commitTracks()` boundary (single undo step).
+ *
+ * Safety guarantees:
+ * - Never runs without passing authoritative pre-apply revalidation.
+ * - Guards against duplicate application of the same draftId.
+ * - Captures a full rollback snapshot and restores it verbatim on any failure.
+ * - Preserves unrelated tracks/clips and never touches source media or M15 plans.
+ */
+export async function applyTimelineDraft(
+  draft: TimelineDraft,
+  filePath: string,
+  options?: ApplyTimelineDraftOptions
+): Promise<ApplyDraftResult> {
+  const projectState = useProjectStore.getState()
+  const project = projectState.activeProject
+
+  if (!project) {
+    return {
+      ok: false,
+      code: 'NO_PROJECT',
+      message: 'No active project is open.',
+      errors: ['No active project is open.']
+    }
+  }
+
+  if (draft.projectId !== project.id) {
+    return {
+      ok: false,
+      code: 'WRONG_PROJECT',
+      message: 'This draft belongs to a different project.',
+      errors: [`Draft project "${draft.projectId}" does not match active project "${project.id}".`]
+    }
+  }
+
+  if (hasDraftBeenApplied(project.id, draft.draftId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_APPLIED',
+      message: 'This draft has already been applied to the timeline in this session.',
+      errors: ['Duplicate draft application prevented.']
+    }
+  }
+
+  const currentRevision = computeProjectRevision(project)
+  if (draft.projectRevision !== currentRevision) {
+    return {
+      ok: false,
+      code: 'STALE_PROJECT',
+      message:
+        'The project timeline or assets changed after this draft was compiled. Recompile the draft before applying.',
+      errors: ['Project revision mismatch.']
+    }
+  }
+
+  const validateFn = options?.validateFn ?? ((payload) => bridge.ai.validateTimelineDraftApply(payload))
+  let validationWarnings: string[] = []
+
+  try {
+    const validationRes = await validateFn({ draft, project, filePath })
+    if (!validationRes.ok) {
+      return {
+        ok: false,
+        code: 'VALIDATION_FAILED',
+        message: validationRes.error.message,
+        errors: [validationRes.error.message]
+      }
+    }
+    if (!validationRes.data.valid) {
+      const errors = validationRes.data.errors.length
+        ? validationRes.data.errors
+        : ['Draft failed pre-apply validation.']
+      return {
+        ok: false,
+        code: 'VALIDATION_FAILED',
+        message: errors.join(' '),
+        errors
+      }
+    }
+    validationWarnings = validationRes.data.warnings
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Pre-apply validation failed.'
+    return {
+      ok: false,
+      code: 'VALIDATION_FAILED',
+      message,
+      errors: [message]
+    }
+  }
+
+  // Re-check project identity & revision right after async IPC validation
+  const latestState = useProjectStore.getState()
+  const latestProject = latestState.activeProject
+  if (!latestProject || latestProject.id !== project.id) {
+    return {
+      ok: false,
+      code: 'WRONG_PROJECT',
+      message: 'The active project changed during validation. Draft was not applied.',
+      errors: ['Active project changed during async validation.']
+    }
+  }
+  if (computeProjectRevision(latestProject) !== draft.projectRevision) {
+    return {
+      ok: false,
+      code: 'STALE_PROJECT',
+      message: 'The timeline changed during validation. Recompile the draft before applying.',
+      errors: ['Project revision changed during async validation.']
+    }
+  }
+  if (hasDraftBeenApplied(latestProject.id, draft.draftId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_APPLIED',
+      message: 'This draft has already been applied.',
+      errors: ['Duplicate draft application prevented.']
+    }
+  }
+
+  // Capture complete rollback snapshot before touching canonical store state
+  const rollbackProject = structuredClone(latestProject)
+  const rollbackUndo = structuredClone(latestState.undoStack) as Track[][]
+  const rollbackRedo = structuredClone(latestState.redoStack) as Track[][]
+  const rollbackIsDirty = latestState.isDirty
+  const rollbackNotice = latestState.notice
+
+  try {
+    options?.beforeCommitHook?.()
+
+    const commitRes = useProjectStore.getState().commitTracks(draft.proposedNextTracks)
+    if (!commitRes.ok) {
+      // Restore snapshot explicitly in case anything shifted
+      useProjectStore.setState({
+        activeProject: rollbackProject,
+        undoStack: rollbackUndo,
+        redoStack: rollbackRedo,
+        isDirty: rollbackIsDirty,
+        notice: rollbackNotice
+      })
+      return {
+        ok: false,
+        code: 'COMMIT_FAILED',
+        message: commitRes.reason,
+        errors: [commitRes.reason]
+      }
+    }
+
+    options?.afterCommitHook?.()
+
+    appliedDraftKeys.add(draftKey(latestProject.id, draft.draftId))
+
+    const updatedProject = useProjectStore.getState().activeProject
+    if (updatedProject) {
+      const validTrackIds = updatedProject.tracks.map((t) => t.id)
+      const validClipIds = updatedProject.tracks.flatMap((t) => t.clips.map((c) => c.id))
+      useTimelineStore.getState().pruneMissingSelection(validTrackIds, validClipIds)
+    }
+
+    useProjectStore
+      .getState()
+      .setNotice(
+        `Applied AI draft "${draft.planTitle}" (${draft.summary.proposedClipCount} clips). Press Ctrl+Z to undo.`
+      )
+
+    return {
+      ok: true,
+      draftId: draft.draftId,
+      appliedClipCount: draft.summary.proposedClipCount,
+      warnings: validationWarnings
+    }
+  } catch (err) {
+    // Atomic rollback: restore exact pre-apply project, history stacks, and dirty flag
+    useProjectStore.setState({
+      activeProject: rollbackProject,
+      undoStack: rollbackUndo,
+      redoStack: rollbackRedo,
+      isDirty: rollbackIsDirty,
+      notice: rollbackNotice
+    })
+    const message = err instanceof Error ? err.message : 'Unexpected error while applying draft.'
+    return {
+      ok: false,
+      code: 'COMMIT_FAILED',
+      message: `Draft application failed and was rolled back: ${message}`,
+      errors: [message]
+    }
+  }
+}

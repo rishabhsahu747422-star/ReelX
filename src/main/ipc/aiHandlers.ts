@@ -1,0 +1,264 @@
+import { IPC_CHANNELS } from '@shared/ipc'
+import {
+  AiGenerationRequestSchema,
+  AiSettingsSchema,
+  CancelAiRequestSchema,
+  CheckAiHealthRequestSchema,
+  ListAiModelsRequestSchema,
+  SetGroqApiKeyRequestSchema,
+  type AiCredentialStatus,
+  type AiGenerationResponse,
+  type AiModelInfo,
+  type AiProviderHealth,
+  type AiSettingsStateResponse
+} from '@shared/ai'
+import {
+  DeleteEditPlanRequestSchema,
+  GenerateEditPlanRequestSchema,
+  GetEditPlanReadinessRequestSchema,
+  ListEditPlansRequestSchema,
+  type AiEditPlan,
+  type AiEditPlanListEntry,
+  type EditPlanAnalysisReadiness
+} from '@shared/editPlan'
+import {
+  CompileTimelineDraftRequestSchema,
+  ValidateDraftApplyRequestSchema,
+  type TimelineDraft,
+  type ValidateDraftApplyResponse
+} from '@shared/timelineDraft'
+import { EmptyPayloadSchema } from '@shared/schemas'
+import { IpcAppError } from '../services/fileUtils'
+import { analyzeMediaFile } from '../services/mediaAnalysis'
+import type { MediaStreamRegistry } from '../services/mediaProtocol'
+import { AiProviderError } from '../services/ai/types'
+import type { AiProviderService } from '../services/ai/aiProviderService'
+import type { AiEditPlanService } from '../services/ai/editPlanService'
+import type { TimelineDraftService } from '../services/ai/timelineDraftService'
+import { registerValidatedIpcHandler } from './validation'
+
+function toIpcError(error: unknown): IpcAppError {
+  if (error instanceof IpcAppError) return error
+  if (error instanceof AiProviderError) {
+    if (error.code === 'MISSING_CREDENTIALS' || error.code === 'SECURE_STORAGE_UNAVAILABLE') {
+      return new IpcAppError('TOOL_UNAVAILABLE', error.message)
+    }
+    if (error.code === 'INVALID_CREDENTIALS') {
+      return new IpcAppError('PERMISSION_DENIED', error.message)
+    }
+    if (error.code === 'INVALID_REQUEST') {
+      return new IpcAppError('INVALID_PAYLOAD', error.message)
+    }
+    return new IpcAppError('INTERNAL_ERROR', `[${error.code}] ${error.message}`)
+  }
+  return new IpcAppError(
+    'INTERNAL_ERROR',
+    error instanceof Error ? error.message : 'AI provider operation failed.'
+  )
+}
+
+export function registerAiHandlers(options: {
+  aiProviderService: AiProviderService
+  editPlanService: AiEditPlanService
+  timelineDraftService: TimelineDraftService
+  mediaStreamRegistry: MediaStreamRegistry
+}): void {
+  const { aiProviderService, editPlanService, timelineDraftService, mediaStreamRegistry } = options
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.getSettings,
+    schema: EmptyPayloadSchema,
+    handler: async (): Promise<AiSettingsStateResponse> => aiProviderService.getSettingsState()
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.updateSettings,
+    schema: AiSettingsSchema,
+    handler: async (_event, payload): Promise<AiSettingsStateResponse> =>
+      aiProviderService.updateSettings(payload)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.getCredentialStatus,
+    schema: EmptyPayloadSchema,
+    handler: async (): Promise<AiCredentialStatus> =>
+      aiProviderService.getGroqCredentialStatus()
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.setGroqApiKey,
+    schema: SetGroqApiKeyRequestSchema,
+    handler: async (_event, payload): Promise<AiCredentialStatus> =>
+      aiProviderService.setGroqApiKey(payload.apiKey)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.removeGroqApiKey,
+    schema: EmptyPayloadSchema,
+    handler: async (): Promise<AiCredentialStatus> => aiProviderService.removeGroqApiKey()
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.checkHealth,
+    schema: CheckAiHealthRequestSchema,
+    handler: async (_event, payload): Promise<AiProviderHealth> => {
+      try {
+        return await aiProviderService.checkHealth({
+          provider: payload.provider,
+          ollamaEndpoint: payload.ollamaEndpoint,
+          model: payload.model
+        })
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.listModels,
+    schema: ListAiModelsRequestSchema,
+    handler: async (_event, payload): Promise<{ models: AiModelInfo[] }> => {
+      try {
+        const models = await aiProviderService.listModels({
+          provider: payload.provider,
+          ollamaEndpoint: payload.ollamaEndpoint
+        })
+        return { models }
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.generateText,
+    schema: AiGenerationRequestSchema,
+    handler: async (_event, payload): Promise<AiGenerationResponse> => {
+      try {
+        return await aiProviderService.generateText(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.cancelRequest,
+    schema: CancelAiRequestSchema,
+    handler: (_event, payload): { cancelled: boolean } => ({
+      cancelled: aiProviderService.cancelRequest(payload.requestId)
+    })
+  })
+
+  // --- M15 Structured AI Edit Plan IPC (read/plan/persist only — never mutates timeline!) ---
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.getEditPlanReadiness,
+    schema: GetEditPlanReadinessRequestSchema,
+    handler: async (_event, payload): Promise<EditPlanAnalysisReadiness> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized. Import it into the active project first.'
+        )
+      }
+      const assetMeta = await analyzeMediaFile(payload.filePath).catch(() => undefined)
+      return editPlanService.getReadiness({
+        projectId: payload.projectId,
+        assetId: payload.assetId,
+        filePath: payload.filePath,
+        assetMeta
+      })
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.generateEditPlan,
+    schema: GenerateEditPlanRequestSchema,
+    handler: async (_event, payload): Promise<AiEditPlan> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized. Import it into the active project first.'
+        )
+      }
+      const assetMeta = await analyzeMediaFile(payload.filePath).catch(() => undefined)
+      try {
+        return await editPlanService.generatePlan(payload, assetMeta)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.cancelEditPlan,
+    schema: CancelAiRequestSchema,
+    handler: (_event, payload): { cancelled: boolean } => ({
+      cancelled: editPlanService.cancelPlanGeneration(payload.requestId)
+    })
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.listEditPlans,
+    schema: ListEditPlansRequestSchema,
+    handler: async (_event, payload): Promise<{ plans: AiEditPlanListEntry[] }> => {
+      if (payload.filePath && !mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized for inspection.'
+        )
+      }
+      const plans = await editPlanService.listPlans({
+        projectId: payload.projectId,
+        assetId: payload.assetId,
+        filePath: payload.filePath
+      })
+      return { plans }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.deleteEditPlan,
+    schema: DeleteEditPlanRequestSchema,
+    handler: async (_event, payload): Promise<{ deleted: boolean }> => ({
+      deleted: await editPlanService.deletePlan(payload.planId)
+    })
+  })
+
+  // --- M16 Deterministic Timeline Draft Compilation & Pre-Apply Validation ---
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.compileTimelineDraft,
+    schema: CompileTimelineDraftRequestSchema,
+    handler: async (_event, payload): Promise<TimelineDraft> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized. Import it into the active project first.'
+        )
+      }
+      try {
+        return await timelineDraftService.compileDraft(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.validateTimelineDraftApply,
+    schema: ValidateDraftApplyRequestSchema,
+    handler: async (_event, payload): Promise<ValidateDraftApplyResponse> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized. Import it into the active project first.'
+        )
+      }
+      try {
+        return await timelineDraftService.validateForApply(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+}

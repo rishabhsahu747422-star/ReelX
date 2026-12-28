@@ -705,29 +705,48 @@ export function updateClipProperties(params: {
 }
 
 /**
+ * Returns a specific human-readable referential integrity error, or `null` if every
+ * track and clip satisfies canonical ReelX invariants.
+ */
+export function findTrackReferentialIntegrityError(
+  tracks: readonly Track[],
+  assets: readonly MediaAsset[]
+): string | null {
+  const assetIds = new Set(assets.map((asset) => asset.id))
+  const trackIds = new Set<string>()
+  const clipIds = new Set<string>()
+
+  for (const track of tracks) {
+    if (trackIds.has(track.id)) {
+      return `Duplicate track id "${track.id}".`
+    }
+    trackIds.add(track.id)
+
+    for (const clip of track.clips) {
+      if (clipIds.has(clip.id)) {
+        return `Duplicate clip id "${clip.id}" on track "${track.id}".`
+      }
+      clipIds.add(clip.id)
+      if (!assetIds.has(clip.assetId)) {
+        return `Clip "${clip.id}" on track "${track.id}" references missing asset "${clip.assetId}".`
+      }
+      if (clip.timelineStartUs < 0 || clip.sourceStartUs < 0 || clip.sourceEndUs <= clip.sourceStartUs) {
+        return `Clip "${clip.id}" on track "${track.id}" has invalid timing bounds (timelineStartUs=${clip.timelineStartUs}, sourceStartUs=${clip.sourceStartUs}, sourceEndUs=${clip.sourceEndUs}).`
+      }
+      if (!Number.isFinite(clip.playbackRate) || clip.playbackRate <= 0) {
+        return `Clip "${clip.id}" on track "${track.id}" has invalid playbackRate (${clip.playbackRate}).`
+      }
+    }
+  }
+  return null
+}
+
+/**
  * Validates that every clip in a tracks array references an existing asset in `assets`.
  */
 export function areTracksReferentiallyValid(
   tracks: readonly Track[],
   assets: readonly MediaAsset[]
 ): boolean {
-  const assetIds = new Set(assets.map((asset) => asset.id))
-  const trackIds = new Set<string>()
-  const clipIds = new Set<string>()
-
-  for (const track of tracks) {
-    if (trackIds.has(track.id)) return false
-    trackIds.add(track.id)
-
-    for (const clip of track.clips) {
-      if (clipIds.has(clip.id)) return false
-      clipIds.add(clip.id)
-      if (!assetIds.has(clip.assetId)) return false
-      if (clip.timelineStartUs < 0 || clip.sourceStartUs < 0 || clip.sourceEndUs <= clip.sourceStartUs) {
-        return false
-      }
-      if (!Number.isFinite(clip.playbackRate) || clip.playbackRate <= 0) return false
-    }
-  }
-  return true
+  return findTrackReferentialIntegrityError(tracks, assets) === null
 }

@@ -30,6 +30,7 @@
     "tests/**/*.ts"
   ],
   "exclude": [
-    "tests/project-store.test.ts"
+    "tests/project-store.test.ts",
+    "tests/timeline-draft-m16.test.ts"
   ]
 }
