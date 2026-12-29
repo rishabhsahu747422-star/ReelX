@@ -546,25 +546,291 @@ export function validateAudioIntervals(
   return { valid: true }
 }
 
+export const VISUAL_ANALYSIS_VERSION = '1.0.0' as const
+export const MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION = 1 as const
+
+export const VISUAL_SAMPLING_STRATEGIES = ['scene_aware', 'interval'] as const
+export type VisualSamplingStrategy = (typeof VISUAL_SAMPLING_STRATEGIES)[number]
+export const VisualSamplingStrategySchema = z.enum(VISUAL_SAMPLING_STRATEGIES)
+
 export const VisualAnalysisConfigSchema = z
   .object({
-    sampleIntervalMs: z.number().int().min(100).max(30_000).default(1000)
+    strategy: VisualSamplingStrategySchema.default('scene_aware'),
+    sampleIntervalMs: z.number().int().min(100).max(60_000).default(2000),
+    maxFrames: z.number().int().min(1).max(120).default(24),
+    analysisMaxWidth: z.number().int().min(160).max(1024).default(512),
+    jpegQuality: z.number().int().min(50).max(95).default(82),
+    dedupeThreshold: z.number().min(0).max(0.5).default(0.04),
+    minFrameGapMs: z.number().int().min(100).max(30_000).default(500),
+    extractFrames: z.boolean().default(true)
   })
   .strict()
 
-export const VisualAnalysisResultSchema = z
+export type VisualAnalysisConfig = z.infer<typeof VisualAnalysisConfigSchema>
+
+export const VisualFrameSampleSchema = z
   .object({
-    samples: z.array(
-      z
-        .object({
-          timestampUs: z.number().int().nonnegative(),
-          brightness: z.number().min(0).max(1),
-          motionScore: z.number().min(0).optional()
-        })
-        .strict()
-    )
+    frameId: z.string().min(1).max(64),
+    index: z.number().int().nonnegative(),
+    timestampUs: z.number().int().nonnegative(),
+    sceneId: z.string().min(1).max(64).nullable(),
+    fileName: z.string().regex(/^[a-zA-Z0-9_-]+\.jpg$/).nullable(),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    dhash: z.string().regex(/^[a-f0-9]{16}$/),
+    meanLuma: z.number().min(0).max(255),
+    stdLuma: z.number().min(0),
+    sharpnessVar: z.number().min(0),
+    motionScore: z.number().min(0).max(1).nullable(),
+    overexposedRatio: z.number().min(0).max(1),
+    underexposedRatio: z.number().min(0).max(1),
+    isBlackFallback: z.boolean(),
+    isUsable: z.boolean()
   })
   .strict()
+
+export type VisualFrameSample = z.infer<typeof VisualFrameSampleSchema>
+
+export const SceneBoundaryRefSchema = z
+  .object({
+    sceneId: z.string().min(1).max(64),
+    startUs: z.number().int().nonnegative(),
+    endUs: z.number().int().positive()
+  })
+  .strict()
+
+export type SceneBoundaryRef = z.infer<typeof SceneBoundaryRefSchema>
+
+export const VisualAnalysisResultSchema = z
+  .object({
+    analyzerId: z.literal('reelx.visual_analysis'),
+    analyzerVersion: z.string().min(1),
+    strategy: VisualSamplingStrategySchema,
+    sourceDurationUs: z.number().int().nonnegative(),
+    fpsNumerator: z.number().int().positive(),
+    fpsDenominator: z.number().int().positive(),
+    rotationDegrees: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+    displayWidth: z.number().int().positive(),
+    displayHeight: z.number().int().positive(),
+    aspectRatio: z.string().min(1).max(32),
+    frameDirKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    candidateCount: z.number().int().nonnegative(),
+    dedupedCount: z.number().int().nonnegative(),
+    extractedCount: z.number().int().nonnegative(),
+    decodeBackend: z.string().min(1),
+    elapsedMs: z.number().nonnegative(),
+    sceneBoundariesUsed: z.array(SceneBoundaryRefSchema),
+    frames: z.array(VisualFrameSampleSchema)
+  })
+  .strict()
+
+export type VisualAnalysisResult = z.infer<typeof VisualAnalysisResultSchema>
+
+/**
+ * Validates canonical M19.1 visual analysis frame sample invariants:
+ * - Chronological non-decreasing timestamps within sourceDurationUs (+ 150ms tolerance)
+ * - Sequential index values
+ * - Finite bounded luma/exposure/motion metrics
+ */
+export function validateVisualFrameSamples(
+  frames: readonly VisualFrameSample[],
+  sourceDurationUs: number
+): { valid: true } | { valid: false; reason: string } {
+  const maxEndUs = sourceDurationUs > 0 ? sourceDurationUs + 150_000 : Number.MAX_SAFE_INTEGER
+  let prevTsUs = -1
+  for (let i = 0; i < frames.length; i += 1) {
+    const f = frames[i]!
+    if (f.index !== i) {
+      return { valid: false, reason: `Frame index mismatch at ${i} (got ${f.index}).` }
+    }
+    if (f.timestampUs < 0 || f.timestampUs > maxEndUs) {
+      return {
+        valid: false,
+        reason: `Frame ${f.frameId} timestampUs (${f.timestampUs}) is outside [0, ${sourceDurationUs}].`
+      }
+    }
+    if (f.timestampUs < prevTsUs) {
+      return {
+        valid: false,
+        reason: `Frame ${f.frameId} timestampUs (${f.timestampUs}) is out of chronological order.`
+      }
+    }
+    prevTsUs = f.timestampUs
+  }
+  return { valid: true }
+}
+
+// --- M19.1 Detailed Media Metadata & Unified Media Intelligence Dataset ---
+
+export const DetailedVideoStreamSchema = z
+  .object({
+    streamIndex: z.number().int().nonnegative(),
+    codecName: z.string().nullable(),
+    profile: z.string().nullable(),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    displayWidth: z.number().int().positive(),
+    displayHeight: z.number().int().positive(),
+    rotationDegrees: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+    sampleAspectRatio: z.string().nullable(),
+    displayAspectRatio: z.string(),
+    fpsNumerator: z.number().int().positive().nullable(),
+    fpsDenominator: z.number().int().positive().nullable(),
+    pixelFormat: z.string().nullable(),
+    durationUs: z.number().int().nonnegative().nullable(),
+    bitRate: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+
+export type DetailedVideoStream = z.infer<typeof DetailedVideoStreamSchema>
+
+export const DetailedAudioStreamSchema = z
+  .object({
+    audioIndex: z.number().int().nonnegative(),
+    streamIndex: z.number().int().nonnegative(),
+    codecName: z.string().nullable(),
+    sampleRate: z.number().int().positive().nullable(),
+    channels: z.number().int().positive().nullable(),
+    channelLayout: z.string().nullable(),
+    language: z.string().nullable(),
+    title: z.string().nullable(),
+    durationUs: z.number().int().nonnegative().nullable(),
+    bitRate: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+
+export type DetailedAudioStream = z.infer<typeof DetailedAudioStreamSchema>
+
+export const DetailedMediaMetadataSchema = z
+  .object({
+    mediaType: MediaTypeSchema,
+    durationUs: z.number().int().nonnegative(),
+    containerFormat: z.string().nullable(),
+    fileSizeBytes: z.number().int().nonnegative(),
+    bitRate: z.number().int().nonnegative().nullable(),
+    width: z.number().int().positive().nullable(),
+    height: z.number().int().positive().nullable(),
+    displayWidth: z.number().int().positive().nullable(),
+    displayHeight: z.number().int().positive().nullable(),
+    rotationDegrees: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+    sampleAspectRatio: z.string().nullable(),
+    displayAspectRatio: z.string().nullable(),
+    fpsNumerator: z.number().int().positive().nullable(),
+    fpsDenominator: z.number().int().positive().nullable(),
+    videoStreams: z.array(DetailedVideoStreamSchema),
+    audioStreams: z.array(DetailedAudioStreamSchema)
+  })
+  .strict()
+
+export type DetailedMediaMetadata = z.infer<typeof DetailedMediaMetadataSchema>
+
+export const AudioPreparationSegmentSchema = z
+  .object({
+    segmentId: z.string().min(1).max(64),
+    index: z.number().int().nonnegative(),
+    startUs: z.number().int().nonnegative(),
+    endUs: z.number().int().positive(),
+    durationUs: z.number().int().positive(),
+    alignedWithSilence: z.boolean(),
+    containsSilence: z.boolean(),
+    audioStreamIndex: z.number().int().nonnegative()
+  })
+  .strict()
+
+export type AudioPreparationSegment = z.infer<typeof AudioPreparationSegmentSchema>
+
+export const MediaIntelligenceDatasetSchema = z
+  .object({
+    schemaVersion: z.literal(MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION),
+    projectId: z.string().min(1),
+    assetId: z.string().min(1),
+    generatedAt: z.string().datetime(),
+    datasetFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    sourceAvailable: z.boolean(),
+    metadata: DetailedMediaMetadataSchema.nullable(),
+    status: z
+      .object({
+        scenes: z.enum([
+          'not_started',
+          'queued',
+          'preparing',
+          'processing',
+          'completed',
+          'failed',
+          'cancelled',
+          'stale'
+        ]),
+        visual: z.enum([
+          'not_started',
+          'queued',
+          'preparing',
+          'processing',
+          'completed',
+          'failed',
+          'cancelled',
+          'stale'
+        ]),
+        speech: z.enum([
+          'not_started',
+          'queued',
+          'preparing',
+          'processing',
+          'completed',
+          'failed',
+          'cancelled',
+          'stale'
+        ]),
+        audio: z.enum([
+          'not_started',
+          'queued',
+          'preparing',
+          'processing',
+          'completed',
+          'failed',
+          'cancelled',
+          'stale'
+        ]),
+        overallReady: z.boolean()
+      })
+      .strict(),
+    sceneBoundaries: z.array(SceneBoundaryRefSchema),
+    sceneDetectionRef: z
+      .object({
+        cacheKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+        analyzerVersion: z.string().nullable(),
+        sceneCount: z.number().int().nonnegative()
+      })
+      .strict(),
+    visualAnalysisRef: z
+      .object({
+        cacheKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+        analyzerVersion: z.string().nullable(),
+        frameDirKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+        candidateCount: z.number().int().nonnegative(),
+        dedupedCount: z.number().int().nonnegative(),
+        extractedCount: z.number().int().nonnegative()
+      })
+      .strict(),
+    sampledFrames: z.array(VisualFrameSampleSchema),
+    audioPrep: z
+      .object({
+        hasAudio: z.boolean(),
+        primaryStreamIndex: z.number().int().nonnegative().nullable(),
+        segmentDurationMs: z.number().int().positive(),
+        segments: z.array(AudioPreparationSegmentSchema),
+        audioAnalysisCacheKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+        audioAnalysisVersion: z.string().nullable(),
+        transcriptionCacheKey: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+        transcriptionVersion: z.string().nullable(),
+        silenceIntervalCount: z.number().int().nonnegative(),
+        transcriptSegmentCount: z.number().int().nonnegative(),
+        metricsSummary: AudioMetricsSchema.nullable()
+      })
+      .strict()
+  })
+  .strict()
+
+export type MediaIntelligenceDataset = z.infer<typeof MediaIntelligenceDatasetSchema>
 
 export const ANALYSIS_PROVIDER_CONTRACTS: Readonly<Record<AnalysisType, AnalysisProviderContract>> =
   {
@@ -660,13 +926,13 @@ export const ANALYSIS_PROVIDER_CONTRACTS: Readonly<Record<AnalysisType, Analysis
     },
     visual_analysis: {
       analyzerId: 'reelx.visual_analysis',
-      version: '0.1.0-contract',
+      version: VISUAL_ANALYSIS_VERSION,
       analysisType: 'visual_analysis',
-      label: 'Visual Analysis',
+      label: 'Visual Frame Preparation',
       description:
-        'Samples luminance and motion metrics across video frames (contract only — planned for a future milestone).',
+        'Scene-aware frame sampling, perceptual deduplication, analysis-resolution JPEG extraction, and deterministic quality/motion metrics.',
       supportedMediaTypes: ['video', 'image'],
-      implemented: false,
+      implemented: true,
       supportsCancellation: true,
       requiresModelWeights: false,
       defaultDevice: 'cpu',

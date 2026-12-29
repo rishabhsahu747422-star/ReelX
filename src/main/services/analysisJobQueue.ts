@@ -5,16 +5,22 @@ import {
   ANALYSIS_JOBS_SCHEMA_VERSION,
   ANALYSIS_PROVIDER_CONTRACTS,
   AnalysisJobsFileSchema,
+  MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION,
+  MediaIntelligenceDatasetSchema,
   isActiveJobState,
   validateAudioIntervals,
   validateSceneBoundaries,
+  validateVisualFrameSamples,
   type AnalysisJob,
   type AnalysisType,
   type AnalyzerOverview,
   type AssetIntelligenceOverview,
   type AudioAnalysisResult,
+  type MediaIntelligenceDataset,
+  type SceneBoundaryRef,
   type SceneDetectionResult,
   type TranscriptionResult,
+  type VisualAnalysisResult,
   type WhisperModelSize
 } from '@shared/analysis'
 import { validateTranscriptSegments } from '@shared/transcript'
@@ -22,7 +28,8 @@ import { getMediaFileName } from '@shared/media'
 import { AnalysisCache, computeFileIdentity } from './analysisCache'
 import { IpcAppError, atomicWriteJson, normalizeAbsolutePath } from './fileUtils'
 import { logger } from './logger'
-import { analyzeMediaFile, probeAudioStreams } from './mediaAnalysis'
+import { analyzeMediaFile, probeAudioStreams, probeDetailedMediaMetadata } from './mediaAnalysis'
+import { buildAudioPreparationSegments, computeDatasetFingerprint } from './mediaDataset'
 import type { WhisperModelService } from './whisperModelService'
 import { WorkerProtocolError, type WorkerService } from './workerService'
 
@@ -50,6 +57,13 @@ export function computeOperationTimeouts(
     }
   }
   if (analysisType === 'audio_analysis') {
+    const scaledMs = Math.ceil(durationSec * 2) * 1000
+    return {
+      timeoutMs: Math.max(10 * 60 * 1000, Math.min(2 * 60 * 60 * 1000, scaledMs)),
+      idleTimeoutMs: 2 * 60 * 1000
+    }
+  }
+  if (analysisType === 'visual_analysis') {
     const scaledMs = Math.ceil(durationSec * 2) * 1000
     return {
       timeoutMs: Math.max(10 * 60 * 1000, Math.min(2 * 60 * 60 * 1000, scaledMs)),
@@ -372,6 +386,268 @@ export class AnalysisJobQueue {
     }
   }
 
+  /**
+   * Evaluates status & freshness of a single analyzer job against disk identity and cache artifacts.
+   */
+  private async evaluateSingleAnalyzer(
+    projectId: string,
+    assetId: string,
+    analysisType: 'scene_detection' | 'visual_analysis' | 'transcription' | 'audio_analysis',
+    sourceAvailable: boolean,
+    currentIdentity: Awaited<ReturnType<typeof computeFileIdentity>> | null
+  ): Promise<{
+    status:
+      | 'not_started'
+      | 'queued'
+      | 'preparing'
+      | 'processing'
+      | 'completed'
+      | 'failed'
+      | 'cancelled'
+      | 'stale'
+    job: AnalysisJob | null
+    analyzerVersion: string | null
+  }> {
+    const matching = Array.from(this.jobs.values())
+      .filter(
+        (j) =>
+          j.projectId === projectId &&
+          j.assetId === assetId &&
+          j.analysisType === analysisType
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+    const active = matching.find((j) => isActiveJobState(j.status))
+    const job = active ?? matching[0] ?? null
+    const contract = ANALYSIS_PROVIDER_CONTRACTS[analysisType]
+
+    if (!job) {
+      return { status: 'not_started', job: null, analyzerVersion: contract.version }
+    }
+    if (isActiveJobState(job.status)) {
+      return { status: job.status, job, analyzerVersion: job.analyzerVersion }
+    }
+    if (job.status !== 'completed') {
+      return { status: job.status, job, analyzerVersion: job.analyzerVersion }
+    }
+    const parsedResult = contract.resultSchema.safeParse(job.result)
+    if (!parsedResult.success) {
+      return { status: 'failed', job, analyzerVersion: job.analyzerVersion }
+    }
+    if (!sourceAvailable || !currentIdentity) {
+      return { status: 'stale', job, analyzerVersion: job.analyzerVersion }
+    }
+    if (job.analyzerVersion !== contract.version) {
+      return { status: 'stale', job, analyzerVersion: job.analyzerVersion }
+    }
+    if (job.cacheKey) {
+      const entry = await this.cache.inspectEntry(job.cacheKey)
+      if (
+        !entry ||
+        entry.fileIdentity.sizeBytes !== currentIdentity.sizeBytes ||
+        entry.fileIdentity.mtimeMs !== currentIdentity.mtimeMs ||
+        entry.fileIdentity.fingerprint !== currentIdentity.fingerprint
+      ) {
+        return { status: 'stale', job, analyzerVersion: job.analyzerVersion }
+      }
+    }
+    if (analysisType === 'scene_detection') {
+      const sceneRes = parsedResult.data as SceneDetectionResult
+      if (
+        sceneRes.keyframeDirKey &&
+        !(await this.cache.verifyKeyframes(
+          sceneRes.keyframeDirKey,
+          sceneRes.scenes.map((s) => s.keyframeFileName)
+        ))
+      ) {
+        return { status: 'stale', job, analyzerVersion: job.analyzerVersion }
+      }
+    } else if (analysisType === 'visual_analysis') {
+      const visRes = parsedResult.data as VisualAnalysisResult
+      if (
+        visRes.frameDirKey &&
+        !(await this.cache.verifyKeyframes(
+          visRes.frameDirKey,
+          visRes.frames.map((f) => f.fileName)
+        ))
+      ) {
+        return { status: 'stale', job, analyzerVersion: job.analyzerVersion }
+      }
+    }
+    return { status: 'completed', job, analyzerVersion: job.analyzerVersion }
+  }
+
+  /**
+   * Assembles the versioned M19.1 MediaIntelligenceDataset combining rich FFprobe metadata
+   * (rotation, display resolution, DAR/SAR, all streams), cached scene boundaries,
+   * deduplicated visual frame samples, and timestamped audio analysis segments.
+   * Never modifies `.reelx.json` or duplicates existing analyzer storage.
+   */
+  async buildMediaIntelligenceDataset(params: {
+    projectId: string
+    assetId: string
+    filePath: string
+    audioSegmentDurationMs?: number
+  }): Promise<MediaIntelligenceDataset> {
+    await this.initialize()
+
+    const normalizedPath = normalizeAbsolutePath(params.filePath)
+    const audioSegmentDurationMs = Math.max(
+      1000,
+      Math.min(120_000, Math.round(params.audioSegmentDurationMs ?? 15_000))
+    )
+
+    let sourceAvailable = false
+    let currentIdentity: Awaited<ReturnType<typeof computeFileIdentity>> | null = null
+    try {
+      currentIdentity = await computeFileIdentity(normalizedPath)
+      sourceAvailable = true
+    } catch {
+      sourceAvailable = false
+    }
+
+    const metadata = sourceAvailable
+      ? await probeDetailedMediaMetadata(normalizedPath, { ffprobePath: this.ffprobePath }).catch(
+          () => null
+        )
+      : null
+
+    const [scenesEval, visualEval, speechEval, audioEval] = await Promise.all([
+      this.evaluateSingleAnalyzer(
+        params.projectId,
+        params.assetId,
+        'scene_detection',
+        sourceAvailable,
+        currentIdentity
+      ),
+      this.evaluateSingleAnalyzer(
+        params.projectId,
+        params.assetId,
+        'visual_analysis',
+        sourceAvailable,
+        currentIdentity
+      ),
+      this.evaluateSingleAnalyzer(
+        params.projectId,
+        params.assetId,
+        'transcription',
+        sourceAvailable,
+        currentIdentity
+      ),
+      this.evaluateSingleAnalyzer(
+        params.projectId,
+        params.assetId,
+        'audio_analysis',
+        sourceAvailable,
+        currentIdentity
+      )
+    ])
+
+    const sceneRes =
+      scenesEval.status === 'completed'
+        ? ((scenesEval.job?.result as SceneDetectionResult | null) ?? null)
+        : null
+    const visualRes =
+      visualEval.status === 'completed'
+        ? ((visualEval.job?.result as VisualAnalysisResult | null) ?? null)
+        : null
+    const speechRes =
+      speechEval.status === 'completed'
+        ? ((speechEval.job?.result as TranscriptionResult | null) ?? null)
+        : null
+    const audioRes =
+      audioEval.status === 'completed'
+        ? ((audioEval.job?.result as AudioAnalysisResult | null) ?? null)
+        : null
+
+    const sceneBoundaries: SceneBoundaryRef[] = sceneRes
+      ? sceneRes.scenes.map((s) => ({
+          sceneId: s.sceneId,
+          startUs: s.startUs,
+          endUs: s.endUs
+        }))
+      : []
+
+    const hasAudio = Boolean(metadata && metadata.audioStreams.length > 0)
+    const primaryStreamIndex = hasAudio ? (metadata!.audioStreams[0]?.audioIndex ?? 0) : null
+    const durationUs = metadata?.durationUs ?? 0
+    const audioSegments =
+      hasAudio && primaryStreamIndex !== null && durationUs > 0
+        ? buildAudioPreparationSegments({
+            durationUs,
+            audioStreamIndex: primaryStreamIndex,
+            segmentDurationMs: audioSegmentDurationMs,
+            silenceIntervals: audioRes?.silenceIntervals
+          })
+        : []
+
+    const visualReady =
+      metadata?.mediaType === 'audio' ? true : visualEval.status === 'completed'
+    const audioReady = !hasAudio || audioEval.status === 'completed'
+    const overallReady = sourceAvailable && visualReady && audioReady
+
+    const datasetFingerprint = computeDatasetFingerprint({
+      projectId: params.projectId,
+      assetId: params.assetId,
+      sourceAvailable,
+      durationUs,
+      scenesKey: scenesEval.status === 'completed' ? (scenesEval.job?.cacheKey ?? null) : null,
+      scenesVersion: scenesEval.analyzerVersion,
+      visualKey: visualEval.status === 'completed' ? (visualEval.job?.cacheKey ?? null) : null,
+      visualVersion: visualEval.analyzerVersion,
+      speechKey: speechEval.status === 'completed' ? (speechEval.job?.cacheKey ?? null) : null,
+      speechVersion: speechEval.analyzerVersion,
+      audioKey: audioEval.status === 'completed' ? (audioEval.job?.cacheKey ?? null) : null,
+      audioVersion: audioEval.analyzerVersion,
+      audioSegmentDurationMs
+    })
+
+    return MediaIntelligenceDatasetSchema.parse({
+      schemaVersion: MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION,
+      projectId: params.projectId,
+      assetId: params.assetId,
+      generatedAt: new Date().toISOString(),
+      datasetFingerprint,
+      sourceAvailable,
+      metadata,
+      status: {
+        scenes: scenesEval.status,
+        visual: visualEval.status,
+        speech: speechEval.status,
+        audio: audioEval.status,
+        overallReady
+      },
+      sceneBoundaries,
+      sceneDetectionRef: {
+        cacheKey: sceneRes ? (scenesEval.job?.cacheKey ?? null) : null,
+        analyzerVersion: sceneRes ? scenesEval.analyzerVersion : null,
+        sceneCount: sceneRes?.scenes.length ?? 0
+      },
+      visualAnalysisRef: {
+        cacheKey: visualRes ? (visualEval.job?.cacheKey ?? null) : null,
+        analyzerVersion: visualRes ? visualEval.analyzerVersion : null,
+        frameDirKey: visualRes?.frameDirKey ?? null,
+        candidateCount: visualRes?.candidateCount ?? 0,
+        dedupedCount: visualRes?.dedupedCount ?? 0,
+        extractedCount: visualRes?.extractedCount ?? 0
+      },
+      sampledFrames: visualRes?.frames ?? [],
+      audioPrep: {
+        hasAudio,
+        primaryStreamIndex,
+        segmentDurationMs: audioSegmentDurationMs,
+        segments: audioSegments,
+        audioAnalysisCacheKey: audioRes ? (audioEval.job?.cacheKey ?? null) : null,
+        audioAnalysisVersion: audioRes ? audioEval.analyzerVersion : null,
+        transcriptionCacheKey: speechRes ? (speechEval.job?.cacheKey ?? null) : null,
+        transcriptionVersion: speechRes ? speechEval.analyzerVersion : null,
+        silenceIntervalCount: audioRes?.silenceIntervals.length ?? 0,
+        transcriptSegmentCount: speechRes?.segments.length ?? 0,
+        metricsSummary: audioRes?.metrics ?? null
+      }
+    })
+  }
+
   private schedulePersist(): void {
     if (this.persistTimer) return
     this.persistTimer = setTimeout(() => {
@@ -617,21 +893,51 @@ export class AnalysisJobQueue {
       })
 
       // 2. Fast fingerprint & cache lookup (does NOT start Python worker on cache hit!).
+      const isSceneDetection = current.analysisType === 'scene_detection'
+      const isVisualAnalysis = current.analysisType === 'visual_analysis'
       const cacheLookupStartMs = Date.now()
       const fileIdentity = await computeFileIdentity(probed.path)
+      // Include cached scene boundaries identity in effective settings for scene-aware visual_analysis
+      // so re-running scene detection automatically invalidates stale scene-aware frame sampling.
+      let cachedSceneBoundaries: SceneBoundaryRef[] = []
+      let effectiveSettingsForCache: Record<string, unknown> = { ...item.job.settings }
+      if (isVisualAnalysis && item.job.settings['strategy'] !== 'interval') {
+        const scenesEval = await this.evaluateSingleAnalyzer(
+          current.projectId,
+          current.assetId,
+          'scene_detection',
+          true,
+          fileIdentity
+        )
+        if (scenesEval.status === 'completed') {
+          const sRes = scenesEval.job?.result as SceneDetectionResult | null
+          if (sRes && sRes.scenes.length > 0) {
+            cachedSceneBoundaries = sRes.scenes.map((s) => ({
+              sceneId: s.sceneId,
+              startUs: s.startUs,
+              endUs: s.endUs
+            }))
+            effectiveSettingsForCache = {
+              ...item.job.settings,
+              __sceneCacheKey: scenesEval.job?.cacheKey ?? null
+            }
+          }
+        }
+      }
+
       const cacheLookup = await this.cache.lookup({
         fileIdentity,
         analysisType: item.job.analysisType,
         analyzerId: contract.analyzerId,
         analyzerVersion: contract.version,
-        settings: item.job.settings
+        settings: effectiveSettingsForCache
       })
       const cacheLookupMs = Date.now() - cacheLookupStartMs
 
       if (cacheLookup.entry) {
         const validatedCached = contract.resultSchema.safeParse(cacheLookup.entry.result)
         let cacheUsable = validatedCached.success
-        if (cacheUsable && item.job.analysisType === 'scene_detection') {
+        if (cacheUsable && isSceneDetection) {
           const sceneRes = validatedCached.data as SceneDetectionResult
           const bounds = validateSceneBoundaries(sceneRes.scenes, sceneRes.sourceDurationUs)
           if (!bounds.valid) {
@@ -640,6 +946,17 @@ export class AnalysisJobQueue {
             cacheUsable = await this.cache.verifyKeyframes(
               sceneRes.keyframeDirKey,
               sceneRes.scenes.map((s) => s.keyframeFileName)
+            )
+          }
+        } else if (cacheUsable && isVisualAnalysis) {
+          const visRes = validatedCached.data as VisualAnalysisResult
+          const validFrames = validateVisualFrameSamples(visRes.frames, visRes.sourceDurationUs)
+          if (!validFrames.valid) {
+            cacheUsable = false
+          } else if (visRes.frameDirKey) {
+            cacheUsable = await this.cache.verifyKeyframes(
+              visRes.frameDirKey,
+              visRes.frames.map((f) => f.fileName)
             )
           }
         } else if (cacheUsable && isTranscription) {
@@ -693,7 +1010,6 @@ export class AnalysisJobQueue {
       }
 
       // 3. Execute analysis on Python worker with real progress forwarding.
-      const isSceneDetection = current.analysisType === 'scene_detection'
       let modelPath: string | undefined
       if (isTranscription) {
         if (!this.whisperModelService) {
@@ -706,9 +1022,10 @@ export class AnalysisJobQueue {
         modelPath = await this.whisperModelService.requireValidModelPath(modelSize)
       }
 
-      const keyframeOutputDir = isSceneDetection
-        ? this.cache.getKeyframeDir(cacheLookup.cacheKey)
-        : undefined
+      const keyframeOutputDir =
+        isSceneDetection || isVisualAnalysis
+          ? this.cache.getKeyframeDir(cacheLookup.cacheKey)
+          : undefined
       const timeouts = computeOperationTimeouts(current.analysisType, probed.durationUs)
       const workerStartMs = Date.now()
       const rawResult = await this.workerService.runAnalysisJob({
@@ -721,7 +1038,8 @@ export class AnalysisJobQueue {
         fpsNumerator: probed.fpsNumerator,
         fpsDenominator: probed.fpsDenominator,
         keyframeOutputDir,
-        keyframeDirKey: isSceneDetection ? cacheLookup.cacheKey : undefined,
+        keyframeDirKey: isSceneDetection || isVisualAnalysis ? cacheLookup.cacheKey : undefined,
+        sceneBoundaries: isVisualAnalysis ? cachedSceneBoundaries : undefined,
         modelPath,
         ffmpegPath: this.ffmpegPath,
         ffprobePath: this.ffprobePath,
@@ -766,6 +1084,12 @@ export class AnalysisJobQueue {
         if (!bounds.valid) {
           throw new WorkerProtocolError('INVALID_RESULT', bounds.reason)
         }
+      } else if (isVisualAnalysis) {
+        const visRes = validatedResult.data as VisualAnalysisResult
+        const validFrames = validateVisualFrameSamples(visRes.frames, visRes.sourceDurationUs)
+        if (!validFrames.valid) {
+          throw new WorkerProtocolError('INVALID_RESULT', validFrames.reason)
+        }
       } else if (isTranscription) {
         const txRes = validatedResult.data as TranscriptionResult
         const validTx = validateTranscriptSegments(txRes.segments, txRes.sourceDurationUs)
@@ -792,7 +1116,7 @@ export class AnalysisJobQueue {
         analysisType: current.analysisType,
         analyzerId: contract.analyzerId,
         analyzerVersion: contract.version,
-        settings: current.settings,
+        settings: effectiveSettingsForCache,
         result: validatedResult.data
       })
       const cacheWriteMs = Date.now() - cacheWriteStartMs

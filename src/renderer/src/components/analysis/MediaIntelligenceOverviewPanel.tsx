@@ -15,6 +15,7 @@ import {
   type AssetIntelligenceOverview,
   type AssetIntelligenceStatus,
   type AudioAnalysisResult,
+  type MediaIntelligenceDataset,
   type SceneDetectionResult,
   type TranscriptionResult
 } from '@shared/analysis'
@@ -98,6 +99,9 @@ export function MediaIntelligenceOverviewPanel({
   const assets = useMemo(() => project?.assets ?? [], [project])
   const [targetAssetId, setTargetAssetId] = useState(initialAssetId)
   const [overview, setOverview] = useState<AssetIntelligenceOverview | null>(null)
+  const [dataset, setDataset] = useState<MediaIntelligenceDataset | null>(null)
+  const [visualJobId, setVisualJobId] = useState<string | null>(null)
+  const [isStartingVisual, setIsStartingVisual] = useState(false)
   const [keyframeUrls, setKeyframeUrls] = useState<Record<string, string | null>>({})
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -123,17 +127,27 @@ export function MediaIntelligenceOverviewPanel({
     setIsLoading(true)
     setError(null)
     try {
-      const res = await bridge.analysis.getAssetOverview({
-        projectId: project.id,
-        assetId: selectedAsset.id,
-        filePath: selectedAsset.path
-      })
+      const [res, dsRes] = await Promise.all([
+        bridge.analysis.getAssetOverview({
+          projectId: project.id,
+          assetId: selectedAsset.id,
+          filePath: selectedAsset.path
+        }),
+        bridge.analysis.getMediaDataset({
+          projectId: project.id,
+          assetId: selectedAsset.id,
+          filePath: selectedAsset.path,
+          audioSegmentDurationMs: 15_000
+        })
+      ])
       if (!res.ok) {
         setError(res.error.message)
         setOverview(null)
+        setDataset(null)
         return
       }
       setOverview(res.data)
+      setDataset(dsRes.ok ? dsRes.data : null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Media Intelligence overview.')
       setOverview(null)
@@ -196,6 +210,46 @@ export function MediaIntelligenceOverviewPanel({
       cancelled = true
     }
   }, [sceneResult, keyframeUrls])
+
+  const handlePrepareVisualFrames = async (): Promise<void> => {
+    if (!project || !selectedAsset || selectedAsset.mediaType === 'audio') return
+    setIsStartingVisual(true)
+    setError(null)
+    try {
+      const res = await bridge.analysis.submitJob({
+        projectId: project.id,
+        assetId: selectedAsset.id,
+        filePath: selectedAsset.path,
+        analysisType: 'visual_analysis',
+        settings: {
+          strategy: 'scene_aware',
+          sampleIntervalMs: 2000,
+          maxFrames: 24,
+          analysisMaxWidth: 512,
+          jpegQuality: 82,
+          dedupeThreshold: 0.04,
+          minFrameGapMs: 500,
+          extractFrames: true
+        }
+      })
+      if (!res.ok) {
+        setError(res.error.message)
+        return
+      }
+      setVisualJobId(res.data.job.jobId)
+      void loadOverview()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start frame preparation.')
+    } finally {
+      setIsStartingVisual(false)
+    }
+  }
+
+  const handleCancelVisualFrames = async (): Promise<void> => {
+    if (!visualJobId) return
+    await bridge.analysis.cancelJob({ jobId: visualJobId })
+    void loadOverview()
+  }
 
   const handleSeekTo = (timeUs: number): void => {
     if (!selectedAsset || selectedAsset.mediaType !== 'video') return
@@ -516,6 +570,80 @@ export function MediaIntelligenceOverviewPanel({
             </Button>
           </section>
         </div>
+      )}
+
+      {/* M19.1 Unified Media Intelligence Dataset (minimal status + invocation) */}
+      {dataset && (
+        <section className="space-y-2.5 rounded-lg border border-white/[0.08] bg-[#0c0e13] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-semibold text-[#eef1f6]">
+                Media Intelligence Dataset
+              </span>
+              <Badge tone={dataset.status.overallReady ? 'success' : 'neutral'} className="text-[9.5px]">
+                {dataset.status.overallReady ? 'Ready' : 'Incomplete'}
+              </Badge>
+              <span className="font-mono text-[10px] text-[#6e788a]">
+                v{dataset.schemaVersion}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {selectedAsset?.mediaType !== 'audio' &&
+                (dataset.status.visual === 'queued' ||
+                dataset.status.visual === 'preparing' ||
+                dataset.status.visual === 'processing' ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCancelVisualFrames()}
+                    disabled={!visualJobId}
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handlePrepareVisualFrames()}
+                    disabled={isStartingVisual || !dataset.sourceAvailable}
+                  >
+                    Prepare Frames
+                  </Button>
+                ))}
+            </div>
+          </div>
+
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-[#98a2b3] sm:grid-cols-4">
+            <div className="flex justify-between gap-2">
+              <dt>Display</dt>
+              <dd className="font-mono text-[#eef1f6]">
+                {dataset.metadata?.displayWidth && dataset.metadata?.displayHeight
+                  ? `${dataset.metadata.displayWidth}×${dataset.metadata.displayHeight}`
+                  : 'n/a'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Aspect / Rot</dt>
+              <dd className="font-mono text-[#eef1f6]">
+                {dataset.metadata?.displayAspectRatio ?? 'n/a'} / {dataset.metadata?.rotationDegrees ?? 0}°
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Sampled frames</dt>
+              <dd className="font-mono text-[#eef1f6]">
+                {dataset.visualAnalysisRef.extractedCount}
+                {dataset.visualAnalysisRef.dedupedCount > 0
+                  ? ` (-${dataset.visualAnalysisRef.dedupedCount} dup)`
+                  : ''}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Audio segments</dt>
+              <dd className="font-mono text-[#eef1f6]">{dataset.audioPrep.segments.length}</dd>
+            </div>
+          </dl>
+        </section>
       )}
 
       <p className="text-[10.5px] text-[#6e788a]">

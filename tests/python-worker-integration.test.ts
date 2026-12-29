@@ -110,7 +110,8 @@ describe('Real Python 3.12 worker integration tests (M9)', () => {
       'diagnostics_probe',
       'scene_detection',
       'transcription',
-      'audio_analysis'
+      'audio_analysis',
+      'visual_analysis'
     ])
     expect(worker.getStatus().state).toBe('ready')
     expect(worker.getStatus().pid).toBeGreaterThan(0)

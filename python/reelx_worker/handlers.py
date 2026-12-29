@@ -15,11 +15,11 @@ from .protocol import JsonlWriter
 from .audio_intelligence import run_audio_analysis
 from .scene_detection import run_scene_detection
 from .transcription import download_whisper_model, run_transcription
+from .visual_analysis import run_visual_analysis
 
 UNIMPLEMENTED_ANALYZERS = {
     "silence_detection",
     "keyframe_extraction",
-    "visual_analysis",
 }
 
 MIN_CHUNK_BYTES = 64 * 1024
@@ -177,6 +177,9 @@ def dispatch_operation(
             return True, data
         if analysis_type == "audio_analysis":
             data = run_audio_analysis(request_id, args, writer, cancel_event)
+            return True, data
+        if analysis_type == "visual_analysis":
+            data = run_visual_analysis(request_id, args, writer, cancel_event)
             return True, data
         if analysis_type in UNIMPLEMENTED_ANALYZERS:
             return False, (

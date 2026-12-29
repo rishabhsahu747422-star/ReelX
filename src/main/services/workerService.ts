@@ -643,6 +643,7 @@ export class WorkerService {
     fpsDenominator?: number
     keyframeOutputDir?: string
     keyframeDirKey?: string
+    sceneBoundaries?: Array<{ sceneId: string; startUs: number; endUs: number }>
     modelPath?: string
     audioSampleRate?: number | null
     audioChannels?: number | null
@@ -666,6 +667,9 @@ export class WorkerService {
         ...(params.fpsDenominator ? { fpsDenominator: params.fpsDenominator } : {}),
         ...(params.keyframeOutputDir ? { keyframeOutputDir: params.keyframeOutputDir } : {}),
         ...(params.keyframeDirKey ? { keyframeDirKey: params.keyframeDirKey } : {}),
+        ...(params.sceneBoundaries && params.sceneBoundaries.length > 0
+          ? { sceneBoundaries: params.sceneBoundaries }
+          : {}),
         ...(params.modelPath ? { modelPath: params.modelPath } : {}),
         ...(params.ffmpegPath ? { ffmpegPath: params.ffmpegPath } : {}),
         ...(params.ffprobePath ? { ffprobePath: params.ffprobePath } : {}),

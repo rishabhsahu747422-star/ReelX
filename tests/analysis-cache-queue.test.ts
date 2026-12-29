@@ -31,15 +31,15 @@ describe('M9 analysis cache, provider contracts, recovery, and IPC schemas', () 
     await fs.rm(tempDir, { recursive: true, force: true })
   })
 
-  it('defines typed contracts for future engines plus implemented diagnostics_probe, scene_detection, transcription, and audio_analysis', () => {
+  it('defines typed contracts for future engines plus implemented diagnostics_probe, scene_detection, transcription, audio_analysis, and visual_analysis', () => {
     expect(ANALYSIS_PROVIDER_CONTRACTS.diagnostics_probe.implemented).toBe(true)
     expect(ANALYSIS_PROVIDER_CONTRACTS.scene_detection.implemented).toBe(true)
     expect(ANALYSIS_PROVIDER_CONTRACTS.transcription.implemented).toBe(true)
     expect(ANALYSIS_PROVIDER_CONTRACTS.audio_analysis.implemented).toBe(true)
+    expect(ANALYSIS_PROVIDER_CONTRACTS.visual_analysis.implemented).toBe(true)
     const futureTypes = [
       'silence_detection',
-      'keyframe_extraction',
-      'visual_analysis'
+      'keyframe_extraction'
     ] as const
     for (const type of futureTypes) {
       expect(ANALYSIS_PROVIDER_CONTRACTS[type].implemented).toBe(false)

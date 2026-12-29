@@ -11,7 +11,13 @@ from typing import Any
 from . import PROTOCOL_VERSION
 
 REGISTERED_OPERATIONS = ("handshake", "health", "capabilities", "run_job", "download_model")
-IMPLEMENTED_ANALYZERS = ("diagnostics_probe", "scene_detection", "transcription", "audio_analysis")
+IMPLEMENTED_ANALYZERS = (
+    "diagnostics_probe",
+    "scene_detection",
+    "transcription",
+    "audio_analysis",
+    "visual_analysis",
+)
 
 
 def _has_module(module_name: str) -> bool:

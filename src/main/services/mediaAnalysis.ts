@@ -2,6 +2,12 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
+import {
+  DetailedMediaMetadataSchema,
+  type DetailedAudioStream,
+  type DetailedMediaMetadata,
+  type DetailedVideoStream
+} from '@shared/analysis'
 import { MediaAssetSchema, type MediaAsset } from '@shared/project'
 import { getMediaFileName } from '@shared/media'
 import type { MediaImportFailure } from '@shared/schemas'
@@ -522,6 +528,236 @@ export interface ProbedAudioStream {
  * Enumerates all audio streams inside a media file using FFprobe so multi-track
  * videos expose explicit, predictable audio stream selection for M11 transcription.
  */
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a))
+  let y = Math.abs(Math.round(b))
+  while (y !== 0) {
+    const t = y
+    y = x % y
+    x = t
+  }
+  return x || 1
+}
+
+function normalizeRotationDegrees(raw: unknown): 0 | 90 | 180 | 270 {
+  const num =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && raw.trim() !== ''
+        ? Number(raw.trim())
+        : 0
+  if (!Number.isFinite(num)) return 0
+  const normalized = ((Math.round(num / 90) * 90) % 360 + 360) % 360
+  if (normalized === 90 || normalized === 180 || normalized === 270) {
+    return normalized
+  }
+  return 0
+}
+
+function extractStreamRotation(stream: Record<string, unknown>): 0 | 90 | 180 | 270 {
+  const tags =
+    typeof stream['tags'] === 'object' && stream['tags'] !== null
+      ? (stream['tags'] as Record<string, unknown>)
+      : null
+  if (tags && tags['rotate'] !== undefined) {
+    const rot = normalizeRotationDegrees(tags['rotate'])
+    if (rot !== 0) return rot
+  }
+  const sideDataList = Array.isArray(stream['side_data_list'])
+    ? (stream['side_data_list'] as Array<Record<string, unknown>>)
+    : []
+  for (const item of sideDataList) {
+    if (item && item['rotation'] !== undefined) {
+      // FFprobe Display Matrix stores counter-clockwise angle (e.g. -90 for 90° CW portrait).
+      const rot = normalizeRotationDegrees(item['rotation'])
+      if (rot !== 0) return rot
+    }
+  }
+  return 0
+}
+
+function formatAspectRatio(width: number, height: number): string {
+  const d = gcd(width, height)
+  const w = Math.max(1, Math.round(width / d))
+  const h = Math.max(1, Math.round(height / d))
+  // Guard against overly huge simplified ratios (e.g. 1919:1081)
+  if (w > 100 || h > 100) {
+    return `${(width / Math.max(1, height)).toFixed(2)}:1`
+  }
+  return `${w}:${h}`
+}
+
+function parseNonNegativeInt(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return raw
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const parsed = Number(raw.trim())
+    if (Number.isInteger(parsed) && parsed >= 0) return parsed
+  }
+  return undefined
+}
+
+/**
+ * Pure FFprobe parser producing rich M19.1 metadata (rotation, display dimensions, DAR/SAR,
+ * full video & audio stream descriptors) without altering canonical `MediaAssetSchema` v1.
+ */
+export function parseDetailedFfprobeOutput(
+  rawJson: unknown,
+  context: { filePath: string; fileSizeBytes: number }
+): DetailedMediaMetadata {
+  if (typeof rawJson !== 'object' || rawJson === null || Array.isArray(rawJson)) {
+    throw new IpcAppError('UNSUPPORTED_MEDIA', 'FFprobe returned invalid metadata structure.')
+  }
+
+  const doc = rawJson as FfprobeOutput
+  const rawStreams = Array.isArray(doc.streams)
+    ? (doc.streams as Array<Record<string, unknown>>)
+    : []
+  const format =
+    typeof doc.format === 'object' && doc.format !== null
+      ? (doc.format as Record<string, unknown>)
+      : {}
+
+  const videoStreams: DetailedVideoStream[] = []
+  const audioStreams: DetailedAudioStream[] = []
+  let audioIndex = 0
+  let primaryVideoRaw: Record<string, unknown> | null = null
+
+  for (const s of rawStreams) {
+    const codecType = s?.['codec_type']
+    if (codecType === 'video') {
+      const disp =
+        typeof s['disposition'] === 'object' && s['disposition'] !== null
+          ? (s['disposition'] as Record<string, unknown>)
+          : null
+      if (disp?.['attached_pic'] === 1) continue
+      const width = parsePositiveInt(s['width'])
+      const height = parsePositiveInt(s['height'])
+      if (!width || !height) continue
+      if (!primaryVideoRaw) primaryVideoRaw = s
+
+      const rotationDegrees = extractStreamRotation(s)
+      const swapped = rotationDegrees === 90 || rotationDegrees === 270
+      const displayWidth = swapped ? height : width
+      const displayHeight = swapped ? width : height
+      const sarRaw = parseNonEmptyString(s['sample_aspect_ratio'])
+      const sampleAspectRatio = sarRaw && sarRaw !== '0:1' && sarRaw !== 'N/A' ? sarRaw : null
+      const darRaw = parseNonEmptyString(s['display_aspect_ratio'])
+      const displayAspectRatio =
+        !swapped && darRaw && darRaw !== '0:1' && darRaw !== 'N/A'
+          ? darRaw
+          : formatAspectRatio(displayWidth, displayHeight)
+      const fps =
+        parseRationalFrameRate(s['avg_frame_rate']) ?? parseRationalFrameRate(s['r_frame_rate'])
+
+      videoStreams.push({
+        streamIndex: typeof s['index'] === 'number' ? s['index'] : videoStreams.length,
+        codecName: parseNonEmptyString(s['codec_name']) ?? null,
+        profile: parseNonEmptyString(s['profile']) ?? null,
+        width,
+        height,
+        displayWidth,
+        displayHeight,
+        rotationDegrees,
+        sampleAspectRatio,
+        displayAspectRatio,
+        fpsNumerator: fps?.numerator ?? null,
+        fpsDenominator: fps?.denominator ?? null,
+        pixelFormat: parseNonEmptyString(s['pix_fmt']) ?? null,
+        durationUs: parseDurationUs(s['duration']) ?? null,
+        bitRate: parseNonNegativeInt(s['bit_rate']) ?? null
+      })
+    } else if (codecType === 'audio') {
+      const tags =
+        typeof s['tags'] === 'object' && s['tags'] !== null
+          ? (s['tags'] as Record<string, unknown>)
+          : {}
+      audioStreams.push({
+        audioIndex,
+        streamIndex: typeof s['index'] === 'number' ? s['index'] : audioIndex,
+        codecName: parseNonEmptyString(s['codec_name']) ?? null,
+        sampleRate: parsePositiveInt(s['sample_rate']) ?? null,
+        channels: parsePositiveInt(s['channels']) ?? null,
+        channelLayout: parseNonEmptyString(s['channel_layout']) ?? null,
+        language: parseNonEmptyString(tags['language']) ?? null,
+        title: parseNonEmptyString(tags['title']) ?? null,
+        durationUs: parseDurationUs(s['duration']) ?? null,
+        bitRate: parseNonNegativeInt(s['bit_rate']) ?? null
+      })
+      audioIndex += 1
+    }
+  }
+
+  if (videoStreams.length === 0 && audioStreams.length === 0) {
+    throw new IpcAppError(
+      'UNSUPPORTED_MEDIA',
+      'No supported video, audio, or image streams were found in this file.'
+    )
+  }
+
+  const containerFormat = parseNonEmptyString(format['format_name']) ?? null
+  const primaryVideo = videoStreams[0] ?? null
+  const isImage =
+    primaryVideoRaw !== null &&
+    isImageFormat(containerFormat ?? undefined, primaryVideoRaw as FfprobeStream, context.filePath)
+  const mediaType: DetailedMediaMetadata['mediaType'] = primaryVideo
+    ? isImage
+      ? 'image'
+      : 'video'
+    : 'audio'
+
+  const durationUs =
+    mediaType === 'image'
+      ? 0
+      : (parseDurationUs(format['duration']) ??
+        primaryVideo?.durationUs ??
+        audioStreams[0]?.durationUs ??
+        0)
+
+  return DetailedMediaMetadataSchema.parse({
+    mediaType,
+    durationUs,
+    containerFormat,
+    fileSizeBytes: context.fileSizeBytes,
+    bitRate: parseNonNegativeInt(format['bit_rate']) ?? null,
+    width: primaryVideo?.width ?? null,
+    height: primaryVideo?.height ?? null,
+    displayWidth: primaryVideo?.displayWidth ?? null,
+    displayHeight: primaryVideo?.displayHeight ?? null,
+    rotationDegrees: primaryVideo?.rotationDegrees ?? 0,
+    sampleAspectRatio: primaryVideo?.sampleAspectRatio ?? null,
+    displayAspectRatio: primaryVideo?.displayAspectRatio ?? null,
+    fpsNumerator: mediaType === 'video' ? (primaryVideo?.fpsNumerator ?? null) : null,
+    fpsDenominator: mediaType === 'video' ? (primaryVideo?.fpsDenominator ?? null) : null,
+    videoStreams,
+    audioStreams
+  })
+}
+
+export async function probeDetailedMediaMetadata(
+  rawFilePath: string,
+  options?: { ffprobePath?: string }
+): Promise<DetailedMediaMetadata> {
+  const filePath = normalizeAbsolutePath(rawFilePath)
+  const stat = await fs.stat(filePath).catch((error) => {
+    throw mapNodeFsError(error, 'Could not access the selected media file.')
+  })
+  if (!stat.isFile()) {
+    throw new IpcAppError('INVALID_PATH', 'Media path is not a regular file.')
+  }
+  if (stat.size === 0) {
+    throw new IpcAppError('UNSUPPORTED_MEDIA', 'This file is empty (0 bytes).')
+  }
+
+  const rawOutput = await runFfprobe(filePath, options?.ffprobePath ?? 'ffprobe')
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(rawOutput)
+  } catch {
+    throw new IpcAppError('UNSUPPORTED_MEDIA', 'FFprobe returned malformed JSON metadata.')
+  }
+  return parseDetailedFfprobeOutput(parsedJson, { filePath, fileSizeBytes: stat.size })
+}
+
 export async function probeAudioStreams(
   rawFilePath: string,
   options?: { ffprobePath?: string }

@@ -4,6 +4,7 @@ import {
   type AnalysisCacheStats,
   type AssetIntelligenceOverview,
   type AudioStreamInfo,
+  type MediaIntelligenceDataset,
   type ModelStatus,
   type WorkerStatus
 } from '@shared/analysis'
@@ -15,6 +16,7 @@ import {
   GetAnalysisKeyframeRequestSchema,
   GetAnalysisStatusRequestSchema,
   GetAssetIntelligenceOverviewRequestSchema,
+  GetMediaIntelligenceDatasetRequestSchema,
   ListAudioStreamsRequestSchema,
   SubmitAnalysisJobRequestSchema,
   type AnalysisStatusResponse,
@@ -76,6 +78,25 @@ export function registerAnalysisHandlers(options: {
         payload.assetId,
         payload.filePath
       )
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.analysis.getMediaDataset,
+    schema: GetMediaIntelligenceDatasetRequestSchema,
+    handler: async (_event, payload): Promise<MediaIntelligenceDataset> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This file is not authorized for inspection. Import it into the active project first.'
+        )
+      }
+      return analysisJobQueue.buildMediaIntelligenceDataset({
+        projectId: payload.projectId,
+        assetId: payload.assetId,
+        filePath: payload.filePath,
+        audioSegmentDurationMs: payload.audioSegmentDurationMs
+      })
     }
   })
 

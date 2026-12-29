@@ -30,6 +30,7 @@ import type {
   AnalysisJob,
   AssetIntelligenceOverview,
   AudioStreamInfo,
+  MediaIntelligenceDataset,
   ModelDownloadProgress,
   ModelStatus,
   WorkerStatus
@@ -54,6 +55,7 @@ import type {
   GetAnalysisStatusRequest,
   GetAssetIntelligenceOverviewRequest,
   GetFrameThumbnailRequest,
+  GetMediaIntelligenceDatasetRequest,
   GetThumbnailRequest,
   FrameThumbnailResponse,
   ListAudioStreamsRequest,
@@ -166,6 +168,10 @@ export const bridge = {
       payload: GetAssetIntelligenceOverviewRequest
     ): Promise<IpcResult<AssetIntelligenceOverview>> =>
       getApi().analysis.getAssetOverview(payload),
+    getMediaDataset: (
+      payload: GetMediaIntelligenceDatasetRequest
+    ): Promise<IpcResult<MediaIntelligenceDataset>> =>
+      getApi().analysis.getMediaDataset(payload),
     probeWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.probeWorker(),
     shutdownWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.shutdownWorker(),
     submitJob: (payload: SubmitAnalysisJobRequest): Promise<IpcResult<SubmitAnalysisJobResponse>> =>

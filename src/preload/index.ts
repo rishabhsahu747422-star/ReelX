@@ -32,6 +32,7 @@ import type {
   AnalysisJob,
   AssetIntelligenceOverview,
   AudioStreamInfo,
+  MediaIntelligenceDataset,
   ModelDownloadProgress,
   ModelStatus,
   WorkerStatus
@@ -55,6 +56,7 @@ import type {
   GetAnalysisStatusRequest,
   GetAssetIntelligenceOverviewRequest,
   GetFrameThumbnailRequest,
+  GetMediaIntelligenceDatasetRequest,
   GetThumbnailRequest,
   FrameThumbnailResponse,
   ListAudioStreamsRequest,
@@ -204,6 +206,10 @@ const api: ReelXPreloadApi = {
       payload: GetAssetIntelligenceOverviewRequest
     ): Promise<IpcResult<AssetIntelligenceOverview>> =>
       ipcRenderer.invoke(IPC_CHANNELS.analysis.getAssetOverview, payload),
+    getMediaDataset: (
+      payload: GetMediaIntelligenceDatasetRequest
+    ): Promise<IpcResult<MediaIntelligenceDataset>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.getMediaDataset, payload),
     probeWorker: (): Promise<IpcResult<WorkerStatus>> =>
       ipcRenderer.invoke(IPC_CHANNELS.analysis.probeWorker),
     shutdownWorker: (): Promise<IpcResult<WorkerStatus>> =>

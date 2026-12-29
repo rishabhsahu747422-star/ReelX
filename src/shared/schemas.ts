@@ -390,6 +390,15 @@ export const GetAssetIntelligenceOverviewRequestSchema = z
   })
   .strict()
 
+export const GetMediaIntelligenceDatasetRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    assetId: z.string().min(1).max(128),
+    filePath: ValidFilePathSchema,
+    audioSegmentDurationMs: z.number().int().min(1000).max(120_000).default(15_000)
+  })
+  .strict()
+
 export const AnalysisStatusResponseSchema = z
   .object({
     worker: WorkerStatusSchema,
@@ -524,6 +533,9 @@ export type ExportCompletedEvent = z.infer<typeof ExportCompletedEventSchema>
 export type GetAnalysisStatusRequest = z.infer<typeof GetAnalysisStatusRequestSchema>
 export type GetAssetIntelligenceOverviewRequest = z.infer<
   typeof GetAssetIntelligenceOverviewRequestSchema
+>
+export type GetMediaIntelligenceDatasetRequest = z.infer<
+  typeof GetMediaIntelligenceDatasetRequestSchema
 >
 export type AnalysisStatusResponse = z.infer<typeof AnalysisStatusResponseSchema>
 export type SubmitAnalysisJobRequest = z.infer<typeof SubmitAnalysisJobRequestSchema>
