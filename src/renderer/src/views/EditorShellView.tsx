@@ -1,20 +1,22 @@
-import { useState } from 'react'
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   Activity,
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Download,
   FolderOpen,
   FolderPlus,
+  Redo2,
   Save,
   SaveAll,
-  Undo2,
-  Redo2,
-  Download,
+  Sliders,
   SlidersHorizontal,
-  ArrowLeft,
-  AlertCircle,
-  CheckCircle2
+  Sparkles,
+  Undo2
 } from 'lucide-react'
-import { ALLOWED_AUDIO_SAMPLE_RATES } from '@shared/project'
-import { findClipLocation, getProjectTimelineDurationUs } from '@shared/timeline'
+import { ALLOWED_AUDIO_SAMPLE_RATES, formatFrameRate } from '@shared/project'
+import { formatTimelineTimecode, findClipLocation, getProjectTimelineDurationUs } from '@shared/timeline'
 import { useProjectStore } from '../store/projectStore'
 import { useMediaStore } from '../store/mediaStore'
 import { useTimelineStore } from '../store/timelineStore'
@@ -40,15 +42,11 @@ interface EditorShellViewProps {
   onImportMedia: () => void
 }
 
+type ResizeTarget = 'left' | 'right' | 'timeline'
+
 /**
- * SRS §3.3 editor workspace.
- * M2: Project settings & persistence.
- * M3: Media Bin, FFprobe metadata, thumbnails, availability checks.
- * M4: Native token-gated Video Preview monitor.
- * M5: Multi-track non-destructive Timeline core with undo/redo & clip Inspector.
- * M6: Synchronized multi-track timeline playback monitor.
- * M7: Real FFmpeg MP4 export pipeline with progress & cancellation.
- * M8: Missing-media relink, safe shutdown guards, stabilization & packaging.
+ * Redesigned M18.2 studio editor workspace with resizable panels,
+ * prominent AI Edit access, contextual Inspector, and clear monitor focal point.
  */
 export function EditorShellView({
   onBackHome,
@@ -79,10 +77,58 @@ export function EditorShellView({
   const previewMode = useTimelineStore((state) => state.previewMode)
   const setPreviewMode = useTimelineStore((state) => state.setPreviewMode)
   const clearClipSelection = useTimelineStore((state) => state.clearClipSelection)
+
   const [isExportOpen, setIsExportOpen] = useState(false)
-  const [isAnalysisOpen, setIsAnalysisOpen] = useState(false)
+  const [analysisModal, setAnalysisModal] = useState<{
+    open: boolean
+    initialTab: 'overview' | 'plan'
+  }>({ open: false, initialTab: 'overview' })
+
+  // Resizable studio layout state (bounds tuned for 1366×768 through 1920×1080)
+  const [leftWidth, setLeftWidth] = useState(272)
+  const [rightWidth, setRightWidth] = useState(296)
+  const [timelineHeight, setTimelineHeight] = useState(264)
+  const [resizing, setResizing] = useState<ResizeTarget | null>(null)
+  const dragOriginRef = useRef<{ x: number; y: number; value: number } | null>(null)
+
+  const beginResize = (target: ResizeTarget, event: ReactPointerEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragOriginRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      value: target === 'left' ? leftWidth : target === 'right' ? rightWidth : timelineHeight
+    }
+    setResizing(target)
+  }
+
+  const moveResize = (target: ResizeTarget, event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragOriginRef.current || resizing !== target) return
+    if (target === 'left') {
+      const next = Math.max(220, Math.min(420, dragOriginRef.current.value + (event.clientX - dragOriginRef.current.x)))
+      setLeftWidth(next)
+    } else if (target === 'right') {
+      const next = Math.max(260, Math.min(420, dragOriginRef.current.value - (event.clientX - dragOriginRef.current.x)))
+      setRightWidth(next)
+    } else {
+      const maxH = Math.max(240, Math.floor(window.innerHeight * 0.56))
+      const next = Math.max(200, Math.min(maxH, dragOriginRef.current.value - (event.clientY - dragOriginRef.current.y)))
+      setTimelineHeight(next)
+    }
+  }
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    dragOriginRef.current = null
+    setResizing(null)
+  }
 
   const timelineDurationUs = activeProject ? getProjectTimelineDurationUs(activeProject.tracks) : 0
+  const totalClipCount = activeProject
+    ? activeProject.tracks.reduce((sum, t) => sum + t.clips.length, 0)
+    : 0
 
   const singleSelectedClipId = selectedClipIds.length === 1 ? (selectedClipIds[0] ?? null) : null
   const selectedClipLocation =
@@ -97,23 +143,23 @@ export function EditorShellView({
   const selectedMediaAsset =
     activeProject?.assets.find((asset) => asset.id === selectedAssetId) ?? null
 
-  // M5 -> M4 integration boundary: preview selected clip's source asset, or selected Media Bin asset.
   const previewAsset = selectedClipAsset ?? selectedMediaAsset
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090b0f]">
-      {/* Editor Sub-toolbar */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0f1218] px-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#080a0e]">
+      {/* Studio Sub-Toolbar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.065] bg-[#0e1117] px-2.5">
+        {/* Left: Home & Project Identity */}
+        <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onBackHome} title="Return to Home">
             <ArrowLeft className="h-3.5 w-3.5" />
-            Home
+            <span className="hidden sm:inline">Home</span>
           </Button>
           <span className="h-4 w-px bg-white/[0.08]" aria-hidden="true" />
           {activeProject ? (
-            <>
+            <div className="flex min-w-0 items-center gap-2">
               <span
-                className="truncate text-[12.5px] font-medium text-[#eef1f6]"
+                className="max-w-[200px] truncate text-[12.5px] font-medium text-[#f1f4f9]"
                 title={activeFilePath ?? activeProject.name}
               >
                 {activeProject.name}
@@ -122,27 +168,70 @@ export function EditorShellView({
                 <Badge tone="warning">Unsaved</Badge>
               ) : (
                 <Badge tone="success">
-                  <CheckCircle2 className="h-3 w-3" />
+                  <CheckCircle2 className="h-2.5 w-2.5" />
                   Saved
                 </Badge>
               )}
               {notice && !isDirty && (
-                <span className="hidden xl:inline truncate text-[11px] text-[#7c8698]">
+                <span className="hidden 2xl:inline max-w-[260px] truncate text-[11px] text-[#7c879b]">
                   {notice}
                 </span>
               )}
-            </>
+            </div>
           ) : (
-            <>
-              <span className="truncate text-[12.5px] font-medium text-[#8c96a7]">
-                No active project
-              </span>
-              <Badge tone="planned">Layout Preview</Badge>
-            </>
+            <span className="truncate text-[12px] text-[#7c879b]">No active project</span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Center: History & AI Actions */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={() => timelineActions.undo()}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#98a3b5] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={() => timelineActions.redo()}
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#98a3b5] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setAnalysisModal({ open: true, initialTab: 'plan' })}
+            disabled={!activeProject}
+            title="Generate, preview, and apply an AI edit"
+            className="border-[#5b7fff]/30 bg-[#5b7fff]/12 text-[#c8d6ff] hover:border-[#5b7fff]/55 hover:bg-[#5b7fff]/22"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#8aa4ff]" />
+            <span>AI Edit</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setAnalysisModal({ open: true, initialTab: 'overview' })}
+            title="Scenes, transcript, audio analysis, and worker status"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Analysis</span>
+          </Button>
+        </div>
+
+        {/* Right: Save & Primary Export */}
+        <div className="flex shrink-0 items-center gap-1.5">
           {activeProject ? (
             <>
               <Button
@@ -153,7 +242,7 @@ export function EditorShellView({
                 title="Save project (Ctrl+S)"
               >
                 <Save className="h-3.5 w-3.5" />
-                {isSaving ? 'Saving…' : 'Save'}
+                <span className="hidden lg:inline">{isSaving ? 'Saving…' : 'Save'}</span>
               </Button>
               <Button
                 variant="ghost"
@@ -161,16 +250,16 @@ export function EditorShellView({
                 onClick={onSaveAs}
                 disabled={isSaving}
                 title="Save project copy as… (Ctrl+Shift+S)"
+                aria-label="Save As"
               >
                 <SaveAll className="h-3.5 w-3.5" />
-                Save As
               </Button>
             </>
           ) : (
             <>
               <Button variant="secondary" size="sm" onClick={onNewProject}>
                 <FolderPlus className="h-3.5 w-3.5" />
-                New Project
+                New
               </Button>
               <Button variant="ghost" size="sm" onClick={onOpenProjectDialog}>
                 <FolderOpen className="h-3.5 w-3.5" />
@@ -179,37 +268,8 @@ export function EditorShellView({
             </>
           )}
 
-          <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!canUndo}
-            onClick={() => timelineActions.undo()}
-            title="Undo timeline change (Ctrl+Z)"
-            aria-label="Undo"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!canRedo}
-            onClick={() => timelineActions.redo()}
-            title="Redo timeline change (Ctrl+Y)"
-            aria-label="Redo"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-          <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsAnalysisOpen(true)}
-            title="Open local Python media analysis status and job queue"
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Analysis
-          </Button>
+          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
+
           <Button
             variant="primary"
             size="sm"
@@ -217,10 +277,10 @@ export function EditorShellView({
             onClick={() => setIsExportOpen(true)}
             title={
               !activeProject
-                ? 'Create or open a project to export'
+                ? 'Open a project to export'
                 : timelineDurationUs <= 0
                   ? 'Add clips to the timeline before exporting'
-                  : 'Export timeline to MP4 (H.264 / AAC)'
+                  : 'Export timeline to MP4'
             }
           >
             <Download className="h-3.5 w-3.5" />
@@ -229,79 +289,95 @@ export function EditorShellView({
         </div>
       </div>
 
-      {/* Inline error notification */}
+      {/* Inline error / notice banner */}
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-[12px] text-red-200"
+          className="flex items-center justify-between gap-3 border-b border-red-500/28 bg-red-500/10 px-3.5 py-1.5 text-[11.5px] text-red-200"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
-            <span>{error}</span>
+            <span className="truncate">{error}</span>
           </div>
           <button
             type="button"
             onClick={() => clearError(null)}
-            className="text-[11px] underline hover:text-white"
+            className="shrink-0 text-[11px] font-medium text-red-200/90 hover:text-white"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Upper Studio Region: Media Bin | Preview Monitor | Inspector */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-px bg-white/[0.07] lg:grid-cols-[310px_minmax(0,1fr)_300px]">
-        {/* Left Panel: Functional M3 Media Bin with drag-and-drop */}
-        <MediaBinPanel
-          onImportMedia={onImportMedia}
-          onCreateOrOpenProject={onNewProject}
+      {/* Upper Studio Region: Floating Media Bin | Focal Preview Monitor | Inspector */}
+      <div className="flex min-h-0 flex-1 overflow-hidden bg-[#06070a] p-1.5 pb-0">
+        {/* Left Panel: Media Bin */}
+        <div
+          style={{ width: `${leftWidth}px` }}
+          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#10131a] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
+        >
+          <MediaBinPanel
+            onImportMedia={onImportMedia}
+            onCreateOrOpenProject={onNewProject}
+          />
+        </div>
+
+        {/* Left Splitter */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Media Bin"
+          onPointerDown={(e) => beginResize('left', e)}
+          onPointerMove={(e) => moveResize('left', e)}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
+            resizing === 'left' ? 'bg-[#5b7fff]/75' : ''
+          }`}
         />
 
-        {/* Center Panel: M6 Timeline Playback / M4 Source Preview Monitor */}
+        {/* Center Focal Point: Preview Monitor */}
         <section
           aria-label="Preview Workspace"
-          className="flex min-h-0 flex-col bg-[#0a0c10]"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/[0.075] bg-[#040507] shadow-[0_2px_16px_rgba(0,0,0,0.45)]"
         >
-          {/* Clear Source vs Timeline Mode Switch */}
-          <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#101319] px-3">
-            <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-[#0a0c10] p-0.5">
+          {/* Minimal Source / Timeline Switch */}
+          <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0d1016] px-3">
+            <div className="inline-flex items-center rounded-md border border-white/[0.07] bg-[#080a0e] p-0.5">
               <button
                 type="button"
                 onClick={() => setPreviewMode('timeline')}
                 aria-pressed={previewMode === 'timeline'}
-                className={`rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`rounded-[4px] px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   previewMode === 'timeline'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#7c8698] hover:text-[#dce2ec]'
+                    ? 'bg-[#5b7fff]/22 text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#dce3ef]'
                 }`}
               >
-                Timeline
+                Program
               </button>
               <button
                 type="button"
                 onClick={() => setPreviewMode('source')}
                 aria-pressed={previewMode === 'source'}
-                className={`rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`rounded-[4px] px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   previewMode === 'source'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#7c8698] hover:text-[#dce2ec]'
+                    ? 'bg-[#5b7fff]/22 text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#dce3ef]'
                 }`}
               >
                 Source
               </button>
             </div>
-            <span className="text-[10.5px] text-[#6e788a]">
+            <span className="truncate text-[10.5px] text-[#697488]">
               {previewMode === 'timeline'
-                ? 'Synchronized multi-track playback'
-                : 'Single asset source monitor'}
+                ? 'Timeline playback'
+                : 'Source asset preview'}
             </span>
           </div>
 
           {previewMode === 'timeline' ? (
-            <TimelinePreviewMonitor
-              project={activeProject}
-              availability={availability}
-            />
+            <TimelinePreviewMonitor project={activeProject} availability={availability} />
           ) : (
             <VideoPreviewMonitor
               asset={previewAsset}
@@ -310,17 +386,32 @@ export function EditorShellView({
           )}
         </section>
 
-        {/* Right Panel: Inspector (Clip > Asset > Project Settings) */}
-        <section aria-label="Inspector" className="flex min-h-0 flex-col bg-[#0f1218]">
+        {/* Right Splitter */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Inspector"
+          onPointerDown={(e) => beginResize('right', e)}
+          onPointerMove={(e) => moveResize('right', e)}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
+            resizing === 'right' ? 'bg-[#5b7fff]/75' : ''
+          }`}
+        />
+
+        {/* Right Panel: Contextual Inspector */}
+        <section
+          aria-label="Inspector"
+          style={{ width: `${rightWidth}px` }}
+          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#10131a] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
+        >
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
-            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#aeb7c6]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#7c8698]" />
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#7c879b]" />
               Inspector
             </div>
-            <Badge
-              tone={selectedClipLocation || selectedMediaAsset || activeProject ? 'accent' : 'planned'}
-              className="px-1.5 py-0 text-[10px]"
-            >
+            <Badge tone={selectedClipLocation || selectedMediaAsset || activeProject ? 'accent' : 'planned'}>
               {selectedClipLocation
                 ? 'Clip'
                 : selectedMediaAsset
@@ -358,172 +449,216 @@ export function EditorShellView({
             <AssetInspectorPanel
               asset={selectedMediaAsset}
               isMissing={availability[selectedMediaAsset.id] === false}
+              thumbnail={thumbnails[selectedMediaAsset.id]}
               thumbnailError={thumbnails[selectedMediaAsset.id]?.error ?? null}
               onRelink={(asset) => void mediaActions.relinkAssetWithDialog(asset)}
               onRemove={(assetId) => mediaActions.removeAssetFromProject(assetId)}
               onBackToProject={() => selectAsset(null)}
+              onAddToTimeline={(assetId) => {
+                const added = timelineActions.addAssetToDefaultTrack(assetId)
+                if (added) setPreviewMode('timeline')
+              }}
             />
           ) : activeProject ? (
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="inspector-project-name"
-                  className="block text-[11px] font-medium uppercase tracking-[0.06em] text-[#7c8698]"
-                >
-                  Project Name
-                </label>
-                <input
-                  id="inspector-project-name"
-                  type="text"
-                  value={activeProject.name}
-                  maxLength={100}
-                  onChange={(event) => updateProjectName(event.target.value)}
-                  className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12.5px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none focus:ring-1 focus:ring-[#6384f5]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="space-y-1 text-[11px] text-[#7c8698]">
-                  <span>Width</span>
+            <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+              {/* Project Section */}
+              <div className="space-y-2">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                  Project
+                </h3>
+                <label className="block space-y-1 text-[11px] text-[#98a3b5]">
+                  <span>Name</span>
                   <input
-                    type="number"
-                    min={16}
-                    max={7680}
-                    step={2}
-                    value={activeProject.settings.width}
-                    onChange={(event) => {
-                      const width = Math.max(16, Math.min(7680, Number(event.target.value) || 16))
-                      updateProjectSettings({ ...activeProject.settings, width })
-                    }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-                  />
-                </label>
-                <label className="space-y-1 text-[11px] text-[#7c8698]">
-                  <span>Height</span>
-                  <input
-                    type="number"
-                    min={16}
-                    max={4320}
-                    step={2}
-                    value={activeProject.settings.height}
-                    onChange={(event) => {
-                      const height = Math.max(16, Math.min(4320, Number(event.target.value) || 16))
-                      updateProjectSettings({ ...activeProject.settings, height })
-                    }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+                    id="inspector-project-name"
+                    type="text"
+                    value={activeProject.name}
+                    maxLength={100}
+                    onChange={(event) => updateProjectName(event.target.value)}
+                    className="h-8 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2.5 text-[12px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
                   />
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="space-y-1 text-[11px] text-[#7c8698]">
-                  <span>FPS Num</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={240000}
-                    value={activeProject.settings.fpsNumerator}
-                    onChange={(event) => {
-                      const fpsNumerator = Math.max(1, Number(event.target.value) || 1)
-                      updateProjectSettings({ ...activeProject.settings, fpsNumerator })
-                    }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-                  />
-                </label>
-                <label className="space-y-1 text-[11px] text-[#7c8698]">
-                  <span>FPS Den</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={activeProject.settings.fpsDenominator}
-                    onChange={(event) => {
-                      const fpsDenominator = Math.max(1, Number(event.target.value) || 1)
-                      updateProjectSettings({ ...activeProject.settings, fpsDenominator })
-                    }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-                  />
-                </label>
-              </div>
+              {/* Video Settings Section */}
+              <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                  Video Settings
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                    <span>Width</span>
+                    <input
+                      type="number"
+                      min={16}
+                      max={7680}
+                      step={2}
+                      value={activeProject.settings.width}
+                      onChange={(event) => {
+                        const width = Math.max(16, Math.min(7680, Number(event.target.value) || 16))
+                        updateProjectSettings({ ...activeProject.settings, width })
+                      }}
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                    <span>Height</span>
+                    <input
+                      type="number"
+                      min={16}
+                      max={4320}
+                      step={2}
+                      value={activeProject.settings.height}
+                      onChange={(event) => {
+                        const height = Math.max(16, Math.min(4320, Number(event.target.value) || 16))
+                        updateProjectSettings({ ...activeProject.settings, height })
+                      }}
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                    <span>FPS Num</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={240000}
+                      value={activeProject.settings.fpsNumerator}
+                      onChange={(event) => {
+                        const fpsNumerator = Math.max(1, Number(event.target.value) || 1)
+                        updateProjectSettings({ ...activeProject.settings, fpsNumerator })
+                      }}
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                    <span>FPS Den</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={activeProject.settings.fpsDenominator}
+                      onChange={(event) => {
+                        const fpsDenominator = Math.max(1, Number(event.target.value) || 1)
+                        updateProjectSettings({ ...activeProject.settings, fpsDenominator })
+                      }}
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    />
+                  </label>
+                </div>
 
-              <label className="space-y-1 text-[11px] text-[#7c8698]">
-                <span>Audio Sample Rate</span>
-                <select
-                  value={activeProject.settings.audioSampleRate}
-                  onChange={(event) =>
-                    updateProjectSettings({
-                      ...activeProject.settings,
-                      audioSampleRate: Number(event.target.value)
-                    })
-                  }
-                  className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-                >
-                  {ALLOWED_AUDIO_SAMPLE_RATES.map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate} Hz
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="space-y-2 border-t border-white/[0.06] pt-3 text-[11px]">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6e788a]">Schema</span>
-                  <span className="font-mono text-[#c8cfdc]">v{activeProject.schemaVersion}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6e788a]">Assets</span>
-                  <span className="font-mono text-[#c8cfdc]">{activeProject.assets.length}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6e788a]">Project ID</span>
-                  <span className="truncate font-mono text-[#c8cfdc]" title={activeProject.id}>
-                    {activeProject.id}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[#6e788a]">File</span>
-                  <span
-                    className="break-all font-mono text-[10.5px] text-[#8c96a7]"
-                    title={activeFilePath ?? undefined}
+                <label className="block space-y-1 text-[10.5px] text-[#8d98ab]">
+                  <span>Audio Sample Rate</span>
+                  <select
+                    value={activeProject.settings.audioSampleRate}
+                    onChange={(event) =>
+                      updateProjectSettings({
+                        ...activeProject.settings,
+                        audioSampleRate: Number(event.target.value)
+                      })
+                    }
+                    className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
                   >
-                    {activeFilePath ?? 'Unsaved'}
-                  </span>
-                </div>
+                    {ALLOWED_AUDIO_SAMPLE_RATES.map((rate) => (
+                      <option key={rate} value={rate}>
+                        {rate.toLocaleString()} Hz
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
-              <p className="mt-auto text-[11px] text-[#5d6676] leading-relaxed">
-                Select a media asset or timeline clip to inspect and edit its properties.
-              </p>
+              {/* Project Info Section */}
+              <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                  Info
+                </h3>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                  <span className="text-[#697488]">Frame Rate</span>
+                  <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+                    {formatFrameRate(activeProject.settings.fpsNumerator, activeProject.settings.fpsDenominator)}
+                  </span>
+                  <span className="text-[#697488]">Duration</span>
+                  <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+                    {formatTimelineTimecode(timelineDurationUs)}
+                  </span>
+                  <span className="text-[#697488]">Assets / Clips</span>
+                  <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+                    {activeProject.assets.length} / {totalClipCount}
+                  </span>
+                  <span className="text-[#697488]">Schema</span>
+                  <span className="text-right font-mono text-[#dce3ef]">v{activeProject.schemaVersion}</span>
+                </div>
+                {activeFilePath && (
+                  <p
+                    className="mt-1.5 truncate font-mono text-[10px] text-[#646f82]"
+                    title={activeFilePath}
+                  >
+                    {activeFilePath}
+                  </p>
+                )}
+              </div>
+
+              {/* Effects Discoverability Callout */}
+              <div className="mt-auto space-y-1.5 rounded-lg border border-white/[0.07] bg-[#141821] p-2.5 text-[11px]">
+                <div className="flex items-center gap-1.5 font-medium text-[#dce3ef]">
+                  <Sliders className="h-3.5 w-3.5 text-[#8aa4ff]" />
+                  {selectedClipIds.length > 1
+                    ? `${selectedClipIds.length} clips selected`
+                    : 'Clip Effects'}
+                </div>
+                <p className="text-[10.5px] text-[#7c879b]">
+                  Select a single clip on the timeline to adjust Color, Opacity, Gain, or Fade.
+                </p>
+              </div>
             </div>
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center">
-              <SlidersHorizontal className="h-5 w-5 text-[#495264]" />
-              <p className="text-[12.5px] font-medium text-[#c8cfdc]">Nothing selected</p>
-              <p className="text-[11.5px] text-[#768092] leading-relaxed">
-                Create or open a project to edit its settings, media, or timeline clips.
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-5 text-center">
+              <SlidersHorizontal className="h-5 w-5 text-[#465063]" />
+              <p className="text-[12px] font-medium text-[#c8d0de]">Nothing selected</p>
+              <p className="text-[11px] text-[#6e798d]">
+                Open or create a project to edit settings and clips.
               </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Bottom Panel: Functional M5 Multi-track Timeline */}
-      <TimelinePanel />
+      {/* Horizontal Timeline Splitter + Floating Timeline Panel */}
+      <div className="flex shrink-0 flex-col bg-[#06070a] px-1.5 pb-1.5">
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize Timeline"
+          onPointerDown={(e) => beginResize('timeline', e)}
+          onPointerMove={(e) => moveResize('timeline', e)}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          className={`my-[2px] h-[4px] shrink-0 cursor-row-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
+            resizing === 'timeline' ? 'bg-[#5b7fff]/75' : ''
+          }`}
+        />
 
-      {/* M7 Real FFmpeg Export Dialog */}
+        <div
+          style={{ height: `${timelineHeight}px` }}
+          className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#0e1118] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
+        >
+          <TimelinePanel />
+        </div>
+      </div>
+
+      {/* Export Dialog */}
       <ExportDialog
         isOpen={isExportOpen}
         project={activeProject}
         onClose={() => setIsExportOpen(false)}
       />
 
-      {/* M9 Local Media Analysis Infrastructure Dialog */}
+      {/* Media Intelligence & AI Edit Dialog */}
       <AnalysisDialog
-        isOpen={isAnalysisOpen}
+        isOpen={analysisModal.open}
         project={activeProject}
         selectedAssetId={selectedAssetId}
-        onClose={() => setIsAnalysisOpen(false)}
+        initialTab={analysisModal.initialTab}
+        onClose={() => setAnalysisModal((prev) => ({ ...prev, open: false }))}
       />
     </div>
   )

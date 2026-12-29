@@ -114,7 +114,8 @@ export function registerProjectHandlers(projectService: ProjectService): void {
       return projectService.saveProject({
         project: payload.project,
         filePath: result.filePath,
-        enforceReelXExtension: true
+        enforceReelXExtension: true,
+        assignNewProjectId: true
       })
     }
   })

@@ -425,6 +425,7 @@ export function compileEditPlanToDraft(params: {
   }
 
   let cursorUs = 0
+  let existingSameAssetClipCountOnTarget = 0
   if (placementMode === 'replace_asset_clips') {
     const keptOtherAssetClips = nextTargetTrack.clips.filter((c) => c.assetId !== assetId)
     preservedUnrelatedClipCount += keptOtherAssetClips.length
@@ -434,12 +435,14 @@ export function compileEditPlanToDraft(params: {
       if (end > cursorUs) cursorUs = end
     }
   } else {
+    existingSameAssetClipCountOnTarget = nextTargetTrack.clips.filter((c) => c.assetId === assetId).length
     preservedUnrelatedClipCount += nextTargetTrack.clips.length
     for (const c of nextTargetTrack.clips) {
       const end = getClipTimelineEndUs(c)
       if (end > cursorUs) cursorUs = end
     }
   }
+  const placementStartUs = cursorUs
 
   // Track all existing clip IDs across surviving tracks so re-applying or re-compiling
   // the same plan onto a track (e.g., append mode or a second video track) never
@@ -561,6 +564,27 @@ export function compileEditPlanToDraft(params: {
   if (proposedClips.length === 0) {
     errors.push('The edit plan produced zero usable timeline clips after applying removals and validation.')
     return { ok: false, code: 'INVALID_PLAN', errors }
+  }
+
+  // Enforce strict internal contiguity across all generated clips in the draft
+  for (let i = 1; i < proposedClips.length; i += 1) {
+    const prev = proposedClips[i - 1]!
+    const curr = proposedClips[i]!
+    if (curr.timelineStartUs !== prev.timelineEndUs) {
+      return {
+        ok: false,
+        code: 'INVALID_PLAN',
+        errors: [
+          `Internal compiler placement error: clip "${curr.clipId}" starts at ${curr.timelineStartUs}us instead of ${prev.timelineEndUs}us.`
+        ]
+      }
+    }
+  }
+
+  if (placementMode === 'append' && placementStartUs > 0 && existingSameAssetClipCountOnTarget > 0) {
+    warnings.push(
+      `Append mode placed this sequence starting at ${(placementStartUs / 1_000_000).toFixed(3)}s after ${existingSameAssetClipCountOnTarget} existing clip(s) from the same source asset on "${targetTrack.name}". Use "Replace this asset's clips on track" to place the sequence at 00:00:00.`
+    )
   }
 
   if (disambiguatedClipIdCount > 0) {

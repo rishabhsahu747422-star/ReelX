@@ -1,17 +1,19 @@
+import { useMemo, useState } from 'react'
 import {
+  AlertTriangle,
+  Film,
+  FolderOpen,
+  Image as ImageIcon,
   Import,
   LayoutGrid,
   List,
-  Film,
-  Music,
-  Image as ImageIcon,
   Loader2,
-  AlertTriangle,
-  Trash2,
-  X,
+  Music,
+  Plus,
   RefreshCw,
-  FolderOpen,
-  Plus
+  Search,
+  Trash2,
+  X
 } from 'lucide-react'
 import type { MediaAsset } from '@shared/project'
 import {
@@ -137,18 +139,38 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
   const setViewMode = useMediaStore((state) => state.setViewMode)
   const clearImportFeedback = useMediaStore((state) => state.clearImportFeedback)
 
+  const [searchQuery, setSearchQuery] = useState('')
+  const [typeFilter, setTypeFilter] = useState<'all' | MediaAsset['mediaType']>('all')
+  const [sortBy, setSortBy] = useState<'name' | 'duration' | 'size' | 'type'>('name')
+
   const assets = activeProject?.assets ?? []
+  const filteredAssets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const list = assets.filter((asset) => {
+      if (typeFilter !== 'all' && asset.mediaType !== typeFilter) return false
+      if (q && !getMediaFileName(asset.path).toLowerCase().includes(q)) return false
+      return true
+    })
+    return [...list].sort((a, b) => {
+      if (sortBy === 'duration') return b.durationUs - a.durationUs
+      if (sortBy === 'size') return (b.fileSizeBytes ?? 0) - (a.fileSizeBytes ?? 0)
+      if (sortBy === 'type') {
+        return a.mediaType.localeCompare(b.mediaType) || getMediaFileName(a.path).localeCompare(getMediaFileName(b.path))
+      }
+      return getMediaFileName(a.path).localeCompare(getMediaFileName(b.path))
+    })
+  }, [assets, searchQuery, typeFilter, sortBy])
 
   return (
-    <section aria-label="Media Bin" className="flex min-h-0 flex-col bg-[#0f1218]">
+    <section aria-label="Media Bin" className="flex min-h-0 flex-1 flex-col bg-[#10131a]">
       {/* Header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
-        <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#aeb7c6]">
-          <FolderOpen className="h-3.5 w-3.5 text-[#7c8698]" />
-          Media Bin
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
+          <FolderOpen className="h-3.5 w-3.5 text-[#7c879b]" />
+          Media
           {activeProject && (
-            <span className="font-mono text-[10.5px] font-normal text-[#6e788a]">
-              ({assets.length})
+            <span className="font-mono text-[10px] font-normal tabular-nums text-[#646f82]">
+              {assets.length}
             </span>
           )}
         </div>
@@ -194,9 +216,9 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
         </div>
       </div>
 
-      {/* Action Bar */}
+      {/* Action Bar + Search & Sort */}
       {activeProject && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-2.5 py-2">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-white/[0.06] px-2.5 py-2">
           <Button
             variant="primary"
             size="sm"
@@ -216,6 +238,63 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
               </>
             )}
           </Button>
+
+          {assets.length > 0 && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-[#646f82]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search…"
+                    aria-label="Search media bin"
+                    className="h-7 w-full rounded-md border border-white/[0.08] bg-[#090b10] pr-6 pl-6.5 text-[11px] text-[#f1f4f9] placeholder-[#586274] focus:border-[#5b7fff] focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute top-1/2 right-1.5 -translate-y-1/2 text-[#646f82] hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                <select
+                  aria-label="Sort media bin"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'name' | 'duration' | 'size' | 'type')}
+                  title="Sort assets"
+                  className="h-7 rounded-md border border-white/[0.08] bg-[#090b10] px-1.5 text-[10.5px] text-[#c8d0de] focus:border-[#5b7fff] focus:outline-none"
+                >
+                  <option value="name">Name</option>
+                  <option value="duration">Duration</option>
+                  <option value="size">Size</option>
+                  <option value="type">Type</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {(['all', 'video', 'audio', 'image'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => setTypeFilter(kind)}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
+                      typeFilter === kind
+                        ? 'bg-[#5b7fff]/20 text-[#b8cbff]'
+                        : 'text-[#737e93] hover:bg-white/[0.05] hover:text-[#dce3ef]'
+                    }`}
+                  >
+                    {kind}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -273,20 +352,33 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
             <Import className="h-4.5 w-4.5" />
           </div>
           <div className="space-y-1">
-            <p className="text-[12.5px] font-medium text-[#c8cfdc]">Media bin is empty</p>
-            <p className="text-[11.5px] text-[#768092] leading-relaxed">
-              Import multiple local files. Original files remain untouched on disk.
+            <p className="text-[12px] font-medium text-[#c8d0de]">No media yet</p>
+            <p className="text-[11px] text-[#6e798d]">
+              Import local video, audio, or image files to begin.
             </p>
           </div>
-          <div className="mt-1 rounded-lg border border-white/[0.06] bg-[#0c0e13] px-3 py-2 font-mono text-[10px] text-[#768092] leading-relaxed">
-            <div>Video: {SUPPORTED_MEDIA_EXTENSIONS.video.join(' ')}</div>
-            <div>Audio: {SUPPORTED_MEDIA_EXTENSIONS.audio.join(' ')}</div>
-            <div>Image: {SUPPORTED_MEDIA_EXTENSIONS.image.join(' ')}</div>
+          <div className="mt-1 rounded-md border border-white/[0.06] bg-[#0a0c11] px-2.5 py-1.5 font-mono text-[9.5px] text-[#6e798d] leading-relaxed">
+            <div>{SUPPORTED_MEDIA_EXTENSIONS.video.join(' ')}</div>
+            <div>{SUPPORTED_MEDIA_EXTENSIONS.audio.join(' ')} · {SUPPORTED_MEDIA_EXTENSIONS.image.join(' ')}</div>
           </div>
+        </div>
+      ) : filteredAssets.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-5 text-center">
+          <p className="text-[11.5px] font-medium text-[#aeb8c9]">No matching media</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery('')
+              setTypeFilter('all')
+            }}
+            className="text-[10.5px] text-[#8aa4ff] hover:underline"
+          >
+            Reset filters
+          </button>
         </div>
       ) : viewMode === 'grid' ? (
         <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto p-2.5">
-          {assets.map((asset) => {
+          {filteredAssets.map((asset) => {
             const isSelected = selectedAssetId === asset.id
             const isMissing = availability[asset.id] === false
             const thumb = thumbnails[asset.id]
@@ -376,7 +468,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col divide-y divide-white/[0.05] overflow-y-auto">
-          {assets.map((asset) => {
+          {filteredAssets.map((asset) => {
             const isSelected = selectedAssetId === asset.id
             const isMissing = availability[asset.id] === false
             const thumb = thumbnails[asset.id]

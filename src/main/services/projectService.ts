@@ -188,6 +188,7 @@ export class ProjectService {
     project: Project
     filePath: string
     enforceReelXExtension?: boolean
+    assignNewProjectId?: boolean
   }): Promise<ProjectDocumentResult> {
     const validatedInput = ProjectSchema.safeParse(params.project)
     if (!validatedInput.success) {
@@ -240,6 +241,7 @@ export class ProjectService {
 
     const updatedProject: Project = ProjectSchema.parse({
       ...validatedInput.data,
+      id: params.assignNewProjectId ? nanoid(16) : validatedInput.data.id,
       updatedAt: new Date().toISOString()
     })
 

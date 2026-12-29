@@ -41,6 +41,7 @@ interface AnalysisDialogProps {
   isOpen: boolean
   project: Project | null
   selectedAssetId: string | null
+  initialTab?: 'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'
   onClose: () => void
 }
 
@@ -62,9 +63,16 @@ export function AnalysisDialog({
   isOpen,
   project,
   selectedAssetId,
+  initialTab = 'overview',
   onClose
 }: AnalysisDialogProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'>(initialTab)
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab)
+    }
+  }, [isOpen, initialTab])
   const [overviewRefreshToken, setOverviewRefreshToken] = useState(0)
   const [worker, setWorker] = useState<WorkerStatus | null>(null)
   const [jobs, setJobs] = useState<AnalysisJob[]>([])
@@ -374,30 +382,32 @@ export function AnalysisDialog({
       aria-modal="true"
       aria-labelledby="analysis-dialog-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#10131a] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Activity className="h-4.5 w-4.5 text-[#6384f5]" />
             <div>
-              <h2 id="analysis-dialog-title" className="text-[15px] font-semibold text-[#f4f6fa]">
-                Media Analysis
+              <h2 id="analysis-dialog-title" className="text-[14.5px] font-semibold text-[#f1f4f9]">
+                {activeTab === 'plan' ? 'AI Auto Edit' : 'Media Analysis'}
               </h2>
-              <p className="text-[11.5px] text-[#8c96a7]">
-                Local PySceneDetect scene detection, representative keyframes, and M9 worker queue.
+              <p className="text-[11px] text-[#7c879b]">
+                {activeTab === 'plan'
+                  ? 'Select a plan, preview the sequence, and apply to the timeline.'
+                  : 'Local scene detection, transcription, audio levels, and worker queue.'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-md border border-white/[0.08] bg-[#0a0c10] p-0.5 text-[11px]">
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="inline-flex shrink-0 items-center rounded-md border border-white/[0.08] bg-[#080a0e] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setActiveTab('overview')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'overview'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Overview
@@ -405,10 +415,10 @@ export function AnalysisDialog({
               <button
                 type="button"
                 onClick={() => setActiveTab('scenes')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'scenes'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Scenes
@@ -416,10 +426,10 @@ export function AnalysisDialog({
               <button
                 type="button"
                 onClick={() => setActiveTab('transcript')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'transcript'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Transcript
@@ -427,10 +437,10 @@ export function AnalysisDialog({
               <button
                 type="button"
                 onClick={() => setActiveTab('audio')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'audio'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Audio
@@ -438,10 +448,10 @@ export function AnalysisDialog({
               <button
                 type="button"
                 onClick={() => setActiveTab('plan')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'plan'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Edit Plan
@@ -449,10 +459,10 @@ export function AnalysisDialog({
               <button
                 type="button"
                 onClick={() => setActiveTab('system')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'system'
-                    ? 'bg-[#6384f5]/25 text-[#eef1f6]'
-                    : 'text-[#8c96a7] hover:text-white'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
                 }`}
               >
                 Worker ({jobs.length})

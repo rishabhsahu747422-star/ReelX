@@ -4,9 +4,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
+  Loader2,
   MonitorPlay,
   Pause,
   Play,
+  Repeat,
   SkipBack,
   SkipForward,
   Square,
@@ -15,17 +17,24 @@ import {
 } from 'lucide-react'
 import type { MediaAsset, Project } from '@shared/project'
 import { formatFrameRate } from '@shared/project'
+import {
+  compilePreviewAudioGain,
+  compilePreviewCssFilter,
+  compilePreviewOpacity
+} from '@shared/effectStack'
 import { getMediaFileName } from '@shared/media'
 import { clampVolume, isEditableElement } from '@shared/preview'
-import { formatTimelineTimecode, getProjectTimelineDurationUs } from '@shared/timeline'
+import { formatTimelineTimecode, getClipTimelineDurationUs } from '@shared/timeline'
 import {
   TimelineClock,
   evaluateTimelineAtTime,
+  getPlayableTimelineDurationUs,
   shouldResyncMediaElement,
   stepTimelineFrameUs,
   type TimelineEvaluation
 } from '@shared/timelinePlayback'
 import { PreviewStreamCache } from '../../lib/streamCache'
+import { useProjectStore } from '../../store/projectStore'
 import { useTimelineStore } from '../../store/timelineStore'
 import { Badge } from '../ui/Badge'
 
@@ -54,7 +63,8 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   const generationRef = useRef(0)
   const lastActiveClipIdsRef = useRef<string[]>([])
   const lastStoreTimePushRef = useRef(0)
-  const lastPushedPlayheadRef = useRef<number | null>(null)
+  const selfPushedPlayheadsRef = useRef<Set<number>>(new Set())
+  const endHandledRef = useRef(false)
   const visualKindRef = useRef<'none' | 'video' | 'image' | 'missing' | 'error'>('none')
   const visualUrlRef = useRef<string | null>(null)
   const visualErrorRef = useRef<string | null>(null)
@@ -63,9 +73,12 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
 
   const playheadUs = useTimelineStore((state) => state.playheadUs)
   const isPlaying = useTimelineStore((state) => state.isPlaying)
+  const loopEnabled = useTimelineStore((state) => state.loopEnabled)
   const setPlayheadUs = useTimelineStore((state) => state.setPlayheadUs)
   const setIsPlaying = useTimelineStore((state) => state.setIsPlaying)
   const setActiveClipIds = useTimelineStore((state) => state.setActiveClipIds)
+  const toggleLoop = useTimelineStore((state) => state.toggleLoop)
+  const clipEffects = useProjectStore((state) => state.clipEffects)
 
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
@@ -102,19 +115,23 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   }, [])
 
   const totalDurationUs = useMemo(
-    () => (project ? getProjectTimelineDurationUs(project.tracks) : 0),
+    () => (project ? getPlayableTimelineDurationUs(project.tracks) : 0),
     [project]
   )
 
   const projectRef = useRef<Project | null>(project)
+  const clipEffectsRef = useRef(clipEffects)
   const availabilityRef = useRef(availability)
   const volumeRef = useRef(volume)
   const mutedRef = useRef(isMuted)
+  const loopEnabledRef = useRef(loopEnabled)
 
   projectRef.current = project
+  clipEffectsRef.current = clipEffects
   availabilityRef.current = availability
   volumeRef.current = volume
   mutedRef.current = isMuted
+  loopEnabledRef.current = loopEnabled
 
   const pauseAllAudio = useCallback((): void => {
     for (const audio of audioPoolRef.current.values()) {
@@ -157,6 +174,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
       // --- Visual Layer (top-most visible video track wins deterministically) ---
       if (!visual || !visual.asset) {
         if (video && !video.paused) video.pause()
+        attachedVideoClipIdRef.current = null
         if (visual && !visual.asset) {
           setVisualKind('missing')
           setVisualError('Source asset for this clip is missing from the project.')
@@ -214,7 +232,14 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             attachedVideoClipIdRef.current = visual.clip.id
 
             el.playbackRate = Math.max(0.1, Math.min(16, visual.clip.playbackRate))
-            el.volume = mutedRef.current ? 0 : volumeRef.current
+            const visualLocalUs = Math.max(0, evaluation.timelineTimeUs - visual.clip.timelineStartUs)
+            const visualDurUs = getClipTimelineDurationUs(visual.clip)
+            const visualAudioGain = compilePreviewAudioGain(
+              clipEffectsRef.current[visual.clip.id],
+              visualLocalUs,
+              visualDurUs
+            )
+            el.volume = mutedRef.current ? 0 : Math.min(1, volumeRef.current * visualAudioGain.clampedGain)
             el.muted = mutedRef.current
 
             if (el.readyState >= 1) {
@@ -291,7 +316,16 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             currentAudioEl.load()
           }
           currentAudioEl.playbackRate = Math.max(0.1, Math.min(16, entry.clip.playbackRate))
-          currentAudioEl.volume = mutedRef.current ? 0 : volumeRef.current
+          const audioLocalUs = Math.max(0, evaluation.timelineTimeUs - entry.clip.timelineStartUs)
+          const audioDurUs = getClipTimelineDurationUs(entry.clip)
+          const audioGain = compilePreviewAudioGain(
+            clipEffectsRef.current[entry.clip.id],
+            audioLocalUs,
+            audioDurUs
+          )
+          currentAudioEl.volume = mutedRef.current
+            ? 0
+            : Math.min(1, volumeRef.current * audioGain.clampedGain)
           currentAudioEl.muted = mutedRef.current
 
           if (currentAudioEl.readyState >= 1) {
@@ -357,65 +391,110 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
     [applyEvaluation, setVisualError, setVisualKind, setVisualLabel, setVisualUrl]
   )
 
+  const pushSelfPlayhead = useCallback(
+    (timeUs: number): void => {
+      const rounded = Math.max(0, Math.round(timeUs))
+      if (selfPushedPlayheadsRef.current.size > 32) {
+        selfPushedPlayheadsRef.current.clear()
+      }
+      selfPushedPlayheadsRef.current.add(rounded)
+      setPlayheadUs(rounded)
+    },
+    [setPlayheadUs]
+  )
+
   const startLoop = useCallback((): void => {
     stopRaf()
+    endHandledRef.current = false
     const tick = (): void => {
       if (!clockRef.current.isPlaying()) {
         rafIdRef.current = null
         return
       }
-      const { timeUs, ended } = clockRef.current.tick()
+      const { timeUs, ended, looped } = clockRef.current.tick({
+        loop: loopEnabledRef.current,
+        resetOnEnd: true
+      })
       const currentProject = projectRef.current
-      if (currentProject) {
-        const evalResult = evaluateTimelineAtTime(currentProject, timeUs)
-        applyEvaluation(evalResult, !ended, generationRef.current)
-      }
-
-      const now = performance.now()
-      if (ended || now - lastStoreTimePushRef.current >= 33) {
-        lastStoreTimePushRef.current = now
-        lastPushedPlayheadRef.current = timeUs
-        setPlayheadUs(timeUs)
-      }
 
       if (ended) {
+        if (endHandledRef.current) {
+          rafIdRef.current = null
+          return
+        }
+        endHandledRef.current = true
+        rafIdRef.current = null
         pauseAllAudio()
         if (videoRef.current && !videoRef.current.paused) {
           videoRef.current.pause()
         }
+        attachedVideoClipIdRef.current = null
         setIsPlaying(false)
-        rafIdRef.current = null
+        pushSelfPlayhead(0)
+        syncAtTime(0, false)
         return
+      }
+
+      if (looped) {
+        pauseAllAudio()
+        attachedVideoClipIdRef.current = null
+        if (currentProject) {
+          const resetEval = evaluateTimelineAtTime(currentProject, 0)
+          applyEvaluation(resetEval, true, generationRef.current)
+        }
+        lastStoreTimePushRef.current = performance.now()
+        pushSelfPlayhead(0)
+        rafIdRef.current = requestAnimationFrame(tick)
+        return
+      }
+
+      if (currentProject) {
+        const evalResult = evaluateTimelineAtTime(currentProject, timeUs)
+        applyEvaluation(evalResult, true, generationRef.current)
+      }
+
+      const now = performance.now()
+      if (now - lastStoreTimePushRef.current >= 33) {
+        lastStoreTimePushRef.current = now
+        pushSelfPlayhead(timeUs)
       }
 
       rafIdRef.current = requestAnimationFrame(tick)
     }
     rafIdRef.current = requestAnimationFrame(tick)
-  }, [applyEvaluation, pauseAllAudio, setIsPlaying, setPlayheadUs, stopRaf])
+  }, [applyEvaluation, pauseAllAudio, pushSelfPlayhead, setIsPlaying, stopRaf, syncAtTime])
 
-  // Keep clock duration updated whenever project timeline length changes.
+  // Keep clock duration updated whenever enabled project timeline length changes.
   useEffect(() => {
     clockRef.current.setDuration(totalDurationUs)
     if (totalDurationUs === 0 && clockRef.current.isPlaying()) {
       clockRef.current.stop()
       stopRaf()
       pauseAllAudio()
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause()
+      }
+      attachedVideoClipIdRef.current = null
       setIsPlaying(false)
+      pushSelfPlayhead(0)
     }
-  }, [totalDurationUs, pauseAllAudio, setIsPlaying, stopRaf])
+  }, [totalDurationUs, pauseAllAudio, pushSelfPlayhead, setIsPlaying, stopRaf])
 
-  // Sync preview whenever external playhead seeks happen (e.g., ruler scrub) or project edits occur.
-  // Skip redundant re-evaluation when playheadUs was just pushed by our own RAF loop.
+  // Sync preview whenever external playhead seeks happen (e.g., ruler scrub, clip click) or project edits occur.
+  // Skip redundant re-seeks when playheadUs came from our own RAF loop to prevent playback jitter/rewinds.
   useEffect(() => {
-    if (clockRef.current.isPlaying() && lastPushedPlayheadRef.current === playheadUs) {
-      return
+    if (selfPushedPlayheadsRef.current.has(playheadUs)) {
+      selfPushedPlayheadsRef.current.delete(playheadUs)
+      if (clockRef.current.isPlaying()) {
+        return
+      }
     }
     const clockDiff = Math.abs(clockRef.current.getTimeUs() - playheadUs)
     if (!clockRef.current.isPlaying() || clockDiff > 150_000) {
       clockRef.current.seek(playheadUs)
     }
     syncAtTime(playheadUs, clockRef.current.isPlaying())
-  }, [playheadUs, project, availability, syncAtTime])
+  }, [playheadUs, project, clipEffects, availability, syncAtTime])
 
   // Apply live volume/mute changes immediately to video and audio pool.
   useEffect(() => {
@@ -445,7 +524,8 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
       }
       attachedVideoUrlRef.current = null
       attachedVideoClipIdRef.current = null
-      lastPushedPlayheadRef.current = null
+      selfPushedPlayheadsRef.current.clear()
+      endHandledRef.current = false
       visualKindRef.current = 'none'
       visualUrlRef.current = null
       visualErrorRef.current = null
@@ -481,10 +561,12 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
     stopRaf()
     pauseAllAudio()
     if (videoRef.current) videoRef.current.pause()
+    attachedVideoClipIdRef.current = null
+    endHandledRef.current = false
     setIsPlaying(false)
-    setPlayheadUs(0)
+    pushSelfPlayhead(0)
     syncAtTime(0, false)
-  }, [pauseAllAudio, setIsPlaying, setPlayheadUs, stopRaf, syncAtTime])
+  }, [pauseAllAudio, pushSelfPlayhead, setIsPlaying, stopRaf, syncAtTime])
 
   const handleJump = useCallback(
     (targetUs: number): void => {
@@ -496,7 +578,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   )
 
   const handleFrameStep = useCallback(
-    (direction: -1 | 1): void => {
+    (direction: -1 | 1, frameCount = 1): void => {
       const currentProject = projectRef.current
       if (!currentProject || totalDurationUs <= 0) return
       if (clockRef.current.isPlaying()) {
@@ -506,12 +588,15 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
         if (videoRef.current) videoRef.current.pause()
         setIsPlaying(false)
       }
-      const nextUs = stepTimelineFrameUs(
-        clockRef.current.getTimeUs(),
-        direction,
-        currentProject.settings,
-        totalDurationUs
-      )
+      let nextUs = clockRef.current.getTimeUs()
+      for (let i = 0; i < Math.max(1, frameCount); i += 1) {
+        nextUs = stepTimelineFrameUs(
+          nextUs,
+          direction,
+          currentProject.settings,
+          totalDurationUs
+        )
+      }
       clockRef.current.seek(nextUs)
       setPlayheadUs(nextUs)
       syncAtTime(nextUs, false)
@@ -531,10 +616,10 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
         handleTogglePlay()
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault()
-        handleFrameStep(-1)
+        handleFrameStep(-1, event.shiftKey ? 10 : 1)
       } else if (event.key === 'ArrowRight') {
         event.preventDefault()
-        handleFrameStep(1)
+        handleFrameStep(1, event.shiftKey ? 10 : 1)
       } else if (event.key === 'Home') {
         event.preventDefault()
         handleJump(0)
@@ -544,16 +629,33 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
       } else if (event.key === 'm' || event.key === 'M') {
         event.preventDefault()
         setIsMuted((prev) => !prev)
+      } else if (event.key === 'l' || event.key === 'L') {
+        event.preventDefault()
+        toggleLoop()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleFrameStep, handleJump, handleTogglePlay, totalDurationUs])
+  }, [handleFrameStep, handleJump, handleTogglePlay, toggleLoop, totalDurationUs])
 
   const evaluation = useMemo(
     () => (project ? evaluateTimelineAtTime(project, playheadUs) : null),
     [project, playheadUs]
   )
+
+  const activeVisualStyle = useMemo(() => {
+    const visual = evaluation?.activeVisual
+    if (!visual) return { filter: undefined, opacity: 1 }
+    const effects = clipEffects[visual.clip.id]
+    if (!effects || effects.length === 0) return { filter: undefined, opacity: 1 }
+    const localTimeUs = Math.max(0, playheadUs - visual.clip.timelineStartUs)
+    const cssFilter = compilePreviewCssFilter(effects, localTimeUs)
+    const opacity = compilePreviewOpacity(effects, localTimeUs)
+    return {
+      filter: cssFilter || undefined,
+      opacity
+    }
+  }, [evaluation, clipEffects, playheadUs])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -574,7 +676,16 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
                 0.1,
                 Math.min(16, ev.activeVisual.clip.playbackRate)
               )
-              event.currentTarget.volume = mutedRef.current ? 0 : volumeRef.current
+              const localUs = Math.max(0, ev.timelineTimeUs - ev.activeVisual.clip.timelineStartUs)
+              const durUs = getClipTimelineDurationUs(ev.activeVisual.clip)
+              const fxGain = compilePreviewAudioGain(
+                clipEffectsRef.current[ev.activeVisual.clip.id],
+                localUs,
+                durUs
+              )
+              event.currentTarget.volume = mutedRef.current
+                ? 0
+                : Math.min(1, volumeRef.current * fxGain.clampedGain)
               event.currentTarget.muted = mutedRef.current
               try {
                 event.currentTarget.currentTime = ev.activeVisual.sourceTimeSec
@@ -595,6 +706,10 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
           className={`h-full w-full cursor-pointer object-contain ${
             visualKind === 'video' ? 'block' : 'hidden'
           }`}
+          style={{
+            filter: activeVisualStyle.filter,
+            opacity: activeVisualStyle.opacity
+          }}
         />
 
         {visualKind === 'image' && visualUrl && (
@@ -602,6 +717,10 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             src={visualUrl}
             alt={visualLabel ?? 'Timeline image clip'}
             className="h-full w-full object-contain"
+            style={{
+              filter: activeVisualStyle.filter,
+              opacity: activeVisualStyle.opacity
+            }}
             draggable={false}
           />
         )}
@@ -612,28 +731,44 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             <p className="text-[12.5px] font-medium text-[#8c96a7]">
               Timeline is empty
             </p>
-            <p className="max-w-xs text-[11.5px] text-[#5d6676]">
-              Drag clips from the Media Bin onto the timeline or click + to begin playback.
+            <p className="max-w-xs text-[11px] text-[#646f82]">
+              Add media from the bin or run AI Edit to preview your sequence.
             </p>
           </div>
         )}
 
         {project && totalDurationUs > 0 && visualKind === 'none' && (
           <div className="flex flex-col items-center justify-center gap-1.5 text-center">
-            <Badge tone="neutral">
-              {evaluation?.atEnd
-                ? 'End of timeline'
-                : evaluation?.isGap
-                  ? 'Gap'
-                  : 'Audio only'}
-            </Badge>
-            <p className="text-[11px] text-[#5d6676]">
-              {evaluation?.atEnd
-                ? 'Press Play or Space to replay from the beginning.'
-                : evaluation?.isGap
-                  ? 'No active clips at current timeline position.'
-                  : 'No visible video clip at current timeline position.'}
-            </p>
+            {evaluation?.activeVisual ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin text-[#7c95f5]" />
+                <p className="text-[11px] text-[#8d98ab]">Loading video frame…</p>
+              </>
+            ) : (
+              <>
+                <Badge tone="neutral">
+                  {evaluation?.atEnd
+                    ? 'End of timeline'
+                    : evaluation?.isGap
+                      ? 'Gap'
+                      : 'Audio only'}
+                </Badge>
+                <p className="text-[11px] text-[#646f82]">
+                  {evaluation?.atEnd
+                    ? 'Press Play or Space to replay.'
+                    : evaluation?.isGap
+                      ? 'No active clip at this timecode.'
+                      : 'No video clip at this timecode.'}
+                </p>
+              </>
+            )}
+          </div>
+        )}
+
+        {project && totalDurationUs > 0 && visualKind === 'video' && !visualUrl && (
+          <div className="flex flex-col items-center justify-center gap-1.5 text-center">
+            <Loader2 className="h-5 w-5 animate-spin text-[#7c95f5]" />
+            <p className="text-[11px] text-[#8d98ab]">Opening video stream…</p>
           </div>
         )}
 
@@ -745,6 +880,22 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             className="flex h-7 w-7 items-center justify-center rounded-md text-[#98a2b3] hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
           >
             <SkipForward className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleLoop}
+            disabled={totalDurationUs <= 0}
+            title={loopEnabled ? 'Disable timeline loop (L)' : 'Loop full timeline (L)'}
+            aria-label={loopEnabled ? 'Disable timeline loop' : 'Enable timeline loop'}
+            aria-pressed={loopEnabled}
+            className={`ml-0.5 flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-35 ${
+              loopEnabled
+                ? 'border-[#6384f5]/50 bg-[#6384f5]/20 text-[#b3c4ff]'
+                : 'border-transparent text-[#98a2b3] hover:bg-white/[0.06] hover:text-white'
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5" />
           </button>
         </div>
 

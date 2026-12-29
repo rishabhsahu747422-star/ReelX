@@ -32,25 +32,25 @@ export function TopBar({ activeRoute }: TopBarProps) {
   }, [])
 
   return (
-    <header className="app-drag-region flex h-10 shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#0e1116] pl-3 select-none">
+    <header className="app-drag-region flex h-9 shrink-0 items-center justify-between border-b border-white/[0.065] bg-[#0c0f15] pl-3 select-none">
       {/* Left: Brand & current view context */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-[#6384f5] to-[#415cd1] shadow-sm shadow-[#6384f5]/25">
-            <Film className="h-3.5 w-3.5 text-white" strokeWidth={2.2} />
+          <div className="flex h-5.5 w-5.5 items-center justify-center rounded-[6px] bg-gradient-to-br from-[#6a8aff] to-[#415cd1] shadow-sm shadow-[#5b7fff]/30">
+            <Film className="h-3 w-3 text-white" strokeWidth={2.4} />
           </div>
-          <span className="text-[13px] font-semibold tracking-tight text-[#eef1f6]">
+          <span className="text-[12.5px] font-semibold tracking-tight text-[#f1f4f9]">
             {APP_INFO.name}
           </span>
         </div>
 
-        <span className="h-3.5 w-px bg-white/[0.1]" aria-hidden="true" />
+        <span className="h-3.5 w-px bg-white/[0.08]" aria-hidden="true" />
 
-        <span className="truncate text-[12px] text-[#98a2b3]">
+        <span className="truncate text-[11.5px] text-[#8d98ab]">
           {ROUTE_METADATA[activeRoute].label}
         </span>
 
-        <Badge tone="accent" className="hidden sm:inline-flex py-0">
+        <Badge tone="accent" className="hidden sm:inline-flex">
           {APP_INFO.phase} · {APP_INFO.currentMilestone}
         </Badge>
       </div>

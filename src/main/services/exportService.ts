@@ -4,6 +4,12 @@ import path from 'node:path'
 import { nanoid } from 'nanoid'
 import { ProjectSchema, type Project } from '@shared/project'
 import {
+  ClipEffectsMapSchema,
+  type ClipEffectsMap,
+  type EditingFilterCapabilities
+} from '@shared/editingTools'
+import { findMissingFfmpegFilters } from '@shared/effectStack'
+import {
   buildFfmpegArgs,
   compileRenderPlan,
   computeExportProgressPercent,
@@ -24,6 +30,16 @@ export interface ExportCapabilities {
   ffmpegAvailable: boolean
   libx264: boolean
   aac: boolean
+  filters: EditingFilterCapabilities
+}
+
+const EMPTY_FILTERS: EditingFilterCapabilities = {
+  eq: false,
+  volume: false,
+  afade: false,
+  fade: false,
+  colorchannelmixer: false,
+  geq: false
 }
 
 interface ActiveExportJob {
@@ -67,14 +83,27 @@ export class ExportService {
   }
 
   /**
-   * Checks installed FFmpeg for required H.264 (`libx264`) and AAC (`aac`) encoders.
+   * Probes installed FFmpeg for required encoders (`libx264`, `aac`) AND editing tool filters.
    */
-  checkCapabilities(): Promise<ExportCapabilities> {
+  async checkCapabilities(): Promise<ExportCapabilities> {
+    const [encoders, filters] = await Promise.all([
+      this.probeEncoders(),
+      this.checkFilterCapabilities()
+    ])
+    return {
+      ffmpegAvailable: encoders.ffmpegAvailable,
+      libx264: encoders.libx264,
+      aac: encoders.aac,
+      filters
+    }
+  }
+
+  private probeEncoders(): Promise<{ ffmpegAvailable: boolean; libx264: boolean; aac: boolean }> {
     return new Promise((resolve) => {
       let stdout = ''
       let settled = false
 
-      const finish = (caps: ExportCapabilities): void => {
+      const finish = (caps: { ffmpegAvailable: boolean; libx264: boolean; aac: boolean }): void => {
         if (settled) return
         settled = true
         resolve(caps)
@@ -122,9 +151,71 @@ export class ExportService {
     })
   }
 
+  /**
+   * Probes installed FFmpeg for filter support required by M18 editing tools.
+   */
+  checkFilterCapabilities(): Promise<EditingFilterCapabilities> {
+    return new Promise((resolve) => {
+      let stdout = ''
+      let settled = false
+
+      const finish = (caps: EditingFilterCapabilities): void => {
+        if (settled) return
+        settled = true
+        resolve(caps)
+      }
+
+      let child: ChildProcess
+      try {
+        child = spawn(this.ffmpegPath, ['-hide_banner', '-filters'], {
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore']
+        })
+      } catch {
+        finish({ ...EMPTY_FILTERS })
+        return
+      }
+
+      const timer = setTimeout(() => {
+        child.kill()
+        finish({ ...EMPTY_FILTERS })
+      }, 5000)
+
+      child.stdout?.setEncoding('utf8')
+      child.stdout?.on('data', (chunk: string) => {
+        if (stdout.length < 512_000) stdout += chunk
+      })
+
+      child.on('error', () => {
+        clearTimeout(timer)
+        finish({ ...EMPTY_FILTERS })
+      })
+
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        if (code !== 0) {
+          finish({ ...EMPTY_FILTERS })
+          return
+        }
+        const hasFilter = (name: string): boolean =>
+          new RegExp(`^\\s*[T.][S.][C.]?\\s+${name}\\s+`, 'm').test(stdout)
+        finish({
+          eq: hasFilter('eq'),
+          volume: hasFilter('volume'),
+          afade: hasFilter('afade'),
+          fade: hasFilter('fade'),
+          colorchannelmixer: hasFilter('colorchannelmixer'),
+          geq: hasFilter('geq')
+        })
+      })
+    })
+  }
+
   async startExport(params: {
     project: Project
     settings: ExportSettings
+    clipEffectsByClipId?: ClipEffectsMap
     onProgress: (event: ExportProgressEvent) => void
     onCompleted: (event: ExportCompletedEvent) => void
   }): Promise<{ taskId: string; outputPath: string; totalDurationUs: number }> {
@@ -209,13 +300,30 @@ export class ExportService {
       }
     }
 
+    // Compile immutable snapshot of clip effects when provided.
+    let effectsSnapshot: ClipEffectsMap | undefined
+    if (params.clipEffectsByClipId && Object.keys(params.clipEffectsByClipId).length > 0) {
+      const fxResult = ClipEffectsMapSchema.safeParse(structuredClone(params.clipEffectsByClipId))
+      if (!fxResult.success) {
+        throw new IpcAppError('INVALID_PAYLOAD', 'Clip effect stack failed validation before export.')
+      }
+      const missingFilters = findMissingFfmpegFilters(fxResult.data, caps.filters)
+      if (missingFilters.length > 0) {
+        throw new IpcAppError(
+          'TOOL_UNAVAILABLE',
+          `Installed FFmpeg is missing required filter(s) for active effects: ${missingFilters.join(', ')}.`
+        )
+      }
+      effectsSnapshot = fxResult.data
+    }
+
     const taskId = `exp_${nanoid(12)}`
     const tempOutputPath = path.join(
       outputDir,
       `.${path.basename(finalOutputPath, '.mp4')}.${taskId}.partial.mp4`
     )
 
-    const { args } = buildFfmpegArgs(plan, tempOutputPath)
+    const { args } = buildFfmpegArgs(plan, tempOutputPath, effectsSnapshot, caps.filters)
     const startMs = Date.now()
 
     let child: ChildProcess

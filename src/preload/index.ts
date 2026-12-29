@@ -17,6 +17,11 @@ import type {
   GenerateEditPlanRequest
 } from '../shared/editPlan'
 import type {
+  ClipEffectsMap,
+  EditingFilterCapabilities,
+  ToolPreset
+} from '../shared/editingTools'
+import type {
   CompileTimelineDraftRequest,
   TimelineDraft,
   ValidateDraftApplyRequest,
@@ -49,7 +54,9 @@ import type {
   GetAnalysisKeyframeRequest,
   GetAnalysisStatusRequest,
   GetAssetIntelligenceOverviewRequest,
+  GetFrameThumbnailRequest,
   GetThumbnailRequest,
+  FrameThumbnailResponse,
   ListAudioStreamsRequest,
   MediaImportResult,
   OpenProjectRequest,
@@ -141,6 +148,10 @@ const api: ReelXPreloadApi = {
       ipcRenderer.invoke(IPC_CHANNELS.media.relinkDialog, payload),
     getThumbnail: (payload: GetThumbnailRequest): Promise<IpcResult<ThumbnailResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.media.getThumbnail, payload),
+    getFrameThumbnail: (
+      payload: GetFrameThumbnailRequest
+    ): Promise<IpcResult<FrameThumbnailResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.media.getFrameThumbnail, payload),
     checkAssets: (payload: CheckAssetsRequest): Promise<IpcResult<CheckAssetsResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.media.checkAssets, payload),
     createPreviewStream: (
@@ -156,7 +167,12 @@ const api: ReelXPreloadApi = {
     pickOutputPath: (payload: PickExportPathRequest): Promise<IpcResult<PickExportPathResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.export.pickOutputPath, payload),
     checkCapabilities: (): Promise<
-      IpcResult<{ libx264: boolean; aac: boolean; ffmpegAvailable: boolean }>
+      IpcResult<{
+        libx264: boolean
+        aac: boolean
+        ffmpegAvailable: boolean
+        filters: EditingFilterCapabilities
+      }>
     > => ipcRenderer.invoke(IPC_CHANNELS.export.checkCapabilities),
     start: (payload: StartExportRequest): Promise<IpcResult<StartExportResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.export.start, payload),
@@ -298,6 +314,28 @@ const api: ReelXPreloadApi = {
       payload: ValidateDraftApplyRequest
     ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.ai.validateTimelineDraftApply, payload)
+  },
+  editingTools: {
+    getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.getProjectEffects, payload),
+    saveProjectEffects: (payload: {
+      projectId: string
+      clipEffects: ClipEffectsMap
+      validClipIds?: string[]
+    }): Promise<IpcResult<ClipEffectsMap>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.saveProjectEffects, payload),
+    deleteProjectEffects: (payload: {
+      projectId: string
+    }): Promise<IpcResult<{ deleted: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.deleteProjectEffects, payload),
+    listPresets: (): Promise<IpcResult<ToolPreset[]>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.listPresets),
+    savePreset: (payload: { preset: ToolPreset }): Promise<IpcResult<ToolPreset>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.savePreset, payload),
+    deletePreset: (payload: { presetId: string }): Promise<IpcResult<{ deleted: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.deletePreset, payload),
+    getCapabilities: (): Promise<IpcResult<EditingFilterCapabilities>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.getCapabilities)
   }
 }
 

@@ -4,6 +4,7 @@ import type { AiEditPlanService } from '../services/ai/editPlanService'
 import type { TimelineDraftService } from '../services/ai/timelineDraftService'
 import type { AnalysisCache } from '../services/analysisCache'
 import type { AnalysisJobQueue } from '../services/analysisJobQueue'
+import type { EditingToolsStore } from '../services/editingToolsStore'
 import type { ExportService } from '../services/exportService'
 import type { MediaStreamRegistry } from '../services/mediaProtocol'
 import type { ProjectService } from '../services/projectService'
@@ -13,6 +14,7 @@ import type { WorkerService } from '../services/workerService'
 import { registerAiHandlers } from './aiHandlers'
 import { registerAnalysisHandlers } from './analysisHandlers'
 import { registerAppHandlers } from './appHandlers'
+import { registerEditingToolsHandlers } from './editingToolsHandlers'
 import { registerExportHandlers } from './exportHandlers'
 import { registerMediaHandlers } from './mediaHandlers'
 import { registerProjectHandlers } from './projectHandlers'
@@ -23,6 +25,7 @@ export function registerIpcHandlers(options: {
   thumbnailService: ThumbnailService
   mediaStreamRegistry: MediaStreamRegistry
   exportService: ExportService
+  editingToolsStore: EditingToolsStore
   workerService: WorkerService
   analysisCache: AnalysisCache
   analysisJobQueue: AnalysisJobQueue
@@ -37,6 +40,10 @@ export function registerIpcHandlers(options: {
   registerProjectHandlers(options.projectService)
   registerMediaHandlers(options.thumbnailService, options.mediaStreamRegistry)
   registerExportHandlers(options.exportService)
+  registerEditingToolsHandlers({
+    editingToolsStore: options.editingToolsStore,
+    exportService: options.exportService
+  })
   registerAnalysisHandlers({
     workerService: options.workerService,
     analysisCache: options.analysisCache,

@@ -1,6 +1,21 @@
-import { Trash2, AlertTriangle, CheckCircle2, ArrowLeft, Link2 } from 'lucide-react'
+import { useState } from 'react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Film,
+  Image as ImageIcon,
+  Link2,
+  Music,
+  Plus,
+  Sliders,
+  Trash2
+} from 'lucide-react'
 import type { MediaAsset } from '@shared/project'
 import { formatFrameRate } from '@shared/project'
+import { listEditingToolsForMediaType } from '@shared/editingTools'
 import {
   formatContainerFormat,
   formatDurationUs,
@@ -8,162 +23,219 @@ import {
   getMediaFileName,
   hasAudioStream
 } from '@shared/media'
+import type { ThumbnailViewState } from '../../store/mediaStore'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
 interface AssetInspectorPanelProps {
   asset: MediaAsset
   isMissing: boolean
+  thumbnail?: ThumbnailViewState
   thumbnailError: string | null
   onRelink: (asset: MediaAsset) => void
   onRemove: (assetId: string) => void
   onBackToProject: () => void
-}
-
-function DetailRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-3 py-1.5 text-[11.5px]">
-      <dt className="shrink-0 text-[#768092]">{label}</dt>
-      <dd
-        className={`min-w-0 break-all text-right text-[#dce2ec] ${mono ? 'font-mono text-[11px]' : ''}`}
-      >
-        {value}
-      </dd>
-    </div>
-  )
+  onAddToTimeline?: (assetId: string) => void
 }
 
 export function AssetInspectorPanel({
   asset,
   isMissing,
+  thumbnail,
   thumbnailError,
   onRelink,
   onRemove,
-  onBackToProject
+  onBackToProject,
+  onAddToTimeline
 }: AssetInspectorPanelProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const fileName = getMediaFileName(asset.path)
   const audioPresent = hasAudioStream(asset)
+  const compatibleTools = listEditingToolsForMediaType(asset.mediaType)
+  const FallbackIcon =
+    asset.mediaType === 'audio' ? Music : asset.mediaType === 'image' ? ImageIcon : Film
 
   return (
-    <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3.5">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBackToProject}
-          className="inline-flex items-center gap-1 text-[11px] text-[#8c96a7] hover:text-[#eef1f6]"
+          className="inline-flex items-center gap-1 text-[11px] text-[#8d98ab] hover:text-[#f1f4f9]"
         >
           <ArrowLeft className="h-3 w-3" />
-          Project settings
+          Project
         </button>
-        <Badge tone="accent" className="capitalize px-1.5 py-0 text-[10px]">
+        <Badge tone="neutral" className="capitalize">
           {asset.mediaType}
         </Badge>
       </div>
 
-      <div className="space-y-1.5 border-b border-white/[0.06] pb-3">
-        <h3 className="break-words text-[13.5px] font-semibold text-[#f4f6fa]">{fileName}</h3>
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Visual Thumbnail Header */}
+      <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#06070a]">
+        {thumbnail?.status === 'ready' && thumbnail.dataUrl && !isMissing ? (
+          <img
+            src={thumbnail.dataUrl}
+            alt={fileName}
+            className="h-full w-full object-cover"
+            draggable={false}
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[#525c6e]">
+            {isMissing ? (
+              <AlertTriangle className="h-6 w-6 text-amber-300" />
+            ) : (
+              <FallbackIcon className="h-6 w-6" />
+            )}
+            <span className="text-[10.5px]">
+              {isMissing ? 'Source file missing' : thumbnailError ? 'Preview unavailable' : fileName}
+            </span>
+          </div>
+        )}
+        {(asset.mediaType === 'video' || asset.mediaType === 'audio') && asset.durationUs > 0 && (
+          <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#f1f4f9]">
+            {formatDurationUs(asset.durationUs)}
+          </span>
+        )}
+        <div className="absolute top-1.5 left-1.5">
           {isMissing ? (
             <Badge tone="warning">
-              <AlertTriangle className="h-3 w-3" />
-              Source missing
+              <AlertTriangle className="h-2.5 w-2.5" />
+              Missing
             </Badge>
           ) : (
             <Badge tone="success">
-              <CheckCircle2 className="h-3 w-3" />
-              Available
+              <CheckCircle2 className="h-2.5 w-2.5" />
+              Ready
             </Badge>
           )}
         </div>
       </div>
 
-      {thumbnailError && !isMissing && asset.mediaType !== 'audio' && (
-        <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] text-amber-200">
-          Thumbnail failed: {thumbnailError}
+      {/* Name + Primary Action */}
+      <div className="space-y-2.5">
+        <h3 className="break-words text-[13px] font-semibold leading-snug text-[#f1f4f9]">
+          {fileName}
+        </h3>
+        <div className="flex items-center gap-1.5">
+          {onAddToTimeline && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onAddToTimeline(asset.id)}
+              className="flex-1"
+              title="Insert this asset onto a compatible timeline track at the playhead"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add to Timeline
+            </Button>
+          )}
+          {isMissing && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onRelink(asset)}
+              title="Relink missing source file"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              Relink
+            </Button>
+          )}
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => onRemove(asset.id)}
+            title="Remove asset reference from project (keeps file on disk)"
+            aria-label="Remove asset from project"
+            className="px-2"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
         </div>
-      )}
+      </div>
 
-      <dl className="divide-y divide-white/[0.05]">
-        <DetailRow label="Format" value={formatContainerFormat(asset.containerFormat)} />
-        <DetailRow label="File size" value={formatFileSize(asset.fileSizeBytes)} />
-
-        {(asset.mediaType === 'video' || asset.mediaType === 'audio') && (
-          <>
-            <DetailRow label="Duration" value={formatDurationUs(asset.durationUs)} mono />
-            <DetailRow label="Duration (µs)" value={asset.durationUs.toLocaleString()} mono />
-          </>
-        )}
-
+      {/* Compact 2-Column Metadata Grid */}
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-white/[0.06] pt-3 text-[11px]">
+        <span className="text-[#697488]">Format</span>
+        <span className="truncate text-right text-[#dce3ef]">
+          {formatContainerFormat(asset.containerFormat)}
+        </span>
+        <span className="text-[#697488]">Size</span>
+        <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+          {formatFileSize(asset.fileSizeBytes)}
+        </span>
         {(asset.mediaType === 'video' || asset.mediaType === 'image') &&
           asset.width &&
           asset.height && (
-            <DetailRow label="Dimensions" value={`${asset.width} × ${asset.height}`} mono />
+            <>
+              <span className="text-[#697488]">Resolution</span>
+              <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+                {asset.width}×{asset.height}
+              </span>
+            </>
           )}
-
+        {asset.mediaType === 'video' && asset.fpsNumerator && asset.fpsDenominator && (
+          <>
+            <span className="text-[#697488]">Frame Rate</span>
+            <span className="text-right font-mono tabular-nums text-[#dce3ef]">
+              {formatFrameRate(asset.fpsNumerator, asset.fpsDenominator)}
+            </span>
+          </>
+        )}
         {asset.mediaType === 'video' && (
           <>
-            {asset.fpsNumerator && asset.fpsDenominator && (
-              <DetailRow
-                label="Frame rate"
-                value={`${formatFrameRate(asset.fpsNumerator, asset.fpsDenominator)} (${asset.fpsNumerator}/${asset.fpsDenominator})`}
-                mono
-              />
-            )}
-            <DetailRow label="Video codec" value={asset.videoCodec ?? 'Unknown'} mono />
-            <DetailRow label="Audio stream" value={audioPresent ? 'Present' : 'None'} />
+            <span className="text-[#697488]">Audio</span>
+            <span className="text-right text-[#dce3ef]">
+              {audioPresent
+                ? `${asset.audioChannels ?? 2}ch · ${asset.audioSampleRate ? `${Math.round(asset.audioSampleRate / 1000)}kHz` : asset.audioCodec ?? 'Yes'}`
+                : 'None'}
+            </span>
           </>
         )}
-
-        {asset.mediaType === 'image' && asset.videoCodec && (
-          <DetailRow label="Image codec" value={asset.videoCodec} mono />
-        )}
-
-        {audioPresent && (
+        {asset.mediaType === 'audio' && audioPresent && (
           <>
-            <DetailRow label="Audio codec" value={asset.audioCodec ?? 'Unknown'} mono />
-            {asset.audioSampleRate && (
-              <DetailRow label="Sample rate" value={`${asset.audioSampleRate} Hz`} mono />
-            )}
-            {asset.audioChannels && (
-              <DetailRow label="Channels" value={String(asset.audioChannels)} mono />
-            )}
+            <span className="text-[#697488]">Codec</span>
+            <span className="text-right font-mono text-[#dce3ef]">{asset.audioCodec ?? '—'}</span>
           </>
         )}
-
-        <DetailRow label="Asset ID" value={asset.id} mono />
-      </dl>
-
-      <div className="space-y-1 border-t border-white/[0.06] pt-3">
-        <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[#6e788a]">
-          Source Path
-        </span>
-        <p className="break-all font-mono text-[10.5px] text-[#8c96a7]">{asset.path}</p>
       </div>
 
-      <div className="mt-auto space-y-2 border-t border-white/[0.06] pt-3">
-        {isMissing && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => onRelink(asset)}
-            className="w-full"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            Relink Media…
-          </Button>
-        )}
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => onRemove(asset.id)}
-          className="w-full text-red-300 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-200"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Remove from Project
-        </Button>
-        <p className="text-center text-[10.5px] text-[#5d6676]">
-          Removes only the project reference. Original file stays on disk.
+      {/* Compatible Editing Tools Callout */}
+      <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#141821] p-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#dce3ef]">
+          <Sliders className="h-3.5 w-3.5 text-[#8aa4ff]" />
+          Available Clip Effects
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {compatibleTools.map((tool) => (
+            <Badge key={tool.toolId} tone="neutral" className="text-[10px]">
+              {tool.label}
+            </Badge>
+          ))}
+        </div>
+        <p className="text-[10px] text-[#7c879b]">
+          Add to timeline, then select the clip to adjust.
         </p>
+      </div>
+
+      {/* Collapsible Technical Details */}
+      <div className="mt-auto border-t border-white/[0.06] pt-2">
+        <button
+          type="button"
+          onClick={() => setDetailsOpen((o) => !o)}
+          className="flex w-full items-center gap-1 py-1 text-[10.5px] font-medium text-[#7c879b] hover:text-[#dce3ef]"
+        >
+          {detailsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          File Details
+        </button>
+        {detailsOpen && (
+          <div className="mt-1 space-y-1.5 text-[10px]">
+            <p className="break-all font-mono text-[#7c879b]">{asset.path}</p>
+            <p className="font-mono text-[#5e687a]">ID: {asset.id}</p>
+            {asset.videoCodec && <p className="font-mono text-[#5e687a]">Video: {asset.videoCodec}</p>}
+            {asset.audioCodec && <p className="font-mono text-[#5e687a]">Audio: {asset.audioCodec}</p>}
+          </div>
+        )}
       </div>
     </div>
   )

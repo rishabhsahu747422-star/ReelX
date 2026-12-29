@@ -1,8 +1,7 @@
 import type { MediaAsset, Project, ProjectSettings, TimelineClip, Track } from './project'
 import {
   getClipTimelineEndUs,
-  getFrameDurationUs,
-  getProjectTimelineDurationUs
+  getFrameDurationUs
 } from './timeline'
 
 /**
@@ -84,13 +83,32 @@ function selectWinningClipOnTrack(clips: readonly TimelineClip[], timelineTimeUs
 }
 
 /**
+ * Computes the actual playable timeline end across enabled tracks only:
+ * visible video tracks (`!hidden`) and unmuted audio tracks (`!muted`).
+ * Returns 0 when the timeline is empty or all tracks are disabled.
+ */
+export function getPlayableTimelineDurationUs(tracks: readonly Track[]): number {
+  let maxEnd = 0
+  for (const track of tracks) {
+    if (track.type === 'video' && track.hidden) continue
+    if (track.type === 'audio' && track.muted) continue
+    for (const clip of track.clips) {
+      const end = getClipTimelineEndUs(clip)
+      if (end > maxEnd) maxEnd = end
+    }
+  }
+  return maxEnd
+}
+
+/**
  * Evaluates the entire project timeline at an exact integer microsecond position.
+ * Driven strictly by `rawTimeUs` and enabled track state — never by clip selection.
  */
 export function evaluateTimelineAtTime(
   project: Pick<Project, 'tracks' | 'assets'>,
   rawTimeUs: number
 ): TimelineEvaluation {
-  const totalDurationUs = getProjectTimelineDurationUs(project.tracks)
+  const totalDurationUs = getPlayableTimelineDurationUs(project.tracks)
   const timelineTimeUs = clampTimelineTimeUs(rawTimeUs, totalDurationUs)
   const atEnd = totalDurationUs > 0 && timelineTimeUs >= totalDurationUs
 
@@ -268,13 +286,27 @@ export class TimelineClock {
     return clampTimelineTimeUs(this.anchorTimeUs + elapsedUs, this.totalDurationUs)
   }
 
-  tick(): { timeUs: number; ended: boolean } {
-    const timeUs = this.getTimeUs()
-    if (this.playing && this.totalDurationUs > 0 && timeUs >= this.totalDurationUs) {
-      this.anchorTimeUs = this.totalDurationUs
+  tick(options?: {
+    loop?: boolean
+    resetOnEnd?: boolean
+  }): { timeUs: number; ended: boolean; looped?: boolean } {
+    if (this.totalDurationUs <= 0) {
+      this.anchorTimeUs = 0
       this.anchorPerfMs = null
       this.playing = false
-      return { timeUs: this.totalDurationUs, ended: true }
+      return { timeUs: 0, ended: true }
+    }
+    const timeUs = this.getTimeUs()
+    if (this.playing && timeUs >= this.totalDurationUs) {
+      if (options?.loop) {
+        this.anchorTimeUs = 0
+        this.anchorPerfMs = this.nowMs()
+        return { timeUs: 0, ended: false, looped: true }
+      }
+      this.anchorTimeUs = options?.resetOnEnd ? 0 : this.totalDurationUs
+      this.anchorPerfMs = null
+      this.playing = false
+      return { timeUs: this.anchorTimeUs, ended: true }
     }
     return { timeUs, ended: false }
   }

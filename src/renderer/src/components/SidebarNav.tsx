@@ -12,18 +12,17 @@ const NAV_ITEMS: Array<{
   icon: ComponentType<{ className?: string; strokeWidth?: number }>
 }> = [
   { route: 'home', icon: Home },
-  { route: 'editor', icon: Clapperboard },
-  { route: 'settings', icon: Settings }
+  { route: 'editor', icon: Clapperboard }
 ]
 
 export function SidebarNav({ activeRoute, onSelectRoute }: SidebarNavProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-white/[0.07] bg-[#0e1116] py-3"
+      className="flex w-13 shrink-0 flex-col items-center justify-between border-r border-white/[0.065] bg-[#0c0f15] py-2.5"
     >
-      <div className="flex flex-col items-center gap-1.5">
-        {NAV_ITEMS.slice(0, 2).map(({ route, icon: Icon }) => {
+      <div className="flex flex-col items-center gap-1">
+        {NAV_ITEMS.map(({ route, icon: Icon }) => {
           const isActive = activeRoute === route
           return (
             <button
@@ -32,20 +31,20 @@ export function SidebarNav({ activeRoute, onSelectRoute }: SidebarNavProps) {
               onClick={() => onSelectRoute(route)}
               title={ROUTE_METADATA[route].description}
               aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex h-12 w-12 flex-col items-center justify-center gap-1 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6384f5]/70 ${
+              className={`group relative flex h-10 w-10 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b7fff]/70 ${
                 isActive
-                  ? 'bg-[#6384f5]/15 text-[#eef1f6]'
-                  : 'text-[#8c96a7] hover:bg-white/[0.05] hover:text-[#dce2ec]'
+                  ? 'bg-[#5b7fff]/16 text-[#eef2ff]'
+                  : 'text-[#7f8a9d] hover:bg-white/[0.055] hover:text-[#e3e8f2]'
               }`}
             >
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute left-[-8px] h-5 w-[3px] rounded-r-full bg-[#6384f5]"
+                  className="absolute -left-1.5 h-4 w-[2.5px] rounded-r-full bg-[#5b7fff]"
                 />
               )}
-              <Icon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2.1 : 1.75} />
-              <span className="text-[10px] font-medium leading-none">
+              <Icon className="h-[17px] w-[17px]" strokeWidth={isActive ? 2.1 : 1.75} />
+              <span className="text-[9px] font-medium leading-none">
                 {ROUTE_METADATA[route].label}
               </span>
             </button>
@@ -58,20 +57,20 @@ export function SidebarNav({ activeRoute, onSelectRoute }: SidebarNavProps) {
         onClick={() => onSelectRoute('settings')}
         title={ROUTE_METADATA.settings.description}
         aria-current={activeRoute === 'settings' ? 'page' : undefined}
-        className={`group relative flex h-12 w-12 flex-col items-center justify-center gap-1 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6384f5]/70 ${
+        className={`group relative flex h-10 w-10 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b7fff]/70 ${
           activeRoute === 'settings'
-            ? 'bg-[#6384f5]/15 text-[#eef1f6]'
-            : 'text-[#8c96a7] hover:bg-white/[0.05] hover:text-[#dce2ec]'
+            ? 'bg-[#5b7fff]/16 text-[#eef2ff]'
+            : 'text-[#7f8a9d] hover:bg-white/[0.055] hover:text-[#e3e8f2]'
         }`}
       >
         {activeRoute === 'settings' && (
           <span
             aria-hidden="true"
-            className="absolute left-[-8px] h-5 w-[3px] rounded-r-full bg-[#6384f5]"
+            className="absolute -left-1.5 h-4 w-[2.5px] rounded-r-full bg-[#5b7fff]"
           />
         )}
-        <Settings className="h-[18px] w-[18px]" strokeWidth={activeRoute === 'settings' ? 2.1 : 1.75} />
-        <span className="text-[10px] font-medium leading-none">
+        <Settings className="h-[17px] w-[17px]" strokeWidth={activeRoute === 'settings' ? 2.1 : 1.75} />
+        <span className="text-[9px] font-medium leading-none">
           {ROUTE_METADATA.settings.label}
         </span>
       </button>

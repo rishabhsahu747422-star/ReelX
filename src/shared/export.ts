@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { ALLOWED_AUDIO_SAMPLE_RATES, type MediaAsset, type Project } from './project'
+import type { ClipEffectInstance, EditingFilterCapabilities } from './editingTools'
+import { compileFfmpegAudioFilters, compileFfmpegVideoFilters } from './effectStack'
 import { hasAudioStream } from './media'
-import { getClipTimelineEndUs, getProjectTimelineDurationUs } from './timeline'
+import { getClipTimelineDurationUs, getClipTimelineEndUs, getProjectTimelineDurationUs } from './timeline'
 import { evaluateTimelineAtTime, mapTimelineToSourceTimeUs } from './timelinePlayback'
 
 /**
@@ -104,6 +106,8 @@ export interface VisualRenderSegment {
   sourceEndUs?: number
   playbackRate?: number
   hasEmbeddedAudio?: boolean
+  clipTimelineStartUs?: number
+  clipTotalDurationUs?: number
 }
 
 export interface AudioRenderSegment {
@@ -117,6 +121,8 @@ export interface AudioRenderSegment {
   sourceEndUs: number
   playbackRate: number
   origin: 'audio-track' | 'video-embedded'
+  clipTimelineStartUs?: number
+  clipTotalDurationUs?: number
 }
 
 export interface RenderPlan {
@@ -288,10 +294,13 @@ export function compileRenderPlan(
         sourceStartUs: 0,
         sourceEndUs: durationUs,
         playbackRate: 1,
-        hasEmbeddedAudio: false
+        hasEmbeddedAudio: false,
+        clipTimelineStartUs: clip.timelineStartUs,
+        clipTotalDurationUs: getClipTimelineDurationUs(clip)
       })
     } else if (asset.mediaType === 'video') {
       const embeddedAudio = hasAudioStream(asset)
+      const clipTotalDurationUs = getClipTimelineDurationUs(clip)
       rawVisualSegments.push({
         kind: 'video',
         timelineStartUs: startUs,
@@ -303,7 +312,9 @@ export function compileRenderPlan(
         sourceStartUs,
         sourceEndUs: Math.max(sourceStartUs + 1, sourceEndUs),
         playbackRate: clip.playbackRate,
-        hasEmbeddedAudio: embeddedAudio
+        hasEmbeddedAudio: embeddedAudio,
+        clipTimelineStartUs: clip.timelineStartUs,
+        clipTotalDurationUs
       })
 
       if (embeddedAudio) {
@@ -317,7 +328,9 @@ export function compileRenderPlan(
           sourceStartUs,
           sourceEndUs: Math.max(sourceStartUs + 1, sourceEndUs),
           playbackRate: clip.playbackRate,
-          origin: 'video-embedded'
+          origin: 'video-embedded',
+          clipTimelineStartUs: clip.timelineStartUs,
+          clipTotalDurationUs
         })
       }
     }
@@ -363,7 +376,9 @@ export function compileRenderPlan(
         sourceStartUs: clip.sourceStartUs,
         sourceEndUs: clip.sourceEndUs,
         playbackRate: clip.playbackRate,
-        origin: 'audio-track'
+        origin: 'audio-track',
+        clipTimelineStartUs: clip.timelineStartUs,
+        clipTotalDurationUs: getClipTimelineDurationUs(clip)
       })
     }
   }
@@ -397,8 +412,16 @@ export interface BuiltFfmpegCommand {
 /**
  * Translates a validated RenderPlan into an argument array for `child_process.spawn('ffmpeg', args)`
  * with `shell: false`. Never concatenates shell strings or trusts untrusted metadata.
+ *
+ * When `clipEffectsByClipId` is omitted or empty for a clip, the generated filtergraph is
+ * byte-for-byte identical to the baseline M7 export graph (strict no-op).
  */
-export function buildFfmpegArgs(plan: RenderPlan, tempOutputPath: string): BuiltFfmpegCommand {
+export function buildFfmpegArgs(
+  plan: RenderPlan,
+  tempOutputPath: string,
+  clipEffectsByClipId?: Readonly<Record<string, readonly ClipEffectInstance[]>>,
+  availableFilters?: Partial<EditingFilterCapabilities>
+): BuiltFfmpegCommand {
   const inputArgs: string[] = []
   const filterParts: string[] = []
   const videoLabels: string[] = []
@@ -430,10 +453,17 @@ export function buildFfmpegArgs(plan: RenderPlan, tempOutputPath: string): Built
     if (seg.kind === 'image' && seg.filePath) {
       const idx = nextInputIdx++
       inputArgs.push('-loop', '1', '-t', segDurStr, '-i', seg.filePath)
+      const clipEffects = seg.clipId ? clipEffectsByClipId?.[seg.clipId] : undefined
+      const segOffsetUs = Math.max(0, seg.timelineStartUs - (seg.clipTimelineStartUs ?? seg.timelineStartUs))
+      const videoFx = compileFfmpegVideoFilters(clipEffects, {
+        sampleTimeUs: segOffsetUs,
+        availableFilters
+      })
+      const videoFxChain = videoFx.length > 0 ? `${videoFx.join(',')},` : ''
       filterParts.push(
         `[${idx}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,` +
           `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fpsExpr},` +
-          `trim=duration=${segDurStr},setpts=PTS-STARTPTS,format=yuv420p[${vLabel}]`
+          `trim=duration=${segDurStr},setpts=PTS-STARTPTS,${videoFxChain}format=yuv420p[${vLabel}]`
       )
       videoLabels.push(`[${vLabel}]`)
       continue
@@ -453,11 +483,19 @@ export function buildFfmpegArgs(plan: RenderPlan, tempOutputPath: string): Built
         embeddedAudioInputMap.set(`${seg.clipId}@${seg.timelineStartUs}`, idx)
       }
 
+      const clipEffects = seg.clipId ? clipEffectsByClipId?.[seg.clipId] : undefined
+      const segOffsetUs = Math.max(0, seg.timelineStartUs - (seg.clipTimelineStartUs ?? seg.timelineStartUs))
+      const videoFx = compileFfmpegVideoFilters(clipEffects, {
+        sampleTimeUs: segOffsetUs,
+        availableFilters
+      })
+      const videoFxChain = videoFx.length > 0 ? `${videoFx.join(',')},` : ''
+
       const ptsExpr = Math.abs(rate - 1) < 1e-4 ? 'PTS-STARTPTS' : `(PTS-STARTPTS)/${rate.toFixed(6)}`
       filterParts.push(
         `[${idx}:v]setpts=${ptsExpr},scale=${w}:${h}:force_original_aspect_ratio=decrease,` +
           `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fpsExpr},` +
-          `trim=duration=${segDurStr},setpts=PTS-STARTPTS,format=yuv420p[${vLabel}]`
+          `trim=duration=${segDurStr},setpts=PTS-STARTPTS,${videoFxChain}format=yuv420p[${vLabel}]`
       )
       videoLabels.push(`[${vLabel}]`)
     }
@@ -494,8 +532,20 @@ export function buildFfmpegArgs(plan: RenderPlan, tempOutputPath: string): Built
       inputArgs.push('-ss', sourceStartStr, '-t', readDurStr, '-i', seg.filePath)
     }
 
+    const clipEffects = clipEffectsByClipId?.[seg.clipId]
+    const segOffsetUs = Math.max(0, seg.timelineStartUs - (seg.clipTimelineStartUs ?? seg.timelineStartUs))
+    const clipTotalDurUs = Math.max(seg.durationUs, seg.clipTotalDurationUs ?? seg.durationUs)
+    const audioFx = compileFfmpegAudioFilters(clipEffects, clipTotalDurUs, {
+      segmentOffsetUs: segOffsetUs,
+      segmentDurationUs: seg.durationUs,
+      availableFilters
+    })
+
     const chain = ['asetpts=PTS-STARTPTS', ...buildAtempoChain(rate)]
     chain.push(`atrim=duration=${segDurStr}`, 'asetpts=PTS-STARTPTS')
+    if (audioFx.length > 0) {
+      chain.push(...audioFx)
+    }
     chain.push(
       `aformat=sample_fmts=fltp:sample_rates=${plan.audioSampleRate}:channel_layouts=stereo`
     )

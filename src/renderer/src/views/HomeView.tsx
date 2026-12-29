@@ -2,8 +2,6 @@ import {
   FolderPlus,
   FolderOpen,
   Import,
-  Sparkles,
-  SlidersHorizontal,
   Clapperboard,
   Activity,
   Clock,
@@ -30,23 +28,6 @@ interface HomeViewProps {
   onRemoveRecent: (filePath: string) => void
   onImportMedia: () => void
 }
-
-const FUTURE_WORKFLOWS = [
-  {
-    title: 'One-click Auto Edit',
-    description:
-      'Analyze raw footage and generate a structured, fully editable first cut on the timeline.',
-    phase: 'Phase 3',
-    icon: Sparkles
-  },
-  {
-    title: 'Guided AI Edit',
-    description:
-      'Specify platform, pacing, style, hook, and caption preferences to produce an editable draft.',
-    phase: 'Phase 3',
-    icon: SlidersHorizontal
-  }
-] as const
 
 function formatRelativeOrDate(iso: string): string {
   const date = new Date(iso)
@@ -78,23 +59,22 @@ export function HomeView({
   const clearError = useProjectStore((state) => state.setError)
 
   return (
-    <div className="flex-1 overflow-y-auto px-8 py-8 lg:px-12">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
+    <div className="flex-1 overflow-y-auto px-8 py-5 lg:px-12">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
         {/* Hero / Header */}
-        <section className="flex flex-col justify-between gap-5 border-b border-white/[0.07] pb-7 md:flex-row md:items-end">
-          <div className="space-y-2.5">
+        <section className="flex flex-col justify-between gap-4 border-b border-white/[0.07] pb-5 md:flex-row md:items-end">
+          <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Badge tone="accent">
                 {APP_INFO.phase} · {APP_INFO.currentMilestone}
               </Badge>
-              <Badge tone="neutral">SRS v{APP_INFO.srsVersion}</Badge>
+              <Badge tone="neutral">Local-first</Badge>
             </div>
-            <h1 className="text-[28px] font-semibold tracking-tight text-[#f4f6fa] leading-tight">
+            <h1 className="text-[28px] font-semibold tracking-tight text-[#f1f4f9] leading-tight">
               {APP_INFO.name}
             </h1>
-            <p className="max-w-xl text-[13.5px] text-[#98a2b3] leading-relaxed">
-              Local-first desktop video editor built for Windows. Create, open, validate, and save
-              versioned project documents with atomic local persistence.
+            <p className="max-w-lg text-[13px] text-[#8d98ab]">
+              Professional desktop video editor with AI-assisted planning and non-destructive tools.
             </p>
           </div>
 
@@ -355,32 +335,40 @@ export function HomeView({
             )}
           </div>
 
-          {/* Planned AI Workflows */}
+          {/* Capabilities */}
           <div className="flex flex-col gap-3 lg:col-span-5">
-            <h2 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#7c8698]">
-              Planned AI Workflows
+            <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#7c879b]">
+              Editor Capabilities
             </h2>
 
-            <div className="flex flex-col gap-3">
-              {FUTURE_WORKFLOWS.map(({ title, description, phase, icon: Icon }) => (
-                <div
-                  key={title}
-                  aria-disabled="true"
-                  className="rounded-xl border border-white/[0.07] bg-[#101319] p-4 opacity-70"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Icon className="h-4 w-4 text-[#7c8698]" />
-                      <h3 className="text-[13px] font-medium text-[#cfd6e3]">{title}</h3>
-                    </div>
-                    <Badge tone="planned">{phase}</Badge>
-                  </div>
-                  <p className="text-[12px] text-[#7c8698] leading-relaxed">{description}</p>
+            <div className="flex flex-col gap-2.5">
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3.5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h3 className="text-[12.5px] font-medium text-[#f1f4f9]">AI Auto Edit</h3>
+                  <Badge tone="success">Ready</Badge>
                 </div>
-              ))}
-              <p className="px-1 text-[11px] text-[#667085]">
-                AI editing is out of scope for Phase 1. No AI calls or simulated edits are present.
-              </p>
+                <p className="text-[11.5px] text-[#8d98ab]">
+                  Generate plans locally (Ollama) or via Groq, preview clips, and apply cleanly.
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3.5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h3 className="text-[12.5px] font-medium text-[#f1f4f9]">Non-Destructive Effects</h3>
+                  <Badge tone="success">Ready</Badge>
+                </div>
+                <p className="text-[11.5px] text-[#8d98ab]">
+                  Color, Opacity, Audio Gain, and Fade with animated FFmpeg export.
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.07] bg-[#10131a] p-3.5 opacity-80">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h3 className="text-[12.5px] font-medium text-[#cfd6e3]">Framing &amp; Transitions</h3>
+                  <Badge tone="planned">M19+</Badge>
+                </div>
+                <p className="text-[11.5px] text-[#7c879b]">
+                  Interactive crop/fit framing handles and cross-clip transitions.
+                </p>
+              </div>
             </div>
           </div>
         </section>
@@ -389,7 +377,7 @@ export function HomeView({
         <section className="space-y-3 border-t border-white/[0.07] pt-6">
           <div className="flex items-center justify-between">
             <h2 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#7c8698]">
-              Phase 1 Implementation Sequence
+              Implementation Sequence
             </h2>
             <span className="text-[11px] text-[#7c8698]">
               Next: <span className="text-[#dce2ec]">{APP_INFO.nextMilestone}</span>

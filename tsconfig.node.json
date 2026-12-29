@@ -31,6 +31,9 @@
   ],
   "exclude": [
     "tests/project-store.test.ts",
-    "tests/timeline-draft-m16.test.ts"
+    "tests/timeline-draft-m16.test.ts",
+    "tests/timeline-m17.test.ts",
+    "tests/editing-tools-m18.test.ts",
+    "tests/ai-autoedit-ui-stabilization.test.ts"
   ]
 }

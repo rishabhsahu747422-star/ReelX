@@ -1,4 +1,5 @@
 import type { Track } from '@shared/project'
+import type { ClipEffectsMap } from '@shared/editingTools'
 import {
   computeProjectRevision,
   type TimelineDraft,
@@ -22,6 +23,10 @@ export type ApplyDraftResult =
       ok: true
       draftId: string
       appliedClipCount: number
+      targetVideoTrackId: string
+      firstAppliedClipId: string | null
+      firstAppliedTimelineStartUs: number
+      lastAppliedTimelineEndUs: number
       warnings: string[]
     }
   | {
@@ -184,26 +189,36 @@ export async function applyTimelineDraft(
     }
   }
 
-  // Capture complete rollback snapshot before touching canonical store state
+  // Capture complete rollback snapshot before touching canonical store state (including M18 effects)
   const rollbackProject = structuredClone(latestProject)
+  const rollbackEffects = structuredClone(latestState.clipEffects) as ClipEffectsMap
   const rollbackUndo = structuredClone(latestState.undoStack) as Track[][]
   const rollbackRedo = structuredClone(latestState.redoStack) as Track[][]
+  const rollbackEffectUndo = structuredClone(latestState.effectUndoStack) as ClipEffectsMap[]
+  const rollbackEffectRedo = structuredClone(latestState.effectRedoStack) as ClipEffectsMap[]
   const rollbackIsDirty = latestState.isDirty
   const rollbackNotice = latestState.notice
+
+  const restoreRollbackSnapshot = (): void => {
+    useProjectStore.setState({
+      activeProject: rollbackProject,
+      clipEffects: rollbackEffects,
+      activeEffectsGesture: null,
+      undoStack: rollbackUndo,
+      redoStack: rollbackRedo,
+      effectUndoStack: rollbackEffectUndo,
+      effectRedoStack: rollbackEffectRedo,
+      isDirty: rollbackIsDirty,
+      notice: rollbackNotice
+    })
+  }
 
   try {
     options?.beforeCommitHook?.()
 
     const commitRes = useProjectStore.getState().commitTracks(draft.proposedNextTracks)
     if (!commitRes.ok) {
-      // Restore snapshot explicitly in case anything shifted
-      useProjectStore.setState({
-        activeProject: rollbackProject,
-        undoStack: rollbackUndo,
-        redoStack: rollbackRedo,
-        isDirty: rollbackIsDirty,
-        notice: rollbackNotice
-      })
+      restoreRollbackSnapshot()
       return {
         ok: false,
         code: 'COMMIT_FAILED',
@@ -223,6 +238,14 @@ export async function applyTimelineDraft(
       useTimelineStore.getState().pruneMissingSelection(validTrackIds, validClipIds)
     }
 
+    const firstClip = draft.proposedClips[0] ?? null
+    const firstStartUs = firstClip
+      ? Math.min(...draft.proposedClips.map((c) => c.timelineStartUs))
+      : 0
+    const lastEndUs = firstClip
+      ? Math.max(...draft.proposedClips.map((c) => c.timelineEndUs))
+      : 0
+
     useProjectStore
       .getState()
       .setNotice(
@@ -233,17 +256,15 @@ export async function applyTimelineDraft(
       ok: true,
       draftId: draft.draftId,
       appliedClipCount: draft.summary.proposedClipCount,
+      targetVideoTrackId: draft.targetVideoTrackId,
+      firstAppliedClipId: firstClip?.clipId ?? null,
+      firstAppliedTimelineStartUs: firstStartUs,
+      lastAppliedTimelineEndUs: lastEndUs,
       warnings: validationWarnings
     }
   } catch (err) {
-    // Atomic rollback: restore exact pre-apply project, history stacks, and dirty flag
-    useProjectStore.setState({
-      activeProject: rollbackProject,
-      undoStack: rollbackUndo,
-      redoStack: rollbackRedo,
-      isDirty: rollbackIsDirty,
-      notice: rollbackNotice
-    })
+    // Atomic rollback: restore exact pre-apply project, effects, history stacks, and dirty flag
+    restoreRollbackSnapshot()
     const message = err instanceof Error ? err.message : 'Unexpected error while applying draft.'
     return {
       ok: false,

@@ -7,6 +7,7 @@ import {
   RecentProjectEntrySchema
 } from './project'
 import { ExportSettingsSchema } from './export'
+import { ClipEffectsMapSchema, ToolPresetSchema } from './editingTools'
 import {
   AnalysisCacheStatsSchema,
   AnalysisJobSchema,
@@ -206,6 +207,26 @@ export const ThumbnailResponseSchema = z
   })
   .strict()
 
+export const GetFrameThumbnailRequestSchema = z
+  .object({
+    assetId: z.string().min(1).max(128),
+    filePath: ValidFilePathSchema,
+    timestampUs: z.number().int().nonnegative(),
+    maxWidth: z.number().int().min(80).max(640).optional()
+  })
+  .strict()
+
+export const FrameThumbnailResponseSchema = z
+  .object({
+    assetId: z.string().min(1),
+    timestampUs: z.number().int().nonnegative(),
+    status: z.enum(['ready', 'missing', 'failed']),
+    dataUrl: z.string().nullable(),
+    cached: z.boolean(),
+    error: z.string().nullable()
+  })
+  .strict()
+
 export const CheckAssetsRequestSchema = z
   .object({
     assets: z
@@ -274,7 +295,42 @@ export const PickExportPathResponseSchema = z
 export const StartExportRequestSchema = z
   .object({
     project: ProjectSchema,
-    settings: ExportSettingsSchema
+    settings: ExportSettingsSchema,
+    clipEffectsByClipId: ClipEffectsMapSchema.optional()
+  })
+  .strict()
+
+// --- M18 Editing Tools IPC Schemas ---
+
+export const GetProjectEffectsRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128)
+  })
+  .strict()
+
+export const SaveProjectEffectsRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    clipEffects: ClipEffectsMapSchema,
+    validClipIds: z.array(z.string().min(1).max(128)).max(10_000).optional()
+  })
+  .strict()
+
+export const DeleteProjectEffectsRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128)
+  })
+  .strict()
+
+export const SaveToolPresetRequestSchema = z
+  .object({
+    preset: ToolPresetSchema
+  })
+  .strict()
+
+export const DeleteToolPresetRequestSchema = z
+  .object({
+    presetId: z.string().min(1).max(128)
   })
   .strict()
 
@@ -450,6 +506,8 @@ export type RelinkMediaRequest = z.infer<typeof RelinkMediaRequestSchema>
 export type RelinkMediaResult = z.infer<typeof RelinkMediaResultSchema>
 export type GetThumbnailRequest = z.infer<typeof GetThumbnailRequestSchema>
 export type ThumbnailResponse = z.infer<typeof ThumbnailResponseSchema>
+export type GetFrameThumbnailRequest = z.infer<typeof GetFrameThumbnailRequestSchema>
+export type FrameThumbnailResponse = z.infer<typeof FrameThumbnailResponseSchema>
 export type CheckAssetsRequest = z.infer<typeof CheckAssetsRequestSchema>
 export type CheckAssetsResponse = z.infer<typeof CheckAssetsResponseSchema>
 export type CreatePreviewStreamRequest = z.infer<typeof CreatePreviewStreamRequestSchema>

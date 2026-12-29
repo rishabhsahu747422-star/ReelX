@@ -15,6 +15,11 @@ import type {
   GenerateEditPlanRequest
 } from '@shared/editPlan'
 import type {
+  ClipEffectsMap,
+  EditingFilterCapabilities,
+  ToolPreset
+} from '@shared/editingTools'
+import type {
   CompileTimelineDraftRequest,
   TimelineDraft,
   ValidateDraftApplyRequest,
@@ -48,7 +53,9 @@ import type {
   GetAnalysisKeyframeRequest,
   GetAnalysisStatusRequest,
   GetAssetIntelligenceOverviewRequest,
+  GetFrameThumbnailRequest,
   GetThumbnailRequest,
+  FrameThumbnailResponse,
   ListAudioStreamsRequest,
   MediaImportResult,
   OpenProjectRequest,
@@ -118,6 +125,9 @@ export const bridge = {
       getApi().media.relinkDialog(payload),
     getThumbnail: (payload: GetThumbnailRequest): Promise<IpcResult<ThumbnailResponse>> =>
       getApi().media.getThumbnail(payload),
+    getFrameThumbnail: (
+      payload: GetFrameThumbnailRequest
+    ): Promise<IpcResult<FrameThumbnailResponse>> => getApi().media.getFrameThumbnail(payload),
     checkAssets: (payload: CheckAssetsRequest): Promise<IpcResult<CheckAssetsResponse>> =>
       getApi().media.checkAssets(payload),
     createPreviewStream: (
@@ -133,7 +143,12 @@ export const bridge = {
     pickOutputPath: (payload: PickExportPathRequest): Promise<IpcResult<PickExportPathResponse>> =>
       getApi().export.pickOutputPath(payload),
     checkCapabilities: (): Promise<
-      IpcResult<{ libx264: boolean; aac: boolean; ffmpegAvailable: boolean }>
+      IpcResult<{
+        libx264: boolean
+        aac: boolean
+        ffmpegAvailable: boolean
+        filters: EditingFilterCapabilities
+      }>
     > => getApi().export.checkCapabilities(),
     start: (payload: StartExportRequest): Promise<IpcResult<StartExportResponse>> =>
       getApi().export.start(payload),
@@ -233,5 +248,25 @@ export const bridge = {
       payload: ValidateDraftApplyRequest
     ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
       getApi().ai.validateTimelineDraftApply(payload)
+  },
+  editingTools: {
+    getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>
+      getApi().editingTools.getProjectEffects(payload),
+    saveProjectEffects: (payload: {
+      projectId: string
+      clipEffects: ClipEffectsMap
+      validClipIds?: string[]
+    }): Promise<IpcResult<ClipEffectsMap>> => getApi().editingTools.saveProjectEffects(payload),
+    deleteProjectEffects: (payload: {
+      projectId: string
+    }): Promise<IpcResult<{ deleted: boolean }>> =>
+      getApi().editingTools.deleteProjectEffects(payload),
+    listPresets: (): Promise<IpcResult<ToolPreset[]>> => getApi().editingTools.listPresets(),
+    savePreset: (payload: { preset: ToolPreset }): Promise<IpcResult<ToolPreset>> =>
+      getApi().editingTools.savePreset(payload),
+    deletePreset: (payload: { presetId: string }): Promise<IpcResult<{ deleted: boolean }>> =>
+      getApi().editingTools.deletePreset(payload),
+    getCapabilities: (): Promise<IpcResult<EditingFilterCapabilities>> =>
+      getApi().editingTools.getCapabilities()
   }
 }

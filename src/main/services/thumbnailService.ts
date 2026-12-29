@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ThumbnailResponse } from '@shared/schemas'
+import type { FrameThumbnailResponse, ThumbnailResponse } from '@shared/schemas'
 import { createConcurrencyLimiter } from './concurrency'
 import { normalizeAbsolutePath, pathKey } from './fileUtils'
 import { logger } from './logger'
@@ -33,15 +33,31 @@ function buildCacheKey(filePath: string, sizeBytes: number, mtimeMs: number): st
     .slice(0, 32)
 }
 
+function buildFrameCacheKey(
+  filePath: string,
+  sizeBytes: number,
+  mtimeMs: number,
+  timestampUs: number,
+  maxWidth: number
+): string {
+  const tsBucketMs = Math.max(0, Math.round(timestampUs / 1000))
+  return createHash('sha256')
+    .update(`frame|${pathKey(filePath)}|${sizeBytes}|${Math.trunc(mtimeMs)}|${tsBucketMs}|${maxWidth}|v1`)
+    .digest('hex')
+    .slice(0, 32)
+}
+
 function runFfmpegThumbnail(params: {
   inputPath: string
   outputPath: string
   timestampSec?: number
+  maxWidth?: number
   ffmpegPath: string
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   return new Promise((resolve) => {
     let stderr = ''
     let settled = false
+    const width = Math.max(80, Math.min(640, Math.round(params.maxWidth ?? THUMBNAIL_MAX_WIDTH)))
 
     const finish = (result: { ok: true } | { ok: false; error: string }): void => {
       if (settled) return
@@ -59,7 +75,7 @@ function runFfmpegThumbnail(params: {
       '-frames:v',
       '1',
       '-vf',
-      `scale='min(${THUMBNAIL_MAX_WIDTH},iw)':'-2'`,
+      `scale='min(${width},iw)':'-2'`,
       '-q:v',
       '4',
       '-f',
@@ -121,6 +137,7 @@ export class ThumbnailService {
   private readonly ffmpegPath: string
   private readonly limiter = createConcurrencyLimiter(THUMBNAIL_CONCURRENCY)
   private readonly inFlight = new Map<string, Promise<ThumbnailResponse>>()
+  private readonly inFlightFrames = new Map<string, Promise<FrameThumbnailResponse>>()
 
   constructor(cacheDir: string, options?: { ffmpegPath?: string; concurrency?: number }) {
     this.cacheDir = normalizeAbsolutePath(cacheDir)
@@ -296,6 +313,139 @@ export class ThumbnailService {
     })
 
     this.inFlight.set(cacheKey, task)
+    return task
+  }
+
+  /**
+   * Extracts and caches a real video frame at an exact timestamp (integer microseconds)
+   * for timeline filmstrips and AI Auto Edit storyboard cards. Never generates fake imagery.
+   */
+  async getFrameThumbnail(params: {
+    assetId: string
+    filePath: string
+    timestampUs: number
+    maxWidth?: number
+  }): Promise<FrameThumbnailResponse> {
+    const normalizedPath = normalizeAbsolutePath(params.filePath)
+    const safeTsUs = Math.max(0, Math.round(params.timestampUs))
+    const maxWidth = Math.max(80, Math.min(640, Math.round(params.maxWidth ?? 240)))
+
+    let stat: Awaited<ReturnType<typeof fs.stat>>
+    try {
+      stat = await fs.stat(normalizedPath)
+    } catch {
+      return {
+        assetId: params.assetId,
+        timestampUs: safeTsUs,
+        status: 'missing',
+        dataUrl: null,
+        cached: false,
+        error: 'Source media file is missing or inaccessible.'
+      }
+    }
+
+    if (!stat.isFile()) {
+      return {
+        assetId: params.assetId,
+        timestampUs: safeTsUs,
+        status: 'missing',
+        dataUrl: null,
+        cached: false,
+        error: 'Source media path is not a regular file.'
+      }
+    }
+
+    const cacheKey = buildFrameCacheKey(normalizedPath, stat.size, stat.mtimeMs, safeTsUs, maxWidth)
+    const cachedFilePath = path.join(this.cacheDir, `f_${cacheKey}.jpg`)
+
+    try {
+      const dataUrl = await this.readAsDataUrl(cachedFilePath)
+      return {
+        assetId: params.assetId,
+        timestampUs: safeTsUs,
+        status: 'ready',
+        dataUrl,
+        cached: true,
+        error: null
+      }
+    } catch {
+      // Cache miss; extract below.
+    }
+
+    const existing = this.inFlightFrames.get(cacheKey)
+    if (existing) {
+      const shared = await existing
+      return { ...shared, assetId: params.assetId, timestampUs: safeTsUs }
+    }
+
+    const task = this.limiter(async (): Promise<FrameThumbnailResponse> => {
+      await fs.mkdir(this.cacheDir, { recursive: true })
+      const tempPath = path.join(
+        this.cacheDir,
+        `.f_${cacheKey}.${process.pid}.${randomBytes(4).toString('hex')}.tmp.jpg`
+      )
+      try {
+        const targetSec = Number((safeTsUs / 1_000_000).toFixed(3))
+        let result = await runFfmpegThumbnail({
+          inputPath: normalizedPath,
+          outputPath: tempPath,
+          timestampSec: targetSec,
+          maxWidth,
+          ffmpegPath: this.ffmpegPath
+        })
+        const valid =
+          result.ok &&
+          (await fs
+            .stat(tempPath)
+            .then((s) => s.size > 0)
+            .catch(() => false))
+        if ((!result.ok || !valid) && targetSec > 0) {
+          await fs.unlink(tempPath).catch(() => undefined)
+          result = await runFfmpegThumbnail({
+            inputPath: normalizedPath,
+            outputPath: tempPath,
+            timestampSec: 0,
+            maxWidth,
+            ffmpegPath: this.ffmpegPath
+          })
+        }
+        if (!result.ok) {
+          await fs.unlink(tempPath).catch(() => undefined)
+          return {
+            assetId: params.assetId,
+            timestampUs: safeTsUs,
+            status: 'failed',
+            dataUrl: null,
+            cached: false,
+            error: result.error
+          }
+        }
+        await fs.rename(tempPath, cachedFilePath)
+        const dataUrl = await this.readAsDataUrl(cachedFilePath)
+        return {
+          assetId: params.assetId,
+          timestampUs: safeTsUs,
+          status: 'ready',
+          dataUrl,
+          cached: false,
+          error: null
+        }
+      } catch (error) {
+        await fs.unlink(tempPath).catch(() => undefined)
+        return {
+          assetId: params.assetId,
+          timestampUs: safeTsUs,
+          status: 'failed',
+          dataUrl: null,
+          cached: false,
+          error: error instanceof Error ? error.message : 'Frame extraction failed.'
+        }
+      } finally {
+        this.inFlightFrames.delete(cacheKey)
+      }
+    })
+
+    this.inFlightFrames.set(cacheKey, task)
     return task
   }
 

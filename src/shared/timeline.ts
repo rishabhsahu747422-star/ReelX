@@ -26,8 +26,24 @@ export const MAX_PLAYBACK_RATE = 16
 export const MIN_PLAYBACK_RATE = 0.1
 
 export type TimelineOpResult =
-  | { ok: true; tracks: Track[]; createdClipId?: string; splitRightClipId?: string }
-  | { ok: false; code: 'INCOMPATIBLE_TRACK' | 'INVALID_TARGET' | 'INVALID_RANGE' | 'TRACK_NOT_EMPTY' | 'LAST_TRACK'; message: string }
+  | {
+      ok: true
+      tracks: Track[]
+      createdClipId?: string
+      createdClipIds?: string[]
+      splitRightClipId?: string
+    }
+  | {
+      ok: false
+      code:
+        | 'INCOMPATIBLE_TRACK'
+        | 'INVALID_TARGET'
+        | 'INVALID_RANGE'
+        | 'TRACK_NOT_EMPTY'
+        | 'LAST_TRACK'
+        | 'TRACK_LOCKED'
+      message: string
+    }
 
 export function isAssetCompatibleWithTrack(
   mediaType: MediaAsset['mediaType'],
@@ -105,10 +121,77 @@ export function clampZoom(pxPerSecond: number): number {
   return Math.max(MIN_PX_PER_SECOND, Math.min(MAX_PX_PER_SECOND, pxPerSecond))
 }
 
+/**
+ * Responsive trim-handle width so short clips remain clickable/draggable at low zoom.
+ * - `< 28px`: hidden (0px) — use keyboard trim (`[`/`]`) or zoom in.
+ * - `28..47px`: compact (4px) handles preserving center body target.
+ * - `>= 48px`: standard (8px) handles.
+ */
+export function getTrimHandleWidthPx(clipWidthPx: number): 0 | 4 | 8 {
+  if (!Number.isFinite(clipWidthPx) || clipWidthPx < 28) return 0
+  if (clipWidthPx < 48) return 4
+  return 8
+}
+
 export function computeFitPxPerSecond(contentDurationUs: number, viewportWidthPx: number): number {
   const usableWidth = Math.max(200, viewportWidthPx - 48)
   const durationSec = Math.max(5, contentDurationUs / MICROSECONDS_PER_SECOND)
   return clampZoom(usableWidth / durationSec)
+}
+
+/**
+ * Computes zoom and horizontal scroll offset so the selected clips fill the visible timeline viewport.
+ */
+export function computeFitSelectionViewport(
+  tracks: readonly Track[],
+  selectedClipIds: readonly string[],
+  viewportWidthPx: number
+): { pxPerSecond: number; scrollLeftPx: number } | null {
+  if (selectedClipIds.length === 0) return null
+  const selSet = new Set(selectedClipIds)
+  let minStart = Number.POSITIVE_INFINITY
+  let maxEnd = 0
+  for (const track of tracks) {
+    for (const clip of track.clips) {
+      if (!selSet.has(clip.id)) continue
+      if (clip.timelineStartUs < minStart) minStart = clip.timelineStartUs
+      const end = getClipTimelineEndUs(clip)
+      if (end > maxEnd) maxEnd = end
+    }
+  }
+  if (!Number.isFinite(minStart) || maxEnd <= minStart) return null
+  const spanUs = maxEnd - minStart
+  const paddingUs = Math.max(250_000, Math.round(spanUs * 0.12))
+  const usableWidth = Math.max(200, viewportWidthPx - 48)
+  const pxPerSecond = clampZoom(
+    usableWidth / Math.max(0.5, (spanUs + paddingUs * 2) / MICROSECONDS_PER_SECOND)
+  )
+  const scrollStartUs = Math.max(0, minStart - paddingUs)
+  return {
+    pxPerSecond,
+    scrollLeftPx: Math.max(0, Math.floor(timeUsToPixels(scrollStartUs, pxPerSecond)))
+  }
+}
+
+/**
+ * Computes cursor-anchored zoom so the exact timeline microsecond under `cursorOffsetPx`
+ * stays pinned at the same screen X position after zooming.
+ */
+export function computeCursorZoom(params: {
+  currentPxPerSecond: number
+  nextPxPerSecond: number
+  scrollLeftPx: number
+  cursorOffsetPx: number
+}): { pxPerSecond: number; scrollLeftPx: number } {
+  const clampedNext = clampZoom(params.nextPxPerSecond)
+  const safeCurrent = Math.max(MIN_PX_PER_SECOND, params.currentPxPerSecond)
+  const contentX = Math.max(0, params.scrollLeftPx + params.cursorOffsetPx)
+  const timeUsAtCursor = pixelsToTimeUs(contentX, safeCurrent)
+  const nextContentX = timeUsToPixels(timeUsAtCursor, clampedNext)
+  return {
+    pxPerSecond: clampedNext,
+    scrollLeftPx: Math.max(0, Math.round(nextContentX - params.cursorOffsetPx))
+  }
 }
 
 const RULER_STEPS_SECONDS = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600] as const
@@ -155,9 +238,17 @@ export function collectSnapTargetsUs(params: {
   tracks: readonly Track[]
   playheadUs: number
   excludeClipIds?: readonly string[]
+  markerTimesUs?: readonly number[]
 }): number[] {
   const excluded = new Set(params.excludeClipIds ?? [])
   const targets = new Set<number>([0, Math.max(0, Math.round(params.playheadUs))])
+  if (params.markerTimesUs) {
+    for (const markerUs of params.markerTimesUs) {
+      if (Number.isFinite(markerUs) && markerUs >= 0) {
+        targets.add(Math.round(markerUs))
+      }
+    }
+  }
   for (const track of params.tracks) {
     for (const clip of track.clips) {
       if (excluded.has(clip.id)) continue
@@ -749,4 +840,585 @@ export function areTracksReferentiallyValid(
   assets: readonly MediaAsset[]
 ): boolean {
   return findTrackReferentialIntegrityError(tracks, assets) === null
+}
+
+// --- M17 Professional Editing Operations (pure, atomic, deterministic, integer-microsecond) ---
+
+export interface ClipboardClipEntry {
+  clip: TimelineClip
+  trackType: Track['type']
+  sourceTrackId: string
+  relativeStartUs: number
+}
+
+function isTrackLocked(trackId: string, lockedTrackIds?: readonly string[]): boolean {
+  if (!lockedTrackIds || lockedTrackIds.length === 0) return false
+  return lockedTrackIds.includes(trackId)
+}
+
+function lockedTrackError(tracks: readonly Track[], trackId: string): TimelineOpResult {
+  const name = tracks.find((t) => t.id === trackId)?.name ?? trackId
+  return {
+    ok: false,
+    code: 'TRACK_LOCKED',
+    message: `Track "${name}" is locked. Unlock it before editing.`
+  }
+}
+
+/**
+ * Moves multiple clips together as one atomic batch, preserving exact relative timing offsets
+ * and validating target track compatibility & lock state before returning any updated tracks.
+ */
+export function moveClipsBatch(params: {
+  tracks: readonly Track[]
+  assets: readonly MediaAsset[]
+  moves: readonly { clipId: string; targetTrackId: string; newTimelineStartUs: number }[]
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  if (params.moves.length === 0) {
+    return { ok: true, tracks: [...params.tracks] }
+  }
+
+  const assetMap = new Map(params.assets.map((a) => [a.id, a]))
+  const trackMap = new Map(params.tracks.map((t) => [t.id, t]))
+  const resolved: Array<{
+    clip: TimelineClip
+    originTrackId: string
+    targetTrackId: string
+    newStartUs: number
+  }> = []
+  const seenClipIds = new Set<string>()
+
+  for (const move of params.moves) {
+    if (seenClipIds.has(move.clipId)) continue
+    seenClipIds.add(move.clipId)
+
+    const loc = findClipLocation(params.tracks, move.clipId)
+    if (!loc) {
+      return { ok: false, code: 'INVALID_TARGET', message: `Clip "${move.clipId}" not found.` }
+    }
+    if (isTrackLocked(loc.track.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, loc.track.id)
+    }
+    const targetTrack = trackMap.get(move.targetTrackId)
+    if (!targetTrack) {
+      return { ok: false, code: 'INVALID_TARGET', message: 'Target track not found.' }
+    }
+    if (isTrackLocked(targetTrack.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, targetTrack.id)
+    }
+    const asset = assetMap.get(loc.clip.assetId)
+    if (!asset) {
+      return { ok: false, code: 'INVALID_TARGET', message: 'Source asset not found.' }
+    }
+    if (!isAssetCompatibleWithTrack(asset.mediaType, targetTrack.type)) {
+      return {
+        ok: false,
+        code: 'INCOMPATIBLE_TRACK',
+        message: `Cannot move ${asset.mediaType} clip onto a ${targetTrack.type} track.`
+      }
+    }
+    resolved.push({
+      clip: loc.clip,
+      originTrackId: loc.track.id,
+      targetTrackId: targetTrack.id,
+      newStartUs: Math.max(0, Math.round(move.newTimelineStartUs))
+    })
+  }
+
+  const movingIds = new Set(resolved.map((r) => r.clip.id))
+  const additions = new Map<string, TimelineClip[]>()
+  for (const item of resolved) {
+    const updated: TimelineClip = {
+      ...item.clip,
+      timelineStartUs: item.newStartUs
+    }
+    const list = additions.get(item.targetTrackId) ?? []
+    list.push(updated)
+    additions.set(item.targetTrackId, list)
+  }
+
+  const nextTracks = params.tracks.map((track) => {
+    const remaining = track.clips.filter((c) => !movingIds.has(c.id))
+    const added = additions.get(track.id)
+    if (!added && remaining.length === track.clips.length) {
+      return track
+    }
+    return {
+      ...track,
+      clips: sortClips([...remaining, ...(added ?? [])])
+    }
+  })
+
+  const integrityErr = findTrackReferentialIntegrityError(nextTracks, params.assets)
+  if (integrityErr) {
+    return { ok: false, code: 'INVALID_TARGET', message: integrityErr }
+  }
+  return { ok: true, tracks: nextTracks }
+}
+
+/**
+ * Insert edit: places a new clip at `insertTimeUs` on `trackId` and ripples all clips
+ * starting at or after `insertTimeUs` forward by the inserted clip's duration.
+ * If `insertTimeUs` falls inside an existing clip, that clip is split cleanly at `insertTimeUs`.
+ */
+export function insertClipAtPosition(params: {
+  tracks: readonly Track[]
+  asset: MediaAsset
+  trackId: string
+  insertTimeUs: number
+  generateId: () => string
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  if (isTrackLocked(params.trackId, params.lockedTrackIds)) {
+    return lockedTrackError(params.tracks, params.trackId)
+  }
+  const targetTrack = params.tracks.find((t) => t.id === params.trackId)
+  if (!targetTrack) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Target track not found.' }
+  }
+  if (!isAssetCompatibleWithTrack(params.asset.mediaType, targetTrack.type)) {
+    return {
+      ok: false,
+      code: 'INCOMPATIBLE_TRACK',
+      message: `Cannot insert ${params.asset.mediaType} media on a ${targetTrack.type} track.`
+    }
+  }
+  const durationUs =
+    params.asset.mediaType === 'image'
+      ? DEFAULT_IMAGE_DURATION_US
+      : Math.max(0, Math.round(params.asset.durationUs))
+  if (durationUs <= 0) {
+    return {
+      ok: false,
+      code: 'INVALID_RANGE',
+      message: 'Cannot insert an asset with zero duration.'
+    }
+  }
+
+  const insertUs = Math.max(0, Math.round(params.insertTimeUs))
+  const insertedClip: TimelineClip = {
+    id: params.generateId(),
+    assetId: params.asset.id,
+    timelineStartUs: insertUs,
+    sourceStartUs: 0,
+    sourceEndUs: durationUs,
+    playbackRate: 1
+  }
+
+  const nextClips: TimelineClip[] = []
+  for (const clip of targetTrack.clips) {
+    const endUs = getClipTimelineEndUs(clip)
+    if (endUs <= insertUs) {
+      nextClips.push(clip)
+    } else if (clip.timelineStartUs >= insertUs) {
+      nextClips.push({ ...clip, timelineStartUs: clip.timelineStartUs + durationUs })
+    } else {
+      // Insert point splits this clip cleanly so nothing is lost.
+      const rate = clip.playbackRate > 0 ? clip.playbackRate : 1
+      const splitSourceUs = Math.round(clip.sourceStartUs + (insertUs - clip.timelineStartUs) * rate)
+      if (splitSourceUs > clip.sourceStartUs && splitSourceUs < clip.sourceEndUs) {
+        const left: TimelineClip = { ...clip, sourceEndUs: splitSourceUs }
+        const right: TimelineClip = {
+          id: params.generateId(),
+          assetId: clip.assetId,
+          timelineStartUs: insertUs + durationUs,
+          sourceStartUs: splitSourceUs,
+          sourceEndUs: clip.sourceEndUs,
+          playbackRate: clip.playbackRate
+        }
+        nextClips.push(left, right)
+      } else {
+        nextClips.push({ ...clip, timelineStartUs: clip.timelineStartUs + durationUs })
+      }
+    }
+  }
+  nextClips.push(insertedClip)
+
+  return {
+    ok: true,
+    createdClipId: insertedClip.id,
+    createdClipIds: [insertedClip.id],
+    tracks: params.tracks.map((track) =>
+      track.id === targetTrack.id ? { ...track, clips: sortClips(nextClips) } : track
+    )
+  }
+}
+
+/**
+ * Overwrite edit: places a new clip at `[targetTimeUs, targetTimeUs + durationUs)` on `trackId`
+ * and deterministically trims, splits, or removes any overlapping portion of existing clips.
+ */
+export function overwriteClipAtPosition(params: {
+  tracks: readonly Track[]
+  asset: MediaAsset
+  trackId: string
+  targetTimeUs: number
+  generateId: () => string
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  if (isTrackLocked(params.trackId, params.lockedTrackIds)) {
+    return lockedTrackError(params.tracks, params.trackId)
+  }
+  const targetTrack = params.tracks.find((t) => t.id === params.trackId)
+  if (!targetTrack) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Target track not found.' }
+  }
+  if (!isAssetCompatibleWithTrack(params.asset.mediaType, targetTrack.type)) {
+    return {
+      ok: false,
+      code: 'INCOMPATIBLE_TRACK',
+      message: `Cannot overwrite with ${params.asset.mediaType} media on a ${targetTrack.type} track.`
+    }
+  }
+  const durationUs =
+    params.asset.mediaType === 'image'
+      ? DEFAULT_IMAGE_DURATION_US
+      : Math.max(0, Math.round(params.asset.durationUs))
+  if (durationUs <= 0) {
+    return {
+      ok: false,
+      code: 'INVALID_RANGE',
+      message: 'Cannot place an asset with zero duration.'
+    }
+  }
+
+  const ovStart = Math.max(0, Math.round(params.targetTimeUs))
+  const ovEnd = ovStart + durationUs
+  const newClip: TimelineClip = {
+    id: params.generateId(),
+    assetId: params.asset.id,
+    timelineStartUs: ovStart,
+    sourceStartUs: 0,
+    sourceEndUs: durationUs,
+    playbackRate: 1
+  }
+
+  const nextClips: TimelineClip[] = []
+  for (const clip of targetTrack.clips) {
+    const clipStart = clip.timelineStartUs
+    const clipEnd = getClipTimelineEndUs(clip)
+    const rate = clip.playbackRate > 0 ? clip.playbackRate : 1
+
+    // Disjoint — keep untouched
+    if (clipEnd <= ovStart || clipStart >= ovEnd) {
+      nextClips.push(clip)
+      continue
+    }
+    // Completely covered — remove
+    if (clipStart >= ovStart && clipEnd <= ovEnd) {
+      continue
+    }
+    // Keep left remnant if any
+    if (clipStart < ovStart) {
+      const leftSourceEnd = Math.round(clip.sourceStartUs + (ovStart - clipStart) * rate)
+      if (leftSourceEnd > clip.sourceStartUs) {
+        nextClips.push({ ...clip, sourceEndUs: leftSourceEnd })
+      }
+    }
+    // Keep right remnant if any
+    if (clipEnd > ovEnd) {
+      const rightSourceStart = Math.round(clip.sourceStartUs + (ovEnd - clipStart) * rate)
+      if (clip.sourceEndUs > rightSourceStart) {
+        const rightId = clipStart < ovStart ? params.generateId() : clip.id
+        nextClips.push({
+          id: rightId,
+          assetId: clip.assetId,
+          timelineStartUs: ovEnd,
+          sourceStartUs: rightSourceStart,
+          sourceEndUs: clip.sourceEndUs,
+          playbackRate: clip.playbackRate
+        })
+      }
+    }
+  }
+  nextClips.push(newClip)
+
+  return {
+    ok: true,
+    createdClipId: newClip.id,
+    createdClipIds: [newClip.id],
+    tracks: params.tracks.map((track) =>
+      track.id === targetTrack.id ? { ...track, clips: sortClips(nextClips) } : track
+    )
+  }
+}
+
+/**
+ * Lift delete: removes selected clips while leaving their timeline gap intact.
+ * Enforces track lock rules atomically.
+ */
+export function liftDeleteClips(params: {
+  tracks: readonly Track[]
+  clipIds: readonly string[]
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  if (params.clipIds.length === 0) {
+    return { ok: true, tracks: [...params.tracks] }
+  }
+  for (const clipId of params.clipIds) {
+    const loc = findClipLocation(params.tracks, clipId)
+    if (loc && isTrackLocked(loc.track.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, loc.track.id)
+    }
+  }
+  return {
+    ok: true,
+    tracks: deleteClips(params.tracks, params.clipIds)
+  }
+}
+
+/**
+ * Ripple delete: removes selected clips and shifts subsequent clips on each affected track
+ * leftward by the exact merged duration of removed intervals ahead of them (zero double-shift).
+ */
+export function rippleDeleteClips(params: {
+  tracks: readonly Track[]
+  clipIds: readonly string[]
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  const removeSet = new Set(params.clipIds)
+  if (removeSet.size === 0) {
+    return { ok: true, tracks: [...params.tracks] }
+  }
+
+  for (const clipId of removeSet) {
+    const loc = findClipLocation(params.tracks, clipId)
+    if (loc && isTrackLocked(loc.track.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, loc.track.id)
+    }
+  }
+
+  const nextTracks = params.tracks.map((track) => {
+    const removed = track.clips.filter((c) => removeSet.has(c.id))
+    if (removed.length === 0) return track
+
+    // Merge removed timeline ranges [start, end) so overlapping removed clips never double-shift.
+    const rawRanges = removed
+      .map((c) => ({ start: c.timelineStartUs, end: getClipTimelineEndUs(c) }))
+      .sort((a, b) => a.start - b.start || a.end - b.end)
+    const merged: Array<{ start: number; end: number }> = []
+    for (const r of rawRanges) {
+      const prev = merged[merged.length - 1]
+      if (!prev || r.start > prev.end) {
+        merged.push({ ...r })
+      } else if (r.end > prev.end) {
+        prev.end = r.end
+      }
+    }
+
+    const kept = track.clips
+      .filter((c) => !removeSet.has(c.id))
+      .map((clip) => {
+        let shiftUs = 0
+        for (const hole of merged) {
+          if (hole.end <= clip.timelineStartUs) {
+            shiftUs += hole.end - hole.start
+          } else if (hole.start < clip.timelineStartUs) {
+            shiftUs += clip.timelineStartUs - hole.start
+          }
+        }
+        if (shiftUs <= 0) return clip
+        return {
+          ...clip,
+          timelineStartUs: Math.max(0, clip.timelineStartUs - shiftUs)
+        }
+      })
+
+    return {
+      ...track,
+      clips: sortClips(kept)
+    }
+  })
+
+  return { ok: true, tracks: nextTracks }
+}
+
+/**
+ * Duplicates selected clips cleanly immediately after each track's selected span.
+ */
+export function duplicateClips(params: {
+  tracks: readonly Track[]
+  clipIds: readonly string[]
+  generateId: () => string
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  const targetSet = new Set(params.clipIds)
+  if (targetSet.size === 0) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Select at least one clip to duplicate.' }
+  }
+
+  for (const clipId of targetSet) {
+    const loc = findClipLocation(params.tracks, clipId)
+    if (loc && isTrackLocked(loc.track.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, loc.track.id)
+    }
+  }
+
+  const createdClipIds: string[] = []
+  const nextTracks = params.tracks.map((track) => {
+    const selected = track.clips.filter((c) => targetSet.has(c.id))
+    if (selected.length === 0) return track
+
+    const minStart = Math.min(...selected.map((c) => c.timelineStartUs))
+    const maxEnd = Math.max(...selected.map((c) => getClipTimelineEndUs(c)))
+    const spanUs = Math.max(1, maxEnd - minStart)
+    const copies: TimelineClip[] = selected.map((c) => {
+      const id = params.generateId()
+      createdClipIds.push(id)
+      return {
+        ...c,
+        id,
+        timelineStartUs: c.timelineStartUs + spanUs
+      }
+    })
+    return {
+      ...track,
+      clips: sortClips([...track.clips, ...copies])
+    }
+  })
+
+  if (createdClipIds.length === 0) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Selected clips were not found.' }
+  }
+  return {
+    ok: true,
+    createdClipIds,
+    createdClipId: createdClipIds[0],
+    tracks: nextTracks
+  }
+}
+
+/**
+ * Pastes copied/cut clipboard clips starting at `targetTimeUs`, preserving exact relative offsets,
+ * source in/out ranges, playback rates, and track-type compatibility.
+ */
+export function pasteClipsAtTime(params: {
+  tracks: readonly Track[]
+  assets: readonly MediaAsset[]
+  entries: readonly ClipboardClipEntry[]
+  targetTimeUs: number
+  preferredTrackId?: string | null
+  generateId: () => string
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  if (params.entries.length === 0) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Clipboard is empty.' }
+  }
+
+  const assetIds = new Set(params.assets.map((a) => a.id))
+  const trackMap = new Map(params.tracks.map((t) => [t.id, t]))
+  const baseStartUs = Math.max(0, Math.round(params.targetTimeUs))
+  const additions = new Map<string, TimelineClip[]>()
+  const createdClipIds: string[] = []
+
+  const preferredTrack = params.preferredTrackId ? trackMap.get(params.preferredTrackId) : undefined
+
+  for (const entry of params.entries) {
+    if (!assetIds.has(entry.clip.assetId)) {
+      return {
+        ok: false,
+        code: 'INVALID_TARGET',
+        message: 'A copied clip references a media asset that is no longer in the project.'
+      }
+    }
+    const origTrack = trackMap.get(entry.sourceTrackId)
+    let destTrack: Track | undefined
+    if (preferredTrack && preferredTrack.type === entry.trackType && params.entries.every((e) => e.trackType === entry.trackType)) {
+      destTrack = preferredTrack
+    } else if (origTrack && origTrack.type === entry.trackType) {
+      destTrack = origTrack
+    } else {
+      destTrack = params.tracks.find((t) => t.type === entry.trackType)
+    }
+
+    if (!destTrack) {
+      return {
+        ok: false,
+        code: 'INCOMPATIBLE_TRACK',
+        message: `No compatible ${entry.trackType} track is available to paste.`
+      }
+    }
+    if (isTrackLocked(destTrack.id, params.lockedTrackIds)) {
+      return lockedTrackError(params.tracks, destTrack.id)
+    }
+
+    const id = params.generateId()
+    createdClipIds.push(id)
+    const list = additions.get(destTrack.id) ?? []
+    list.push({
+      ...entry.clip,
+      id,
+      timelineStartUs: baseStartUs + Math.max(0, Math.round(entry.relativeStartUs))
+    })
+    additions.set(destTrack.id, list)
+  }
+
+  const nextTracks = params.tracks.map((track) => {
+    const added = additions.get(track.id)
+    if (!added) return track
+    return {
+      ...track,
+      clips: sortClips([...track.clips, ...added])
+    }
+  })
+
+  return {
+    ok: true,
+    createdClipIds,
+    createdClipId: createdClipIds[0],
+    tracks: nextTracks
+  }
+}
+
+/**
+ * Swaps a clip cleanly with its immediate adjacent neighbor on the same track.
+ * Preserves exact source in/out, playbackRate, assetId, and stable clip IDs (including AI clip IDs).
+ */
+export function swapAdjacentClip(params: {
+  tracks: readonly Track[]
+  clipId: string
+  direction: 'left' | 'right'
+  lockedTrackIds?: readonly string[]
+}): TimelineOpResult {
+  const loc = findClipLocation(params.tracks, params.clipId)
+  if (!loc) {
+    return { ok: false, code: 'INVALID_TARGET', message: 'Clip not found.' }
+  }
+  if (isTrackLocked(loc.track.id, params.lockedTrackIds)) {
+    return lockedTrackError(params.tracks, loc.track.id)
+  }
+
+  const sorted = sortClips(loc.track.clips)
+  const idx = sorted.findIndex((c) => c.id === params.clipId)
+  const neighborIdx = params.direction === 'left' ? idx - 1 : idx + 1
+  if (idx < 0 || neighborIdx < 0 || neighborIdx >= sorted.length) {
+    return {
+      ok: false,
+      code: 'INVALID_TARGET',
+      message: `No adjacent clip to the ${params.direction} to swap with.`
+    }
+  }
+
+  const a = params.direction === 'left' ? sorted[neighborIdx]! : sorted[idx]!
+  const b = params.direction === 'left' ? sorted[idx]! : sorted[neighborIdx]!
+  const gapUs = Math.max(0, b.timelineStartUs - getClipTimelineEndUs(a))
+  const slotStartUs = a.timelineStartUs
+  const bDurUs = getClipTimelineDurationUs(b)
+
+  const newB: TimelineClip = { ...b, timelineStartUs: slotStartUs }
+  const newA: TimelineClip = { ...a, timelineStartUs: slotStartUs + bDurUs + gapUs }
+
+  return {
+    ok: true,
+    tracks: params.tracks.map((track) => {
+      if (track.id !== loc.track.id) return track
+      const replaced = track.clips.map((c) => {
+        if (c.id === a.id) return newA
+        if (c.id === b.id) return newB
+        return c
+      })
+      return { ...track, clips: sortClips(replaced) }
+    })
+  }
 }

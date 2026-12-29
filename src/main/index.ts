@@ -7,6 +7,7 @@ import { buildContentSecurityPolicy } from './services/security'
 import { RecentProjectsStore } from './services/recentProjectsStore'
 import { ProjectService } from './services/projectService'
 import { ThumbnailService } from './services/thumbnailService'
+import { EditingToolsStore } from './services/editingToolsStore'
 import { ExportService } from './services/exportService'
 import { AnalysisCache } from './services/analysisCache'
 import { AnalysisJobQueue } from './services/analysisJobQueue'
@@ -179,12 +180,16 @@ if (!gotSingleInstanceLock) {
       editPlanStore: aiEditPlanStore,
       analysisJobQueue
     })
+    const editingToolsStore = new EditingToolsStore(
+      path.join(app.getPath('userData'), 'editing-tools.json')
+    )
 
     registerIpcHandlers({
       projectService,
       thumbnailService,
       mediaStreamRegistry,
       exportService,
+      editingToolsStore,
       workerService,
       analysisCache,
       analysisJobQueue,

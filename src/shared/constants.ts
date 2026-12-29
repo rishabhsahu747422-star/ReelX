@@ -2,10 +2,10 @@ export const APP_INFO = {
   name: 'ReelX',
   subtitle: 'Desktop Video Editor',
   version: '0.1.0',
-  phase: 'Phase 2',
-  currentMilestone: 'M13',
-  currentMilestoneTitle: 'Media Intelligence Integration',
-  nextMilestone: 'Phase 3 — AI Editing (not started)',
+  phase: 'Phase 3',
+  currentMilestone: 'M18.1',
+  currentMilestoneTitle: 'Editing Tools & AI Auto Edit',
+  nextMilestone: 'M19 — Advanced Effects, Framing & Transitions',
   srsVersion: '1.0'
 } as const
 
@@ -22,12 +22,12 @@ export const MILESTONE_STATUS: readonly {
   readonly label: string
   readonly status: MilestoneState
 }[] = [
-  { id: 'M1', label: 'Desktop shell', status: 'done' },
-  { id: 'M2', label: 'Home & projects', status: 'done' },
-  { id: 'M3', label: 'Media bin & FFprobe', status: 'done' },
-  { id: 'M4', label: 'Source preview', status: 'done' },
-  { id: 'M5', label: 'Timeline core', status: 'done' },
-  { id: 'M6', label: 'Timeline playback', status: 'done' },
-  { id: 'M7', label: 'FFmpeg export', status: 'done' },
-  { id: 'M8', label: 'Stabilization & QA', status: 'done' }
+  { id: 'M1–M8', label: 'Core editor & export', status: 'done' },
+  { id: 'M9–M13', label: 'Media intelligence', status: 'done' },
+  { id: 'M14', label: 'AI providers', status: 'done' },
+  { id: 'M15', label: 'AI edit plans', status: 'done' },
+  { id: 'M16', label: 'AI auto edit', status: 'done' },
+  { id: 'M17', label: 'Pro timeline', status: 'done' },
+  { id: 'M18', label: 'Editing tools', status: 'done' },
+  { id: 'M18.1', label: 'Stabilization', status: 'active' }
 ]

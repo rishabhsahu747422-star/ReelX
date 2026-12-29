@@ -1,6 +1,29 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, Link2, Scissors, Trash2, AlertTriangle } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Link2,
+  Plus,
+  RotateCcw,
+  Scissors,
+  Sliders,
+  Trash2,
+  Volume2
+} from 'lucide-react'
 import type { MediaAsset, TimelineClip, Track } from '@shared/project'
+import {
+  formatGainAsDb,
+  getEditingToolDescriptor,
+  listEditingToolsForMediaType,
+  type ClipEffectInstance,
+  type EditingToolParamSpec
+} from '@shared/editingTools'
 import { getMediaFileName } from '@shared/media'
 import {
   MAX_PLAYBACK_RATE,
@@ -9,6 +32,8 @@ import {
   getClipTimelineDurationUs,
   isAssetCompatibleWithTrack
 } from '@shared/timeline'
+import { editingToolsActions } from '../../lib/editingToolsActions'
+import { useProjectStore } from '../../store/projectStore'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
@@ -32,6 +57,190 @@ function usToSecondsInput(us: number): string {
   return (us / 1_000_000).toFixed(3)
 }
 
+function formatParamValue(spec: EditingToolParamSpec, value: number): string {
+  if (spec.key === 'gainLinear') {
+    return `${value.toFixed(2)}× (${formatGainAsDb(value)})`
+  }
+  if (spec.unit === 'seconds') {
+    return `${(value / 1_000_000).toFixed(2)}s`
+  }
+  return value.toFixed(2)
+}
+
+function EffectCard({
+  clipId,
+  effect,
+  index,
+  total,
+  timelineDurationUs
+}: {
+  clipId: string
+  effect: ClipEffectInstance
+  index: number
+  total: number
+  timelineDurationUs: number
+}) {
+  const descriptor = getEditingToolDescriptor(effect.toolId)
+  if (!descriptor) return null
+  const isBoostedGain =
+    effect.toolId === 'audio.gain' && (effect.params['gainLinear'] ?? 1) > 1.0001
+
+  return (
+    <div
+      className={`rounded-lg border p-2.5 transition-colors ${
+        effect.enabled
+          ? 'border-white/[0.09] bg-[#141821]'
+          : 'border-dashed border-white/[0.08] bg-[#0d1016] opacity-65'
+      }`}
+    >
+      <div className="mb-2 flex items-center justify-between gap-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={`truncate text-[11px] font-medium ${
+              effect.enabled ? 'text-[#f1f4f9]' : 'text-[#8d98ab] line-through'
+            }`}
+          >
+            {descriptor.label}
+          </span>
+          <span
+            className={`rounded px-1 py-0.5 text-[9px] font-semibold leading-none ${
+              effect.enabled
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : 'bg-white/[0.06] text-[#8d98ab]'
+            }`}
+          >
+            {effect.enabled ? 'On' : 'Off'}
+          </span>
+          {descriptor.previewSupport === 'approximate' && (
+            <span
+              title={descriptor.previewSupportNote}
+              className="cursor-help rounded bg-amber-500/12 px-1 py-0.5 text-[9px] font-medium leading-none text-amber-300/90"
+            >
+              Approx
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => editingToolsActions.toggleClipEffectEnabled(clipId, effect.id)}
+            title={effect.enabled ? 'Bypass effect' : 'Enable effect'}
+            aria-label={effect.enabled ? `Bypass ${descriptor.label}` : `Enable ${descriptor.label}`}
+            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white"
+          >
+            {effect.enabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => editingToolsActions.reorderClipEffects(clipId, index, index - 1)}
+            title="Move up"
+            aria-label={`Move ${descriptor.label} up`}
+            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+          >
+            <ArrowUp className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            disabled={index === total - 1}
+            onClick={() => editingToolsActions.reorderClipEffects(clipId, index, index + 1)}
+            title="Move down"
+            aria-label={`Move ${descriptor.label} down`}
+            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+          >
+            <ArrowDown className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editingToolsActions.resetClipEffect(clipId, effect.id)}
+            title="Reset parameters"
+            aria-label={`Reset ${descriptor.label}`}
+            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editingToolsActions.removeEffectFromClip(clipId, effect.id)}
+            title="Remove effect"
+            aria-label={`Remove ${descriptor.label}`}
+            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-red-500/18 hover:text-red-300"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        {descriptor.paramSpecs.map((spec) => {
+          const currentVal = effect.params[spec.key] ?? spec.defaultValue
+          const sliderMax =
+            spec.unit === 'seconds'
+              ? Math.max(1_000_000, Math.min(spec.max, timelineDurationUs))
+              : spec.max
+          const clampedVal = Math.max(spec.min, Math.min(sliderMax, currentVal))
+          const pct = sliderMax > spec.min ? ((clampedVal - spec.min) / (sliderMax - spec.min)) * 100 : 0
+          const trackColor = effect.toolId.startsWith('audio.') ? '#34d399' : '#5b7fff'
+          return (
+            <label key={spec.key} className="block space-y-1 text-[10.5px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#98a3b5]">{spec.label}</span>
+                <span className="font-mono tabular-nums text-[#e8ecf4]">
+                  {formatParamValue(spec, currentVal)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={spec.min}
+                max={sliderMax}
+                step={spec.step}
+                value={clampedVal}
+                style={{
+                  background: `linear-gradient(to right, ${trackColor} ${pct}%, rgba(255,255,255,0.12) ${pct}%)`
+                }}
+                onPointerDown={() => editingToolsActions.beginEffectSliderGesture()}
+                onPointerUp={() => editingToolsActions.commitEffectSliderGesture()}
+                onPointerCancel={() => editingToolsActions.commitEffectSliderGesture()}
+                onFocus={() => editingToolsActions.beginEffectSliderGesture()}
+                onBlur={() => editingToolsActions.commitEffectSliderGesture()}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'ArrowLeft' ||
+                    event.key === 'ArrowRight' ||
+                    event.key === 'ArrowUp' ||
+                    event.key === 'ArrowDown' ||
+                    event.key === 'Home' ||
+                    event.key === 'End' ||
+                    event.key === 'PageUp' ||
+                    event.key === 'PageDown'
+                  ) {
+                    editingToolsActions.beginEffectSliderGesture()
+                  }
+                }}
+                onKeyUp={() => editingToolsActions.commitEffectSliderGesture()}
+                onChange={(event) => {
+                  const raw = Number(event.target.value)
+                  const nextVal = spec.unit === 'seconds' ? Math.round(raw) : raw
+                  editingToolsActions.previewClipEffectParams(clipId, effect.id, {
+                    [spec.key]: nextVal
+                  })
+                }}
+                className="w-full cursor-pointer"
+              />
+            </label>
+          )
+        })}
+        {isBoostedGain && (
+          <p className="text-[9.5px] text-amber-300/85">
+            Preview clamps at 1.0× (0 dB); full boost exports accurately.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ClipInspectorPanel({
   clip,
   track,
@@ -50,12 +259,51 @@ export function ClipInspectorPanel({
   const [sourceEndSec, setSourceEndSec] = useState(usToSecondsInput(clip.sourceEndUs))
   const [rateInput, setRateInput] = useState(String(clip.playbackRate))
 
+  const [effectsOpen, setEffectsOpen] = useState(true)
+  const [audioOpen, setAudioOpen] = useState(true)
+  const [propsOpen, setPropsOpen] = useState(true)
+
+  const clipEffects = useProjectStore((state) => state.clipEffects[clip.id]) ?? []
+  const availableTools = useMemo(
+    () => (asset ? listEditingToolsForMediaType(asset.mediaType) : []),
+    [asset]
+  )
+  const visualTools = useMemo(
+    () => availableTools.filter((t) => t.category === 'color' || t.category === 'transform'),
+    [availableTools]
+  )
+  const audioTools = useMemo(
+    () => availableTools.filter((t) => t.category === 'audio'),
+    [availableTools]
+  )
+
+  const visualEffects = useMemo(
+    () =>
+      clipEffects
+        .map((fx, index) => ({ fx, index }))
+        .filter(({ fx }) => fx.toolId === 'color.basic' || fx.toolId === 'transform.opacity'),
+    [clipEffects]
+  )
+  const audioEffects = useMemo(
+    () =>
+      clipEffects
+        .map((fx, index) => ({ fx, index }))
+        .filter(({ fx }) => fx.toolId === 'audio.gain' || fx.toolId === 'audio.fade'),
+    [clipEffects]
+  )
+
   useEffect(() => {
     setTimelineStartSec(usToSecondsInput(clip.timelineStartUs))
     setSourceStartSec(usToSecondsInput(clip.sourceStartUs))
     setSourceEndSec(usToSecondsInput(clip.sourceEndUs))
     setRateInput(String(clip.playbackRate))
   }, [clip.id, clip.timelineStartUs, clip.sourceStartUs, clip.sourceEndUs, clip.playbackRate])
+
+  useEffect(() => {
+    return () => {
+      editingToolsActions.commitEffectSliderGesture()
+    }
+  }, [clip.id])
 
   const compatibleTracks = asset
     ? tracks.filter((candidate) => isAssetCompatibleWithTrack(asset.mediaType, candidate.type))
@@ -78,203 +326,317 @@ export function ClipInspectorPanel({
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onClearSelection}
-          className="inline-flex items-center gap-1 text-[11px] text-[#8c96a7] hover:text-[#eef1f6]"
-        >
-          <ArrowLeft className="h-3 w-3" />
-          Project settings
-        </button>
-        <Badge tone="accent" className="px-1.5 py-0 text-[10px] capitalize">
-          {asset?.mediaType ?? 'Clip'}
-        </Badge>
-      </div>
-
-      <div className="space-y-1.5 border-b border-white/[0.06] pb-3">
-        <h3 className="break-words text-[13.5px] font-semibold text-[#f4f6fa]">{fileName}</h3>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone="neutral" className="px-1.5 py-0 text-[10px]">
-            {track.name}
-          </Badge>
-          {isMissing && (
-            <Badge tone="warning" className="px-1.5 py-0 text-[10px]">
-              <AlertTriangle className="h-3 w-3" />
-              Missing source
-            </Badge>
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {/* Track Selector */}
-        <label className="block space-y-1 text-[11px] text-[#7c8698]">
-          <span>Track</span>
-          <select
-            value={track.id}
-            onChange={(event) => onMoveToTrack(event.target.value)}
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+      {/* Header */}
+      <div className="space-y-2 border-b border-white/[0.06] pb-3">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClearSelection}
+            className="inline-flex items-center gap-1 text-[11px] text-[#8d98ab] hover:text-[#f1f4f9]"
           >
-            {compatibleTracks.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} ({item.type})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {/* Timeline Start */}
-        <label className="block space-y-1 text-[11px] text-[#7c8698]">
-          <span>Timeline Start (seconds)</span>
-          <input
-            type="number"
-            min={0}
-            step={0.05}
-            value={timelineStartSec}
-            onChange={(event) => setTimelineStartSec(event.target.value)}
-            onBlur={() =>
-              commitNumber(
-                timelineStartSec,
-                (sec) => onUpdateClip({ timelineStartUs: Math.max(0, Math.round(sec * 1_000_000)) }),
-                usToSecondsInput(clip.timelineStartUs),
-                setTimelineStartSec
-              )
-            }
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-          />
-        </label>
-
-        {/* Source In / Out */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="space-y-1 text-[11px] text-[#7c8698]">
-            <span>Source In (s)</span>
-            <input
-              type="number"
-              min={0}
-              step={0.05}
-              value={sourceStartSec}
-              onChange={(event) => setSourceStartSec(event.target.value)}
-              onBlur={() =>
-                commitNumber(
-                  sourceStartSec,
-                  (sec) => onUpdateClip({ sourceStartUs: Math.max(0, Math.round(sec * 1_000_000)) }),
-                  usToSecondsInput(clip.sourceStartUs),
-                  setSourceStartSec
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-            />
-          </label>
-
-          <label className="space-y-1 text-[11px] text-[#7c8698]">
-            <span>Source Out (s)</span>
-            <input
-              type="number"
-              min={0.01}
-              step={0.05}
-              value={sourceEndSec}
-              onChange={(event) => setSourceEndSec(event.target.value)}
-              onBlur={() =>
-                commitNumber(
-                  sourceEndSec,
-                  (sec) => onUpdateClip({ sourceEndUs: Math.max(1, Math.round(sec * 1_000_000)) }),
-                  usToSecondsInput(clip.sourceEndUs),
-                  setSourceEndSec
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-            />
-          </label>
+            <ArrowLeft className="h-3 w-3" />
+            Project
+          </button>
+          <div className="flex items-center gap-1">
+            <Badge tone="neutral">{track.name}</Badge>
+            <Badge tone="accent" className="capitalize">
+              {asset?.mediaType ?? 'Clip'}
+            </Badge>
+          </div>
         </div>
 
-        {/* Playback Rate */}
-        <label className="block space-y-1 text-[11px] text-[#7c8698]">
-          <span>Playback Rate ({MIN_PLAYBACK_RATE}×–{MAX_PLAYBACK_RATE}×)</span>
-          <input
-            type="number"
-            min={MIN_PLAYBACK_RATE}
-            max={MAX_PLAYBACK_RATE}
-            step={0.25}
-            value={rateInput}
-            onChange={(event) => setRateInput(event.target.value)}
-            onBlur={() =>
-              commitNumber(
-                rateInput,
-                (rate) =>
-                  onUpdateClip({
-                    playbackRate: Math.max(MIN_PLAYBACK_RATE, Math.min(MAX_PLAYBACK_RATE, rate))
-                  }),
-                String(clip.playbackRate),
-                setRateInput
-              )
-            }
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#0b0d11] px-2 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
-          />
-        </label>
-      </div>
+        <h3 className="truncate text-[13px] font-semibold text-[#f1f4f9]" title={fileName}>
+          {fileName}
+        </h3>
 
-      {/* Read-only Timing Summary */}
-      <dl className="divide-y divide-white/[0.05] border-t border-white/[0.06] pt-2 text-[11px]">
-        <div className="flex justify-between py-1.5">
-          <dt className="text-[#768092]">Duration</dt>
-          <dd className="font-mono text-[#dce2ec]">{formatTimelineTimecode(timelineDurationUs)}</dd>
+        <div className="flex items-center gap-1.5">
+          <Button variant="secondary" size="xs" onClick={onSplit} className="flex-1" title="Split clip at playhead">
+            <Scissors className="h-3 w-3" />
+            Split
+          </Button>
+          <Button
+            variant="danger"
+            size="xs"
+            onClick={onDelete}
+            title="Delete selected clip (Delete)"
+            className="flex-1"
+          >
+            <Trash2 className="h-3 w-3" />
+            Delete
+          </Button>
         </div>
-        <div className="flex justify-between py-1.5">
-          <dt className="text-[#768092]">Source Duration</dt>
-          <dd className="font-mono text-[#dce2ec]">
-            {formatTimelineTimecode(clip.sourceEndUs - clip.sourceStartUs)}
-          </dd>
-        </div>
-        <div className="flex justify-between py-1.5">
-          <dt className="text-[#768092]">Clip ID</dt>
-          <dd className="truncate font-mono text-[#8c96a7]" title={clip.id}>
-            {clip.id}
-          </dd>
-        </div>
-      </dl>
 
-      <div className="mt-auto space-y-2 border-t border-white/[0.06] pt-3">
         {isMissing && asset && onRelinkAsset && (
           <Button
             variant="primary"
-            size="sm"
+            size="xs"
             onClick={() => onRelinkAsset(asset)}
             className="w-full"
           >
-            <Link2 className="h-3.5 w-3.5" />
-            Relink Missing Media…
+            <Link2 className="h-3 w-3" />
+            Relink Missing Media
           </Button>
         )}
-        <Button variant="secondary" size="sm" onClick={onSplit} className="w-full">
-          <Scissors className="h-3.5 w-3.5" />
-          Split at Playhead
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onDelete}
-          className="w-full text-red-300 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-200"
+        {isMissing && (
+          <div className="flex items-center gap-1.5 text-[10.5px] text-amber-300">
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            <span>Source file unavailable on disk</span>
+          </div>
+        )}
+      </div>
+
+      {/* Section 1: Transform, Color & Effects (Visual clips) */}
+      {visualTools.length > 0 && (
+        <div className="space-y-2 border-b border-white/[0.06] pb-3">
+          <button
+            type="button"
+            onClick={() => setEffectsOpen((o) => !o)}
+            aria-expanded={effectsOpen}
+            className="flex w-full items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9] hover:text-white"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {effectsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <Sliders className="h-3 w-3 text-[#8aa4ff]" />
+              Transform &amp; Effects
+            </span>
+            <Badge tone={visualEffects.length > 0 ? 'violet' : 'neutral'}>
+              {visualEffects.length}
+            </Badge>
+          </button>
+
+          {effectsOpen && (
+            <div className="space-y-2 pt-0.5">
+              <div className="flex flex-wrap gap-1">
+                {visualTools.map((tool) => (
+                  <button
+                    key={tool.toolId}
+                    type="button"
+                    onClick={() => editingToolsActions.addEffectToClip(clip.id, tool.toolId)}
+                    title={tool.description}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#141821] px-2 py-1 text-[10.5px] font-medium text-[#dce3ef] transition-colors hover:border-[#5b7fff]/50 hover:bg-[#1d2434]"
+                  >
+                    <Plus className="h-3 w-3 text-[#8aa4ff]" />
+                    {tool.label}
+                  </button>
+                ))}
+              </div>
+
+              {visualEffects.length === 0 ? (
+                <p className="text-[10.5px] text-[#646f82]">Click a tool above to add it.</p>
+              ) : (
+                <div className="space-y-2">
+                  {visualEffects.map(({ fx, index }) => (
+                    <EffectCard
+                      key={fx.id}
+                      clipId={clip.id}
+                      effect={fx}
+                      index={index}
+                      total={clipEffects.length}
+                      timelineDurationUs={timelineDurationUs}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Section 2: Audio Controls (Audio & Video clips) */}
+      {audioTools.length > 0 && (
+        <div className="space-y-2 border-b border-white/[0.06] pb-3">
+          <button
+            type="button"
+            onClick={() => setAudioOpen((o) => !o)}
+            aria-expanded={audioOpen}
+            className="flex w-full items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9] hover:text-white"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {audioOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <Volume2 className="h-3 w-3 text-emerald-400" />
+              Audio
+            </span>
+            <Badge tone={audioEffects.length > 0 ? 'success' : 'neutral'}>
+              {audioEffects.length}
+            </Badge>
+          </button>
+
+          {audioOpen && (
+            <div className="space-y-2 pt-0.5">
+              <div className="flex flex-wrap gap-1">
+                {audioTools.map((tool) => (
+                  <button
+                    key={tool.toolId}
+                    type="button"
+                    onClick={() => editingToolsActions.addEffectToClip(clip.id, tool.toolId)}
+                    title={tool.description}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#141821] px-2 py-1 text-[10.5px] font-medium text-[#dce3ef] transition-colors hover:border-emerald-400/50 hover:bg-[#192324]"
+                  >
+                    <Plus className="h-3 w-3 text-emerald-400" />
+                    {tool.label}
+                  </button>
+                ))}
+              </div>
+
+              {audioEffects.length === 0 ? (
+                <p className="text-[10.5px] text-[#646f82]">Add Gain or Fade for audio adjustments.</p>
+              ) : (
+                <div className="space-y-2">
+                  {audioEffects.map(({ fx, index }) => (
+                    <EffectCard
+                      key={fx.id}
+                      clipId={clip.id}
+                      effect={fx}
+                      index={index}
+                      total={clipEffects.length}
+                      timelineDurationUs={timelineDurationUs}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Section 3: Clip Properties */}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setPropsOpen((o) => !o)}
+          aria-expanded={propsOpen}
+          className="flex w-full items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9] hover:text-white"
         >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete Clip
-        </Button>
-        <p className="text-center text-[10.5px] text-[#5d6676]">
-          Non-destructive: source media is never modified.
-        </p>
+          <span className="inline-flex items-center gap-1.5">
+            {propsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            Clip Properties
+          </span>
+          <span className="font-mono text-[10px] font-normal tabular-nums text-[#7c879b]">
+            {formatTimelineTimecode(timelineDurationUs)}
+          </span>
+        </button>
+
+        {propsOpen && (
+          <div className="space-y-2.5 pt-0.5">
+            <label className="block space-y-1 text-[10.5px] text-[#8d98ab]">
+              <span>Track</span>
+              <select
+                value={track.id}
+                onChange={(event) => onMoveToTrack(event.target.value)}
+                className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+              >
+                {compatibleTracks.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.type})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                <span>Start (s)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.05}
+                  value={timelineStartSec}
+                  onChange={(event) => setTimelineStartSec(event.target.value)}
+                  onBlur={() =>
+                    commitNumber(
+                      timelineStartSec,
+                      (sec) => onUpdateClip({ timelineStartUs: Math.max(0, Math.round(sec * 1_000_000)) }),
+                      usToSecondsInput(clip.timelineStartUs),
+                      setTimelineStartSec
+                    )
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }}
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                <span>Speed ({MIN_PLAYBACK_RATE}–{MAX_PLAYBACK_RATE}×)</span>
+                <input
+                  type="number"
+                  min={MIN_PLAYBACK_RATE}
+                  max={MAX_PLAYBACK_RATE}
+                  step={0.25}
+                  value={rateInput}
+                  onChange={(event) => setRateInput(event.target.value)}
+                  onBlur={() =>
+                    commitNumber(
+                      rateInput,
+                      (rate) =>
+                        onUpdateClip({
+                          playbackRate: Math.max(MIN_PLAYBACK_RATE, Math.min(MAX_PLAYBACK_RATE, rate))
+                        }),
+                      String(clip.playbackRate),
+                      setRateInput
+                    )
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }}
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                <span>In (s)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.05}
+                  value={sourceStartSec}
+                  onChange={(event) => setSourceStartSec(event.target.value)}
+                  onBlur={() =>
+                    commitNumber(
+                      sourceStartSec,
+                      (sec) => onUpdateClip({ sourceStartUs: Math.max(0, Math.round(sec * 1_000_000)) }),
+                      usToSecondsInput(clip.sourceStartUs),
+                      setSourceStartSec
+                    )
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }}
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                <span>Out (s)</span>
+                <input
+                  type="number"
+                  min={0.01}
+                  step={0.05}
+                  value={sourceEndSec}
+                  onChange={(event) => setSourceEndSec(event.target.value)}
+                  onBlur={() =>
+                    commitNumber(
+                      sourceEndSec,
+                      (sec) => onUpdateClip({ sourceEndUs: Math.max(1, Math.round(sec * 1_000_000)) }),
+                      usToSecondsInput(clip.sourceEndUs),
+                      setSourceEndSec
+                    )
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }}
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between pt-1 text-[10px] text-[#5e687a]">
+              <span>Source: {formatTimelineTimecode(clip.sourceEndUs - clip.sourceStartUs)}</span>
+              <span className="truncate pl-2 font-mono" title={clip.id}>
+                {clip.id}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

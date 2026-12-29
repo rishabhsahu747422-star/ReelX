@@ -5,11 +5,13 @@ import {
   CheckAssetsRequestSchema,
   CreatePreviewStreamRequestSchema,
   EmptyPayloadSchema,
+  GetFrameThumbnailRequestSchema,
   GetThumbnailRequestSchema,
   ReleasePreviewStreamRequestSchema,
   RelinkMediaRequestSchema,
   type CheckAssetsResponse,
   type CreatePreviewStreamResponse,
+  type FrameThumbnailResponse,
   type MediaImportResult,
   type RelinkMediaResult,
   type ThumbnailResponse
@@ -143,6 +145,13 @@ export function registerMediaHandlers(
     schema: GetThumbnailRequestSchema,
     handler: async (_event, payload): Promise<ThumbnailResponse> =>
       thumbnailService.getThumbnail(payload)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.media.getFrameThumbnail,
+    schema: GetFrameThumbnailRequestSchema,
+    handler: async (_event, payload): Promise<FrameThumbnailResponse> =>
+      thumbnailService.getFrameThumbnail(payload)
   })
 
   registerValidatedIpcHandler({

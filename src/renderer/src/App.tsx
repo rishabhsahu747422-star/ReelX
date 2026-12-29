@@ -8,6 +8,7 @@ import { mediaActions } from './lib/mediaActions'
 import { projectActions } from './lib/projectActions'
 import { timelineActions } from './lib/timelineActions'
 import { useProjectStore } from './store/projectStore'
+import { useTimelineStore } from './store/timelineStore'
 import { AppShell } from './components/AppShell'
 import { NewProjectDialog } from './components/modals/NewProjectDialog'
 import { UnsavedChangesDialog } from './components/modals/UnsavedChangesDialog'
@@ -168,7 +169,7 @@ export function App() {
     await executeAction(action)
   }, [executeAction, pendingAction])
 
-  // Keyboard shortcuts: Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+N, Ctrl+Z, Ctrl+Y, Delete
+  // Keyboard shortcuts: Ctrl+S/O/N/Z/Y/C/X/V/D/A, Delete/Shift+Delete, S, +/-, [/]
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const editingText = isEditableElement(event.target)
@@ -192,21 +193,63 @@ export function App() {
         } else if (key === 'n') {
           event.preventDefault()
           handleRequestNewProject()
-        } else if (key === 'z' && event.shiftKey && !editingText) {
+        } else if (!editingText && key === 'z' && event.shiftKey) {
           event.preventDefault()
           timelineActions.redo()
-        } else if (key === 'z' && !editingText) {
+        } else if (!editingText && key === 'z') {
           event.preventDefault()
           timelineActions.undo()
-        } else if (key === 'y' && !editingText) {
+        } else if (!editingText && key === 'y') {
           event.preventDefault()
           timelineActions.redo()
+        } else if (!editingText && key === 'c') {
+          if (timelineActions.copySelectedClips()) {
+            event.preventDefault()
+          }
+        } else if (!editingText && key === 'x') {
+          if (timelineActions.cutSelectedClips()) {
+            event.preventDefault()
+          }
+        } else if (!editingText && key === 'v') {
+          if (timelineActions.pasteClipsAtTime()) {
+            event.preventDefault()
+          }
+        } else if (!editingText && key === 'd') {
+          event.preventDefault()
+          timelineActions.duplicateSelectedClips()
+        } else if (!editingText && key === 'a') {
+          if (useProjectStore.getState().activeProject) {
+            event.preventDefault()
+            timelineActions.selectAllClips()
+          }
         }
         return
       }
 
-      if (!editingText && (event.key === 'Delete' || event.key === 'Backspace')) {
-        if (timelineActions.deleteSelectedClips()) {
+      if (editingText || event.altKey) return
+
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        const handled = event.shiftKey
+          ? timelineActions.rippleDeleteSelectedClips()
+          : timelineActions.liftDeleteSelectedClips()
+        if (handled) event.preventDefault()
+      } else if (event.key === 's' || event.key === 'S') {
+        event.preventDefault()
+        useTimelineStore.getState().toggleSnap()
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        useTimelineStore.getState().zoomIn()
+      } else if (event.key === '-' || event.key === '_') {
+        event.preventDefault()
+        useTimelineStore.getState().zoomOut()
+      } else if (event.key === '[' || event.key === '{') {
+        const delta = event.shiftKey ? 10 : 1
+        if (timelineActions.trimSelectedClipByFrames('left', delta)) {
+          event.preventDefault()
+        }
+      } else if (event.key === ']' || event.key === '}') {
+        const delta = event.shiftKey ? -10 : -1
+        if (timelineActions.trimSelectedClipByFrames('right', delta)) {
           event.preventDefault()
         }
       }

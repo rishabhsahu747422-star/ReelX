@@ -66,6 +66,7 @@ export function registerExportHandlers(exportService: ExportService): void {
       return exportService.startExport({
         project: payload.project,
         settings: payload.settings,
+        clipEffectsByClipId: payload.clipEffectsByClipId,
         onProgress: (progress) => {
           if (!sender.isDestroyed()) {
             sender.send(IPC_CHANNELS.export.progress, progress)

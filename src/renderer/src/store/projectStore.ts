@@ -7,6 +7,8 @@ import {
   type RecentProjectEntry,
   type Track
 } from '@shared/project'
+import { ClipEffectsMapSchema, type ClipEffectsMap } from '@shared/editingTools'
+import { pruneClipEffectsMap } from '@shared/effectStack'
 import { normalizeMediaPathKey } from '@shared/media'
 import { areTracksReferentiallyValid } from '@shared/timeline'
 
@@ -17,11 +19,24 @@ export interface ProjectStoreState {
   activeProject: Project | null
   activeFilePath: string | null
   lastSavedSnapshot: string | null
+  lastSavedEffectsSnapshot: string | null
   isDirty: boolean
 
-  // Bounded timeline undo/redo history (stores validated Track[] snapshots only)
+  // Sidecar-persisted editing tool effect stacks (M18, keeps `.reelx.json` at schemaVersion: 1)
+  clipEffects: ClipEffectsMap
+
+  // Active transient slider-drag gesture snapshot for undo coalescing (M18.1)
+  activeEffectsGesture: {
+    tracks: Track[]
+    effects: ClipEffectsMap
+  } | null
+
+  // Single unified bounded undo/redo history:
+  // `undoStack[i]` and `effectUndoStack[i]` always represent the same logical snapshot (1:1 lockstep).
   undoStack: Track[][]
   redoStack: Track[][]
+  effectUndoStack: ClipEffectsMap[]
+  effectRedoStack: ClipEffectsMap[]
 
   // Recent projects state
   recentProjects: RecentProjectEntry[]
@@ -35,6 +50,8 @@ export interface ProjectStoreState {
 
   // Pure state transitions (no filesystem/IPC calls inside store)
   setLoadedProject: (project: Project, filePath: string, notice?: string | null) => void
+  setLoadedEffects: (effects: ClipEffectsMap, markClean?: boolean) => void
+  markEffectsSaved: (effects: ClipEffectsMap) => void
   markSaved: (project: Project, filePath: string, notice?: string | null) => void
   clearActiveProject: () => void
   updateProjectName: (name: string) => void
@@ -43,6 +60,15 @@ export interface ProjectStoreState {
   relinkAsset: (updatedAsset: MediaAsset) => { ok: true } | { ok: false; reason: string }
   removeAsset: (assetId: string) => { ok: true } | { ok: false; reason: string }
   commitTracks: (nextTracks: Track[]) => { ok: true } | { ok: false; reason: string }
+  commitClipEffects: (nextEffects: ClipEffectsMap) => { ok: true } | { ok: false; reason: string }
+  beginEffectsGesture: () => void
+  previewClipEffects: (nextEffects: ClipEffectsMap) => { ok: true } | { ok: false; reason: string }
+  commitEffectsGesture: () => boolean
+  cancelEffectsGesture: () => void
+  commitTracksAndEffects: (
+    nextTracks: Track[],
+    nextEffects: ClipEffectsMap
+  ) => { ok: true } | { ok: false; reason: string }
   undoTracks: () => boolean
   redoTracks: () => boolean
   setRecentProjects: (entries: RecentProjectEntry[]) => void
@@ -61,6 +87,42 @@ function cloneTracks(tracks: readonly Track[]): Track[] {
   return structuredClone(tracks) as Track[]
 }
 
+function collectValidClipIds(tracks: readonly Track[]): Set<string> {
+  const ids = new Set<string>()
+  for (const track of tracks) {
+    for (const clip of track.clips) {
+      ids.add(clip.id)
+    }
+  }
+  return ids
+}
+
+function cloneEffects(effects: Readonly<ClipEffectsMap>): ClipEffectsMap {
+  return structuredClone(effects) as ClipEffectsMap
+}
+
+function serializeEffects(effects: Readonly<ClipEffectsMap>): string {
+  const keys = Object.keys(effects)
+    .filter((k) => (effects[k]?.length ?? 0) > 0)
+    .sort()
+  const canonical: ClipEffectsMap = {}
+  for (const key of keys) {
+    canonical[key] = effects[key]!
+  }
+  return JSON.stringify(canonical)
+}
+
+function computeIsDirty(
+  project: Project,
+  effects: Readonly<ClipEffectsMap>,
+  savedProjectSnapshot: string | null,
+  savedEffectsSnapshot: string | null
+): boolean {
+  const projectDirty = savedProjectSnapshot !== computeProjectSnapshot(project)
+  const effectsDirty = (savedEffectsSnapshot ?? '{}') !== serializeEffects(effects)
+  return projectDirty || effectsDirty
+}
+
 /**
  * Pure Zustand store for ReelX project state and bounded timeline undo/redo history.
  * All disk I/O and validation occur in the Electron main process via IPC.
@@ -69,10 +131,16 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   activeProject: null,
   activeFilePath: null,
   lastSavedSnapshot: null,
+  lastSavedEffectsSnapshot: null,
   isDirty: false,
+
+  clipEffects: {},
+  activeEffectsGesture: null,
 
   undoStack: [],
   redoStack: [],
+  effectUndoStack: [],
+  effectRedoStack: [],
 
   recentProjects: [],
 
@@ -88,11 +156,47 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       activeProject: project,
       activeFilePath: filePath,
       lastSavedSnapshot: snapshot,
+      lastSavedEffectsSnapshot: '{}',
+      clipEffects: {},
+      activeEffectsGesture: null,
       isDirty: false,
       undoStack: [],
       redoStack: [],
+      effectUndoStack: [],
+      effectRedoStack: [],
       error: null,
       notice
+    })
+  },
+
+  setLoadedEffects: (effects, markClean = true) => {
+    const current = get().activeProject
+    if (!current) return
+    const validIds = collectValidClipIds(current.tracks)
+    const pruned = pruneClipEffectsMap(effects, validIds)
+    const nextEffectsSnap = serializeEffects(pruned)
+    const nextSavedEffectsSnap = markClean ? nextEffectsSnap : get().lastSavedEffectsSnapshot
+    set({
+      clipEffects: pruned,
+      lastSavedEffectsSnapshot: nextSavedEffectsSnap,
+      isDirty: computeIsDirty(current, pruned, get().lastSavedSnapshot, nextSavedEffectsSnap)
+    })
+  },
+
+  markEffectsSaved: (effects) => {
+    const current = get().activeProject
+    if (!current) return
+    const validIds = collectValidClipIds(current.tracks)
+    const pruned = pruneClipEffectsMap(effects, validIds)
+    const nextSavedEffectsSnap = serializeEffects(pruned)
+    set({
+      lastSavedEffectsSnapshot: nextSavedEffectsSnap,
+      isDirty: computeIsDirty(
+        current,
+        get().clipEffects,
+        get().lastSavedSnapshot,
+        nextSavedEffectsSnap
+      )
     })
   },
 
@@ -102,7 +206,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       activeProject: project,
       activeFilePath: filePath,
       lastSavedSnapshot: snapshot,
-      isDirty: false,
+      isDirty: computeIsDirty(
+        project,
+        get().clipEffects,
+        snapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       error: null,
       notice
     })
@@ -113,37 +222,48 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       activeProject: null,
       activeFilePath: null,
       lastSavedSnapshot: null,
+      lastSavedEffectsSnapshot: null,
+      clipEffects: {},
+      activeEffectsGesture: null,
       isDirty: false,
       undoStack: [],
       redoStack: [],
+      effectUndoStack: [],
+      effectRedoStack: [],
       error: null,
       notice: null
     }),
 
   updateProjectName: (name) => {
     const current = get().activeProject
-    const savedSnapshot = get().lastSavedSnapshot
     if (!current) return
 
     const next: Project = { ...current, name }
-    const nextSnapshot = computeProjectSnapshot(next)
     set({
       activeProject: next,
-      isDirty: savedSnapshot !== nextSnapshot,
+      isDirty: computeIsDirty(
+        next,
+        get().clipEffects,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       notice: null
     })
   },
 
   updateProjectSettings: (settings) => {
     const current = get().activeProject
-    const savedSnapshot = get().lastSavedSnapshot
     if (!current) return
 
     const next: Project = { ...current, settings }
-    const nextSnapshot = computeProjectSnapshot(next)
     set({
       activeProject: next,
-      isDirty: savedSnapshot !== nextSnapshot,
+      isDirty: computeIsDirty(
+        next,
+        get().clipEffects,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       notice: null
     })
   },
@@ -179,10 +299,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       ...current,
       assets: [...current.assets, ...added]
     }
-    const nextSnapshot = computeProjectSnapshot(next)
     set({
       activeProject: next,
-      isDirty: savedSnapshot !== nextSnapshot,
+      isDirty: computeIsDirty(
+        next,
+        get().clipEffects,
+        savedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       notice: null
     })
     return { added, skippedDuplicates }
@@ -225,10 +349,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       ...current,
       assets: nextAssets
     }
-    const nextSnapshot = computeProjectSnapshot(next)
     set({
       activeProject: next,
-      isDirty: savedSnapshot !== nextSnapshot,
+      isDirty: computeIsDirty(
+        next,
+        get().clipEffects,
+        savedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       error: null,
       notice: null
     })
@@ -261,10 +389,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       ...current,
       assets: current.assets.filter((asset) => asset.id !== assetId)
     }
-    const nextSnapshot = computeProjectSnapshot(next)
     set({
       activeProject: next,
-      isDirty: savedSnapshot !== nextSnapshot,
+      isDirty: computeIsDirty(
+        next,
+        get().clipEffects,
+        savedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
       notice: null
     })
     return { ok: true }
@@ -272,10 +404,140 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
   commitTracks: (nextTracks) => {
     const current = get().activeProject
-    const savedSnapshot = get().lastSavedSnapshot
     if (!current) {
       return { ok: false, reason: 'No active project.' }
     }
+    const currentEffects = get().clipEffects
+    const prunedEffects = pruneClipEffectsMap(currentEffects, collectValidClipIds(nextTracks))
+    return get().commitTracksAndEffects(nextTracks, prunedEffects)
+  },
+
+  commitClipEffects: (nextEffects) => {
+    const current = get().activeProject
+    if (!current) {
+      return { ok: false, reason: 'No active project.' }
+    }
+    if (get().activeEffectsGesture) {
+      get().commitEffectsGesture()
+    }
+    return get().commitTracksAndEffects(current.tracks, nextEffects)
+  },
+
+  beginEffectsGesture: () => {
+    const current = get().activeProject
+    if (!current || get().activeEffectsGesture) return
+    set({
+      activeEffectsGesture: {
+        tracks: cloneTracks(current.tracks),
+        effects: cloneEffects(get().clipEffects)
+      }
+    })
+  },
+
+  previewClipEffects: (nextEffects) => {
+    const current = get().activeProject
+    if (!current) {
+      return { ok: false, reason: 'No active project.' }
+    }
+    const prunedNextEffects = pruneClipEffectsMap(nextEffects, collectValidClipIds(current.tracks))
+    const parsedEffects = ClipEffectsMapSchema.safeParse(prunedNextEffects)
+    if (!parsedEffects.success) {
+      return {
+        ok: false,
+        reason: parsedEffects.error.issues[0]?.message ?? 'Invalid effect stack state.'
+      }
+    }
+    // If no gesture is active (e.g. direct/synthetic edit), commit immediately so edits never get lost.
+    if (!get().activeEffectsGesture) {
+      return get().commitTracksAndEffects(current.tracks, parsedEffects.data)
+    }
+    set({
+      clipEffects: cloneEffects(parsedEffects.data),
+      isDirty: computeIsDirty(
+        current,
+        parsedEffects.data,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
+      notice: null
+    })
+    return { ok: true }
+  },
+
+  commitEffectsGesture: () => {
+    const gesture = get().activeEffectsGesture
+    const current = get().activeProject
+    if (!gesture || !current) {
+      if (gesture) set({ activeEffectsGesture: null })
+      return false
+    }
+
+    const currentEffects = get().clipEffects
+    const changed = serializeEffects(gesture.effects) !== serializeEffects(currentEffects)
+    if (!changed) {
+      set({
+        activeEffectsGesture: null,
+        isDirty: computeIsDirty(
+          current,
+          currentEffects,
+          get().lastSavedSnapshot,
+          get().lastSavedEffectsSnapshot
+        )
+      })
+      return false
+    }
+
+    const nextUndo = [...get().undoStack, cloneTracks(gesture.tracks)].slice(-MAX_TIMELINE_HISTORY)
+    const nextEffectUndo = [...get().effectUndoStack, cloneEffects(gesture.effects)].slice(
+      -MAX_TIMELINE_HISTORY
+    )
+    set({
+      activeEffectsGesture: null,
+      undoStack: nextUndo,
+      redoStack: [],
+      effectUndoStack: nextEffectUndo,
+      effectRedoStack: [],
+      isDirty: computeIsDirty(
+        current,
+        currentEffects,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot
+      ),
+      notice: null
+    })
+    return true
+  },
+
+  cancelEffectsGesture: () => {
+    const gesture = get().activeEffectsGesture
+    const current = get().activeProject
+    if (!gesture) return
+    if (!current) {
+      set({ activeEffectsGesture: null })
+      return
+    }
+    set({
+      activeEffectsGesture: null,
+      clipEffects: cloneEffects(gesture.effects),
+      isDirty: computeIsDirty(
+        current,
+        gesture.effects,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot
+      )
+    })
+  },
+
+  commitTracksAndEffects: (nextTracks, nextEffects) => {
+    const current = get().activeProject
+    if (!current) {
+      return { ok: false, reason: 'No active project.' }
+    }
+    if (get().activeEffectsGesture) {
+      get().commitEffectsGesture()
+    }
+    const savedSnapshot = get().lastSavedSnapshot
+    const savedEffectsSnapshot = get().lastSavedEffectsSnapshot
 
     if (!areTracksReferentiallyValid(nextTracks, current.assets)) {
       return {
@@ -284,34 +546,61 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       }
     }
 
+    const prunedNextEffects = pruneClipEffectsMap(nextEffects, collectValidClipIds(nextTracks))
+    const parsedEffects = ClipEffectsMapSchema.safeParse(prunedNextEffects)
+    if (!parsedEffects.success) {
+      return {
+        ok: false,
+        reason: parsedEffects.error.issues[0]?.message ?? 'Invalid effect stack state.'
+      }
+    }
+
+    const currentEffects = get().clipEffects
+    const tracksUnchanged = serializeTracks(current.tracks) === serializeTracks(nextTracks)
+    const effectsUnchanged = serializeEffects(currentEffects) === serializeEffects(parsedEffects.data)
+
     // Avoid duplicate history entries when state did not actually change.
-    if (serializeTracks(current.tracks) === serializeTracks(nextTracks)) {
+    if (tracksUnchanged && effectsUnchanged) {
       return { ok: true }
     }
 
-    const prevUndo = get().undoStack
-    const nextUndo = [...prevUndo, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
+    const nextUndo = [...get().undoStack, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
+    const nextEffectUndo = [...get().effectUndoStack, cloneEffects(currentEffects)].slice(
+      -MAX_TIMELINE_HISTORY
+    )
 
     const nextProject: Project = {
       ...current,
       tracks: cloneTracks(nextTracks)
     }
-    const nextSnapshot = computeProjectSnapshot(nextProject)
 
     set({
       activeProject: nextProject,
+      clipEffects: cloneEffects(parsedEffects.data),
       undoStack: nextUndo,
       redoStack: [],
-      isDirty: savedSnapshot !== nextSnapshot,
+      effectUndoStack: nextEffectUndo,
+      effectRedoStack: [],
+      isDirty: computeIsDirty(
+        nextProject,
+        parsedEffects.data,
+        savedSnapshot,
+        savedEffectsSnapshot
+      ),
       notice: null
     })
     return { ok: true }
   },
 
   undoTracks: () => {
+    if (get().activeEffectsGesture) {
+      get().commitEffectsGesture()
+    }
     const current = get().activeProject
     const undoStack = get().undoStack
+    const effectUndoStack = get().effectUndoStack
     const savedSnapshot = get().lastSavedSnapshot
+    const savedEffectsSnapshot = get().lastSavedEffectsSnapshot
     if (!current || undoStack.length === 0) return false
 
     const previousTracks = undoStack[undoStack.length - 1]
@@ -323,18 +612,35 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       return false
     }
 
+    const previousEffects = effectUndoStack[effectUndoStack.length - 1] ?? {}
     const nextUndo = undoStack.slice(0, -1)
+    const nextEffectUndo = effectUndoStack.slice(0, -1)
     const nextRedo = [...get().redoStack, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
+    const nextEffectRedo = [...get().effectRedoStack, cloneEffects(get().clipEffects)].slice(
+      -MAX_TIMELINE_HISTORY
+    )
     const nextProject: Project = {
       ...current,
       tracks: cloneTracks(previousTracks)
     }
+    const restoredEffects = pruneClipEffectsMap(
+      previousEffects,
+      collectValidClipIds(previousTracks)
+    )
 
     set({
       activeProject: nextProject,
+      clipEffects: restoredEffects,
       undoStack: nextUndo,
       redoStack: nextRedo,
-      isDirty: savedSnapshot !== computeProjectSnapshot(nextProject),
+      effectUndoStack: nextEffectUndo,
+      effectRedoStack: nextEffectRedo,
+      isDirty: computeIsDirty(
+        nextProject,
+        restoredEffects,
+        savedSnapshot,
+        savedEffectsSnapshot
+      ),
       error: null,
       notice: null
     })
@@ -342,9 +648,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   redoTracks: () => {
+    if (get().activeEffectsGesture) {
+      get().commitEffectsGesture()
+    }
     const current = get().activeProject
     const redoStack = get().redoStack
+    const effectRedoStack = get().effectRedoStack
     const savedSnapshot = get().lastSavedSnapshot
+    const savedEffectsSnapshot = get().lastSavedEffectsSnapshot
     if (!current || redoStack.length === 0) return false
 
     const restoredTracks = redoStack[redoStack.length - 1]
@@ -355,18 +666,35 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       return false
     }
 
+    const restoredRawEffects = effectRedoStack[effectRedoStack.length - 1] ?? {}
     const nextRedo = redoStack.slice(0, -1)
+    const nextEffectRedo = effectRedoStack.slice(0, -1)
     const nextUndo = [...get().undoStack, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
+    const nextEffectUndo = [...get().effectUndoStack, cloneEffects(get().clipEffects)].slice(
+      -MAX_TIMELINE_HISTORY
+    )
     const nextProject: Project = {
       ...current,
       tracks: cloneTracks(restoredTracks)
     }
+    const restoredEffects = pruneClipEffectsMap(
+      restoredRawEffects,
+      collectValidClipIds(restoredTracks)
+    )
 
     set({
       activeProject: nextProject,
+      clipEffects: restoredEffects,
       undoStack: nextUndo,
       redoStack: nextRedo,
-      isDirty: savedSnapshot !== computeProjectSnapshot(nextProject),
+      effectUndoStack: nextEffectUndo,
+      effectRedoStack: nextEffectRedo,
+      isDirty: computeIsDirty(
+        nextProject,
+        restoredEffects,
+        savedSnapshot,
+        savedEffectsSnapshot
+      ),
       error: null,
       notice: null
     })

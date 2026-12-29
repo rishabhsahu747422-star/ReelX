@@ -1,20 +1,23 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost'
-type ButtonSize = 'sm' | 'md'
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
+type ButtonSize = 'xs' | 'sm' | 'md'
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#6384f5] text-white border-[#7593f7]/60 hover:bg-[#7593f7] disabled:bg-[#222938] disabled:text-[#667085] disabled:border-white/[0.06]',
+    'bg-[#5b7fff] text-white border-[#7c9aff]/40 shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#7393ff] disabled:bg-[#1e2432] disabled:text-[#5d677a] disabled:border-white/[0.05] disabled:shadow-none',
   secondary:
-    'bg-[#151922] text-[#e6eaf2] border-white/[0.09] hover:bg-[#1b212d] hover:border-white/[0.15] disabled:bg-[#12151c] disabled:text-[#5d6676] disabled:border-white/[0.05]',
+    'bg-[#151a24] text-[#e7ecf5] border-white/[0.1] hover:bg-[#1d2432] hover:border-white/[0.16] disabled:bg-[#11141c] disabled:text-[#555e70] disabled:border-white/[0.04]',
   ghost:
-    'bg-transparent text-[#98a2b3] border-transparent hover:bg-white/[0.06] hover:text-[#eef1f6] disabled:text-[#4f5868] disabled:hover:bg-transparent'
+    'bg-transparent text-[#98a3b5] border-transparent hover:bg-white/[0.065] hover:text-[#f1f4f9] disabled:text-[#495264] disabled:hover:bg-transparent',
+  danger:
+    'bg-red-500/12 text-red-300 border-red-500/25 hover:bg-red-500/20 hover:border-red-400/40 hover:text-red-200 disabled:opacity-40'
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-7 px-2.5 text-[12px] gap-1.5 rounded-md',
-  md: 'h-9 px-3.5 text-[13px] gap-2 rounded-lg'
+  xs: 'h-6 px-2 text-[11px] gap-1 rounded-[5px]',
+  sm: 'h-7 px-2.5 text-[11.5px] gap-1.5 rounded-md',
+  md: 'h-8.5 px-3.5 text-[12.5px] gap-2 rounded-lg'
 }
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -34,7 +37,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6384f5]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0b0d11] disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap border font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b7fff]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0a0c10] disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...props}
     >
       {children}

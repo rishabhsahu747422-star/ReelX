@@ -1,5 +1,6 @@
 import type { ProjectSettings } from '@shared/project'
 import { bridge } from './bridge'
+import { editingToolsActions } from './editingToolsActions'
 import { mediaActions } from './mediaActions'
 import { useMediaStore } from '../store/mediaStore'
 import { useProjectStore } from '../store/projectStore'
@@ -92,6 +93,7 @@ export const projectActions = {
       useMediaStore.getState().resetForProject()
       useTimelineStore.getState().resetForProject()
       useProjectStore.getState().setLoadedProject(result.data.project, result.data.filePath, notice)
+      void editingToolsActions.loadSidecarEffectsForProject(result.data.project.id)
       void mediaActions.syncAssetsHealth(result.data.project)
       await this.refreshRecent()
       return true
@@ -125,6 +127,7 @@ export const projectActions = {
       useMediaStore.getState().resetForProject()
       useTimelineStore.getState().resetForProject()
       useProjectStore.getState().setLoadedProject(result.data.project, result.data.filePath, notice)
+      void editingToolsActions.loadSidecarEffectsForProject(result.data.project.id)
       void mediaActions.syncAssetsHealth(result.data.project)
       await this.refreshRecent()
       return true
@@ -154,6 +157,19 @@ export const projectActions = {
       })
       if (!result.ok) {
         useProjectStore.getState().setError(result.error.message)
+        return false
+      }
+      const { clipEffects } = useProjectStore.getState()
+      const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
+      if (fxResult.ok) {
+        useProjectStore.getState().markEffectsSaved(fxResult.data)
+      } else {
+        useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
@@ -191,6 +207,19 @@ export const projectActions = {
         return false
       }
       if (!result.data) {
+        return false
+      }
+      const { clipEffects } = useProjectStore.getState()
+      const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
+      if (fxResult.ok) {
+        useProjectStore.getState().markEffectsSaved(fxResult.data)
+      } else {
+        useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {

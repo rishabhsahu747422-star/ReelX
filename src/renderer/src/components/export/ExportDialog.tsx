@@ -23,6 +23,7 @@ import { formatFileSize } from '@shared/media'
 import { formatTimelineTimecode, getProjectTimelineDurationUs } from '@shared/timeline'
 import type { ExportCompletedEvent, ExportProgressEvent } from '@shared/schemas'
 import { bridge } from '../../lib/bridge'
+import { useProjectStore } from '../../store/projectStore'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
@@ -188,6 +189,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     const overwriteConfirmed = explicitOverwrite || confirmedOverwritePath === trimmedPath
 
     try {
+      const clipEffects = useProjectStore.getState().clipEffects
       const result = await bridge.export.start({
         project,
         settings: {
@@ -200,7 +202,8 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
           audioSampleRate: project.settings.audioSampleRate,
           audioBitrateKbps,
           overwriteConfirmed
-        }
+        },
+        ...(Object.keys(clipEffects).length > 0 ? { clipEffectsByClipId: clipEffects } : {})
       })
 
       if (!result.ok) {

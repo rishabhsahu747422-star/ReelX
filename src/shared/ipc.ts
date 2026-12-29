@@ -15,6 +15,11 @@ import type {
   GenerateEditPlanRequest
 } from './editPlan'
 import type {
+  ClipEffectsMap,
+  EditingFilterCapabilities,
+  ToolPreset
+} from './editingTools'
+import type {
   CompileTimelineDraftRequest,
   TimelineDraft,
   ValidateDraftApplyRequest,
@@ -48,7 +53,9 @@ import type {
   GetAnalysisKeyframeRequest,
   GetAnalysisStatusRequest,
   GetAssetIntelligenceOverviewRequest,
+  GetFrameThumbnailRequest,
   GetThumbnailRequest,
+  FrameThumbnailResponse,
   IpcError,
   ListAudioStreamsRequest,
   MediaImportResult,
@@ -109,6 +116,7 @@ export const IPC_CHANNELS = {
     importDialog: 'media:v1:import-dialog',
     relinkDialog: 'media:v1:relink-dialog',
     getThumbnail: 'media:v1:get-thumbnail',
+    getFrameThumbnail: 'media:v1:get-frame-thumbnail',
     checkAssets: 'media:v1:check-assets',
     createPreviewStream: 'media:v1:create-preview-stream',
     releasePreviewStream: 'media:v1:release-preview-stream'
@@ -156,6 +164,15 @@ export const IPC_CHANNELS = {
     deleteEditPlan: 'ai:v1:delete-edit-plan',
     compileTimelineDraft: 'ai:v1:compile-timeline-draft',
     validateTimelineDraftApply: 'ai:v1:validate-timeline-draft-apply'
+  },
+  editingTools: {
+    getProjectEffects: 'editing-tools:v1:get-project-effects',
+    saveProjectEffects: 'editing-tools:v1:save-project-effects',
+    deleteProjectEffects: 'editing-tools:v1:delete-project-effects',
+    listPresets: 'editing-tools:v1:list-presets',
+    savePreset: 'editing-tools:v1:save-preset',
+    deletePreset: 'editing-tools:v1:delete-preset',
+    getCapabilities: 'editing-tools:v1:get-capabilities'
   }
 } as const
 
@@ -195,6 +212,9 @@ export interface ReelXPreloadApi {
     importDialog: () => Promise<IpcResult<MediaImportResult>>
     relinkDialog: (payload: RelinkMediaRequest) => Promise<IpcResult<RelinkMediaResult>>
     getThumbnail: (payload: GetThumbnailRequest) => Promise<IpcResult<ThumbnailResponse>>
+    getFrameThumbnail: (
+      payload: GetFrameThumbnailRequest
+    ) => Promise<IpcResult<FrameThumbnailResponse>>
     checkAssets: (payload: CheckAssetsRequest) => Promise<IpcResult<CheckAssetsResponse>>
     createPreviewStream: (
       payload: CreatePreviewStreamRequest
@@ -205,7 +225,15 @@ export interface ReelXPreloadApi {
   }
   readonly export: {
     pickOutputPath: (payload: PickExportPathRequest) => Promise<IpcResult<PickExportPathResponse>>
-    checkCapabilities: () => Promise<IpcResult<{ libx264: boolean; aac: boolean; ffmpegAvailable: boolean }>>
+    checkCapabilities: () =>
+      Promise<
+        IpcResult<{
+          libx264: boolean
+          aac: boolean
+          ffmpegAvailable: boolean
+          filters: EditingFilterCapabilities
+        }>
+      >
     start: (payload: StartExportRequest) => Promise<IpcResult<StartExportResponse>>
     cancel: (payload: CancelExportRequest) => Promise<IpcResult<{ cancelled: boolean }>>
     onProgress: (listener: (event: ExportProgressEvent) => void) => () => void
@@ -267,6 +295,21 @@ export interface ReelXPreloadApi {
     validateTimelineDraftApply: (
       payload: ValidateDraftApplyRequest
     ) => Promise<IpcResult<ValidateDraftApplyResponse>>
+  }
+  readonly editingTools: {
+    getProjectEffects: (payload: { projectId: string }) => Promise<IpcResult<ClipEffectsMap>>
+    saveProjectEffects: (payload: {
+      projectId: string
+      clipEffects: ClipEffectsMap
+      validClipIds?: string[]
+    }) => Promise<IpcResult<ClipEffectsMap>>
+    deleteProjectEffects: (payload: {
+      projectId: string
+    }) => Promise<IpcResult<{ deleted: boolean }>>
+    listPresets: () => Promise<IpcResult<ToolPreset[]>>
+    savePreset: (payload: { preset: ToolPreset }) => Promise<IpcResult<ToolPreset>>
+    deletePreset: (payload: { presetId: string }) => Promise<IpcResult<{ deleted: boolean }>>
+    getCapabilities: () => Promise<IpcResult<EditingFilterCapabilities>>
   }
 }
 
