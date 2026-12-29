@@ -1,6 +1,8 @@
+import { z } from 'zod'
 import { IPC_CHANNELS } from '@shared/ipc'
 import {
   AiGenerationRequestSchema,
+  AiProviderIdSchema,
   AiSettingsSchema,
   CancelAiRequestSchema,
   CheckAiHealthRequestSchema,
@@ -27,6 +29,13 @@ import {
   type TimelineDraft,
   type ValidateDraftApplyResponse
 } from '@shared/timelineDraft'
+import {
+  GetSceneUnderstandingRequestSchema,
+  RunSceneUnderstandingRequestSchema,
+  type GetSceneUnderstandingResponse,
+  type SceneUnderstandingResult,
+  type VisionModelCapability
+} from '@shared/sceneUnderstanding'
 import { EmptyPayloadSchema } from '@shared/schemas'
 import { IpcAppError } from '../services/fileUtils'
 import { analyzeMediaFile } from '../services/mediaAnalysis'
@@ -34,6 +43,7 @@ import type { MediaStreamRegistry } from '../services/mediaProtocol'
 import { AiProviderError } from '../services/ai/types'
 import type { AiProviderService } from '../services/ai/aiProviderService'
 import type { AiEditPlanService } from '../services/ai/editPlanService'
+import type { SceneUnderstandingService } from '../services/ai/sceneUnderstandingService'
 import type { TimelineDraftService } from '../services/ai/timelineDraftService'
 import { registerValidatedIpcHandler } from './validation'
 
@@ -60,10 +70,17 @@ function toIpcError(error: unknown): IpcAppError {
 export function registerAiHandlers(options: {
   aiProviderService: AiProviderService
   editPlanService: AiEditPlanService
+  sceneUnderstandingService: SceneUnderstandingService
   timelineDraftService: TimelineDraftService
   mediaStreamRegistry: MediaStreamRegistry
 }): void {
-  const { aiProviderService, editPlanService, timelineDraftService, mediaStreamRegistry } = options
+  const {
+    aiProviderService,
+    editPlanService,
+    sceneUnderstandingService,
+    timelineDraftService,
+    mediaStreamRegistry
+  } = options
 
   registerValidatedIpcHandler({
     channel: IPC_CHANNELS.ai.getSettings,
@@ -260,5 +277,63 @@ export function registerAiHandlers(options: {
         throw toIpcError(error)
       }
     }
+  })
+
+  // --- M19.2 Gym Scene & Action Understanding IPC ---
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.listVisionModels,
+    schema: z.object({ provider: AiProviderIdSchema.optional() }).strict().optional(),
+    handler: async (_event, payload): Promise<{ models: VisionModelCapability[] }> => {
+      try {
+        const models = await sceneUnderstandingService.listVisionModels(payload?.provider ?? 'ollama')
+        return { models }
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.runSceneUnderstanding,
+    schema: RunSceneUnderstandingRequestSchema,
+    handler: async (_event, payload): Promise<SceneUnderstandingResult> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized. Import it into the active project first.'
+        )
+      }
+      try {
+        return await sceneUnderstandingService.runUnderstanding(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.getSceneUnderstanding,
+    schema: GetSceneUnderstandingRequestSchema,
+    handler: async (_event, payload): Promise<GetSceneUnderstandingResponse> => {
+      if (payload.filePath && !mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          'This media file is not authorized for inspection.'
+        )
+      }
+      return sceneUnderstandingService.getLatest({
+        projectId: payload.projectId,
+        assetId: payload.assetId,
+        filePath: payload.filePath
+      })
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.cancelSceneUnderstanding,
+    schema: CancelAiRequestSchema,
+    handler: (_event, payload): { cancelled: boolean } => ({
+      cancelled: sceneUnderstandingService.cancelUnderstanding(payload.requestId)
+    })
   })
 }

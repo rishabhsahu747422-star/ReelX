@@ -19,6 +19,7 @@ import {
   type SceneDetectionResult,
   type TranscriptionResult
 } from '@shared/analysis'
+import type { GetSceneUnderstandingResponse } from '@shared/sceneUnderstanding'
 import type { Project } from '@shared/project'
 import { formatDurationUs, getMediaFileName } from '@shared/media'
 import { formatTimelineTimecode } from '@shared/timeline'
@@ -100,6 +101,9 @@ export function MediaIntelligenceOverviewPanel({
   const [targetAssetId, setTargetAssetId] = useState(initialAssetId)
   const [overview, setOverview] = useState<AssetIntelligenceOverview | null>(null)
   const [dataset, setDataset] = useState<MediaIntelligenceDataset | null>(null)
+  const [understanding, setUnderstanding] = useState<GetSceneUnderstandingResponse | null>(null)
+  const [isRunningUnderstanding, setIsRunningUnderstanding] = useState(false)
+  const [understandingReqId, setUnderstandingReqId] = useState<string | null>(null)
   const [visualJobId, setVisualJobId] = useState<string | null>(null)
   const [isStartingVisual, setIsStartingVisual] = useState(false)
   const [keyframeUrls, setKeyframeUrls] = useState<Record<string, string | null>>({})
@@ -127,7 +131,7 @@ export function MediaIntelligenceOverviewPanel({
     setIsLoading(true)
     setError(null)
     try {
-      const [res, dsRes] = await Promise.all([
+      const [res, dsRes, undRes] = await Promise.all([
         bridge.analysis.getAssetOverview({
           projectId: project.id,
           assetId: selectedAsset.id,
@@ -138,16 +142,23 @@ export function MediaIntelligenceOverviewPanel({
           assetId: selectedAsset.id,
           filePath: selectedAsset.path,
           audioSegmentDurationMs: 15_000
+        }),
+        bridge.ai.getSceneUnderstanding({
+          projectId: project.id,
+          assetId: selectedAsset.id,
+          filePath: selectedAsset.path
         })
       ])
       if (!res.ok) {
         setError(res.error.message)
         setOverview(null)
         setDataset(null)
+        setUnderstanding(null)
         return
       }
       setOverview(res.data)
       setDataset(dsRes.ok ? dsRes.data : null)
+      setUnderstanding(undRes.ok ? undRes.data : null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Media Intelligence overview.')
       setOverview(null)
@@ -249,6 +260,39 @@ export function MediaIntelligenceOverviewPanel({
     if (!visualJobId) return
     await bridge.analysis.cancelJob({ jobId: visualJobId })
     void loadOverview()
+  }
+
+  const handleRunSceneUnderstanding = async (): Promise<void> => {
+    if (!project || !selectedAsset || selectedAsset.mediaType === 'audio') return
+    const reqId = `su_ui_${Date.now()}`
+    setUnderstandingReqId(reqId)
+    setIsRunningUnderstanding(true)
+    setError(null)
+    try {
+      const res = await bridge.ai.runSceneUnderstanding({
+        requestId: reqId,
+        projectId: project.id,
+        assetId: selectedAsset.id,
+        filePath: selectedAsset.path,
+        maxWindows: 12,
+        framesPerWindow: 2
+      })
+      if (!res.ok) {
+        setError(res.error.message)
+        return
+      }
+      setUnderstanding({ result: res.data, stale: false, staleReason: null })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to run visual scene understanding.')
+    } finally {
+      setIsRunningUnderstanding(false)
+      setUnderstandingReqId(null)
+    }
+  }
+
+  const handleCancelSceneUnderstanding = async (): Promise<void> => {
+    if (!understandingReqId) return
+    await bridge.ai.cancelSceneUnderstanding({ requestId: understandingReqId })
   }
 
   const handleSeekTo = (timeUs: number): void => {
@@ -643,6 +687,91 @@ export function MediaIntelligenceOverviewPanel({
               <dd className="font-mono text-[#eef1f6]">{dataset.audioPrep.segments.length}</dd>
             </div>
           </dl>
+
+          {/* M19.2 Scene & Action Understanding summary */}
+          <div className="border-t border-white/[0.06] pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11.5px] font-semibold text-[#eef1f6]">
+                  Visual Scene Understanding
+                </span>
+                {understanding?.result && (
+                  <Badge
+                    tone={understanding.stale ? 'warning' : understanding.result.gymContentDetected ? 'success' : 'neutral'}
+                    className="text-[9.5px]"
+                  >
+                    {understanding.stale
+                      ? 'Stale'
+                      : understanding.result.gymContentDetected
+                        ? `Gym detected (${Math.round(understanding.result.gymConfidence * 100)}%)`
+                        : 'Non-gym / General'}
+                  </Badge>
+                )}
+              </div>
+              {selectedAsset?.mediaType !== 'audio' &&
+                (isRunningUnderstanding ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCancelSceneUnderstanding()}
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleRunSceneUnderstanding()}
+                    disabled={dataset.status.visual !== 'completed' || !dataset.sourceAvailable}
+                  >
+                    Analyze Scenes (Vision)
+                  </Button>
+                ))}
+            </div>
+
+            {understanding?.result ? (
+              <div className="mt-2 space-y-1.5">
+                <p className="text-[10px] text-[#6e788a]">
+                  Model: <span className="font-mono text-[#98a2b3]">{understanding.result.model}</span> ·{' '}
+                  {understanding.result.windowCount} window(s) · {understanding.result.frameCountAnalyzed} frame(s) ·{' '}
+                  {understanding.result.uncertainCount} uncertain
+                </p>
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                  {understanding.result.observations.map((obs) => (
+                    <div
+                      key={obs.observationId}
+                      className="rounded border border-white/[0.06] bg-[#090b0f] px-2 py-1.5 text-[10.5px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[#6384f5]">
+                          {formatTimelineTimecode(obs.startUs)}–{formatTimelineTimecode(obs.endUs)}
+                        </span>
+                        <Badge tone="neutral" className="text-[9px]">
+                          {obs.shotType}
+                        </Badge>
+                        {obs.uncertain && (
+                          <Badge tone="warning" className="text-[9px]">
+                            Uncertain
+                          </Badge>
+                        )}
+                        <span className="ml-auto font-mono text-[9.5px] text-[#6e788a]">
+                          {Math.round(obs.confidence * 100)}%
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[#c8d0df]">{obs.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-1 text-[10.5px] text-[#6e788a]">
+                {dataset.status.visual === 'completed'
+                  ? 'Ready to analyze prepared frames with a local vision model.'
+                  : 'Run Prepare Frames above first to enable vision scene understanding.'}
+              </p>
+            )}
+          </div>
         </section>
       )}
 

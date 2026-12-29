@@ -20,6 +20,10 @@ import { OllamaProvider } from './services/ai/ollamaProvider'
 import { AiProviderService } from './services/ai/aiProviderService'
 import { AiEditPlanStore } from './services/ai/editPlanStore'
 import { AiEditPlanService } from './services/ai/editPlanService'
+import { SceneUnderstandingStore } from './services/ai/sceneUnderstandingStore'
+import { SceneUnderstandingService } from './services/ai/sceneUnderstandingService'
+import { FootageUnderstandingStore } from './services/footageUnderstandingStore'
+import { FootageUnderstandingService } from './services/footageUnderstandingService'
 import { TimelineDraftService } from './services/ai/timelineDraftService'
 import {
   MediaStreamRegistry,
@@ -176,6 +180,23 @@ if (!gotSingleInstanceLock) {
       analysisJobQueue,
       editPlanStore: aiEditPlanStore
     })
+    const sceneUnderstandingStore = new SceneUnderstandingStore(
+      path.join(app.getPath('userData'), 'scene-understanding.json')
+    )
+    const sceneUnderstandingService = new SceneUnderstandingService({
+      aiProviderService,
+      analysisJobQueue,
+      analysisCache,
+      store: sceneUnderstandingStore
+    })
+    const footageUnderstandingStore = new FootageUnderstandingStore(
+      path.join(app.getPath('userData'), 'footage-understanding.json')
+    )
+    const footageUnderstandingService = new FootageUnderstandingService({
+      analysisJobQueue,
+      sceneUnderstandingService,
+      store: footageUnderstandingStore
+    })
     const timelineDraftService = new TimelineDraftService({
       editPlanStore: aiEditPlanStore,
       analysisJobQueue
@@ -193,9 +214,11 @@ if (!gotSingleInstanceLock) {
       workerService,
       analysisCache,
       analysisJobQueue,
+      footageUnderstandingService,
       whisperModelService,
       aiProviderService,
       editPlanService,
+      sceneUnderstandingService,
       timelineDraftService,
       onForceClose: forceCloseWindow
     })

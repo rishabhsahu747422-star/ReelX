@@ -1,4 +1,7 @@
+import { z } from 'zod'
 import { IPC_CHANNELS } from '@shared/ipc'
+import type { ProjectFootageUnderstanding } from '@shared/footageUnderstanding'
+import { ProjectSchema } from '@shared/project'
 import {
   listProviderDescriptors,
   type AnalysisCacheStats,
@@ -24,6 +27,7 @@ import {
 } from '@shared/schemas'
 import type { AnalysisCache } from '../services/analysisCache'
 import type { AnalysisJobQueue } from '../services/analysisJobQueue'
+import type { FootageUnderstandingService } from '../services/footageUnderstandingService'
 import { IpcAppError } from '../services/fileUtils'
 import { logger } from '../services/logger'
 import { probeAudioStreams } from '../services/mediaAnalysis'
@@ -36,6 +40,7 @@ export function registerAnalysisHandlers(options: {
   workerService: WorkerService
   analysisCache: AnalysisCache
   analysisJobQueue: AnalysisJobQueue
+  footageUnderstandingService: FootageUnderstandingService
   whisperModelService: WhisperModelService
   mediaStreamRegistry: MediaStreamRegistry
 }): void {
@@ -43,6 +48,7 @@ export function registerAnalysisHandlers(options: {
     workerService,
     analysisCache,
     analysisJobQueue,
+    footageUnderstandingService,
     whisperModelService,
     mediaStreamRegistry
   } = options
@@ -98,6 +104,46 @@ export function registerAnalysisHandlers(options: {
         audioSegmentDurationMs: payload.audioSegmentDurationMs
       })
     }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.analysis.buildFootageUnderstanding,
+    schema: z
+      .object({
+        project: ProjectSchema,
+        assetIds: z.array(z.string().min(1).max(128)).max(500).optional(),
+        forceRecompute: z.boolean().optional()
+      })
+      .strict(),
+    handler: async (_event, payload): Promise<ProjectFootageUnderstanding> => {
+      const targetAssets = payload.assetIds?.length
+        ? payload.project.assets.filter((a) => payload.assetIds!.includes(a.id))
+        : payload.project.assets
+      for (const asset of targetAssets) {
+        if (!mediaStreamRegistry.isAuthorizedPath(asset.path)) {
+          throw new IpcAppError(
+            'PERMISSION_DENIED',
+            `Asset "${asset.id}" is not authorized. Import or open the project first.`
+          )
+        }
+      }
+      return footageUnderstandingService.buildProjectUnderstanding({
+        project: payload.project,
+        assetIds: payload.assetIds,
+        forceRecompute: payload.forceRecompute
+      })
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.analysis.getFootageUnderstanding,
+    schema: z.object({ projectId: z.string().min(1).max(128) }).strict(),
+    handler: async (
+      _event,
+      payload
+    ): Promise<{ understanding: ProjectFootageUnderstanding | null }> => ({
+      understanding: await footageUnderstandingService.getProjectUnderstanding(payload.projectId)
+    })
   })
 
   // Explicitly starts the Python worker (on user request) and inspects health + capabilities.

@@ -332,6 +332,17 @@ export class GroqProvider implements AiProvider {
       const pair = await this.requireClient()
       apiKey = pair.apiKey
 
+      const hasImages = request.messages.some((m) => Array.isArray(m.images) && m.images.length > 0)
+      if (hasImages) {
+        throw new AiProviderError({
+          code: 'INVALID_REQUEST',
+          provider: 'groq',
+          message:
+            'Groq text provider does not accept image frames directly. Use a local vision-capable Ollama model for frame understanding.',
+          recoverable: false
+        })
+      }
+
       const messages: GroqChatMessage[] = []
       if (request.systemPrompt?.trim()) {
         messages.push({ role: 'system', content: request.systemPrompt.trim() })

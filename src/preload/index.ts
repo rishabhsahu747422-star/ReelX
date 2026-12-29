@@ -28,6 +28,12 @@ import type {
   ValidateDraftApplyResponse
 } from '../shared/timelineDraft'
 import type {
+  GetSceneUnderstandingResponse,
+  RunSceneUnderstandingRequest,
+  SceneUnderstandingResult,
+  VisionModelCapability
+} from '../shared/sceneUnderstanding'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AssetIntelligenceOverview,
@@ -37,7 +43,8 @@ import type {
   ModelStatus,
   WorkerStatus
 } from '../shared/analysis'
-import type { RecentProjectEntry } from '../shared/project'
+import type { ProjectFootageUnderstanding } from '../shared/footageUnderstanding'
+import type { Project, RecentProjectEntry } from '../shared/project'
 import type {
   AnalysisStatusResponse,
   AppInfoResponse,
@@ -210,6 +217,16 @@ const api: ReelXPreloadApi = {
       payload: GetMediaIntelligenceDatasetRequest
     ): Promise<IpcResult<MediaIntelligenceDataset>> =>
       ipcRenderer.invoke(IPC_CHANNELS.analysis.getMediaDataset, payload),
+    buildFootageUnderstanding: (payload: {
+      project: Project
+      assetIds?: string[]
+      forceRecompute?: boolean
+    }): Promise<IpcResult<ProjectFootageUnderstanding>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.buildFootageUnderstanding, payload),
+    getFootageUnderstanding: (payload: {
+      projectId: string
+    }): Promise<IpcResult<{ understanding: ProjectFootageUnderstanding | null }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.analysis.getFootageUnderstanding, payload),
     probeWorker: (): Promise<IpcResult<WorkerStatus>> =>
       ipcRenderer.invoke(IPC_CHANNELS.analysis.probeWorker),
     shutdownWorker: (): Promise<IpcResult<WorkerStatus>> =>
@@ -319,7 +336,25 @@ const api: ReelXPreloadApi = {
     validateTimelineDraftApply: (
       payload: ValidateDraftApplyRequest
     ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
-      ipcRenderer.invoke(IPC_CHANNELS.ai.validateTimelineDraftApply, payload)
+      ipcRenderer.invoke(IPC_CHANNELS.ai.validateTimelineDraftApply, payload),
+    listVisionModels: (payload?: {
+      provider?: AiProviderId
+    }): Promise<IpcResult<{ models: VisionModelCapability[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.listVisionModels, payload),
+    runSceneUnderstanding: (
+      payload: RunSceneUnderstandingRequest
+    ): Promise<IpcResult<SceneUnderstandingResult>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.runSceneUnderstanding, payload),
+    getSceneUnderstanding: (payload: {
+      projectId: string
+      assetId: string
+      filePath?: string
+    }): Promise<IpcResult<GetSceneUnderstandingResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.getSceneUnderstanding, payload),
+    cancelSceneUnderstanding: (payload: {
+      requestId: string
+    }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelSceneUnderstanding, payload)
   },
   editingTools: {
     getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>

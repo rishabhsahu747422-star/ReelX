@@ -26,6 +26,12 @@ import type {
   ValidateDraftApplyResponse
 } from './timelineDraft'
 import type {
+  GetSceneUnderstandingResponse,
+  RunSceneUnderstandingRequest,
+  SceneUnderstandingResult,
+  VisionModelCapability
+} from './sceneUnderstanding'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AnalysisProviderDescriptor,
@@ -36,7 +42,8 @@ import type {
   ModelStatus,
   WorkerStatus
 } from './analysis'
-import type { RecentProjectEntry } from './project'
+import type { ProjectFootageUnderstanding } from './footageUnderstanding'
+import type { Project, RecentProjectEntry } from './project'
 import type {
   AnalysisStatusResponse,
   AppInfoResponse,
@@ -135,6 +142,8 @@ export const IPC_CHANNELS = {
     getStatus: 'analysis:v1:get-status',
     getAssetOverview: 'analysis:v1:get-asset-overview',
     getMediaDataset: 'analysis:v1:get-media-dataset',
+    buildFootageUnderstanding: 'analysis:v1:build-footage-understanding',
+    getFootageUnderstanding: 'analysis:v1:get-footage-understanding',
     probeWorker: 'analysis:v1:probe-worker',
     shutdownWorker: 'analysis:v1:shutdown-worker',
     submitJob: 'analysis:v1:submit-job',
@@ -166,7 +175,11 @@ export const IPC_CHANNELS = {
     listEditPlans: 'ai:v1:list-edit-plans',
     deleteEditPlan: 'ai:v1:delete-edit-plan',
     compileTimelineDraft: 'ai:v1:compile-timeline-draft',
-    validateTimelineDraftApply: 'ai:v1:validate-timeline-draft-apply'
+    validateTimelineDraftApply: 'ai:v1:validate-timeline-draft-apply',
+    listVisionModels: 'ai:v1:list-vision-models',
+    runSceneUnderstanding: 'ai:v1:run-scene-understanding',
+    getSceneUnderstanding: 'ai:v1:get-scene-understanding',
+    cancelSceneUnderstanding: 'ai:v1:cancel-scene-understanding'
   },
   editingTools: {
     getProjectEffects: 'editing-tools:v1:get-project-effects',
@@ -250,6 +263,14 @@ export interface ReelXPreloadApi {
     getMediaDataset: (
       payload: GetMediaIntelligenceDatasetRequest
     ) => Promise<IpcResult<MediaIntelligenceDataset>>
+    buildFootageUnderstanding: (payload: {
+      project: Project
+      assetIds?: string[]
+      forceRecompute?: boolean
+    }) => Promise<IpcResult<ProjectFootageUnderstanding>>
+    getFootageUnderstanding: (payload: {
+      projectId: string
+    }) => Promise<IpcResult<{ understanding: ProjectFootageUnderstanding | null }>>
     probeWorker: () => Promise<IpcResult<WorkerStatus>>
     shutdownWorker: () => Promise<IpcResult<WorkerStatus>>
     submitJob: (payload: SubmitAnalysisJobRequest) => Promise<IpcResult<SubmitAnalysisJobResponse>>
@@ -301,6 +322,20 @@ export interface ReelXPreloadApi {
     validateTimelineDraftApply: (
       payload: ValidateDraftApplyRequest
     ) => Promise<IpcResult<ValidateDraftApplyResponse>>
+    listVisionModels: (payload?: {
+      provider?: AiProviderId
+    }) => Promise<IpcResult<{ models: VisionModelCapability[] }>>
+    runSceneUnderstanding: (
+      payload: RunSceneUnderstandingRequest
+    ) => Promise<IpcResult<SceneUnderstandingResult>>
+    getSceneUnderstanding: (payload: {
+      projectId: string
+      assetId: string
+      filePath?: string
+    }) => Promise<IpcResult<GetSceneUnderstandingResponse>>
+    cancelSceneUnderstanding: (payload: {
+      requestId: string
+    }) => Promise<IpcResult<{ cancelled: boolean }>>
   }
   readonly editingTools: {
     getProjectEffects: (payload: { projectId: string }) => Promise<IpcResult<ClipEffectsMap>>

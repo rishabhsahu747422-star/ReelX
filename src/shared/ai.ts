@@ -178,10 +178,20 @@ export type AiProviderHealth = z.infer<typeof AiProviderHealthSchema>
 export const AiMessageRoleSchema = z.enum(['system', 'user', 'assistant'])
 export type AiMessageRole = z.infer<typeof AiMessageRoleSchema>
 
+export const MAX_IMAGES_PER_AI_MESSAGE = 4 as const
+export const MAX_IMAGE_BASE64_CHARS = 2_800_000 as const // ~2 MB decoded image safety cap
+
+export const Base64ImagePayloadSchema = z
+  .string()
+  .min(16)
+  .max(MAX_IMAGE_BASE64_CHARS)
+  .regex(/^[A-Za-z0-9+/=]+$/, 'Image payload must be raw base64 without URLs, prefixes, or whitespace.')
+
 export const AiMessageSchema = z
   .object({
     role: AiMessageRoleSchema,
-    content: z.string().min(1).max(200_000)
+    content: z.string().min(1).max(200_000),
+    images: z.array(Base64ImagePayloadSchema).max(MAX_IMAGES_PER_AI_MESSAGE).optional()
   })
   .strict()
 
@@ -197,6 +207,8 @@ export const AiGenerationRequestSchema = z
     temperature: z.number().min(0).max(2).optional(),
     topP: z.number().min(0).max(1).optional(),
     maxTokens: z.number().int().min(1).max(32_768).optional(),
+    numCtx: z.number().int().min(512).max(32_768).optional(),
+    keepAlive: z.union([z.number().int().min(0).max(3600), z.string().min(1).max(32)]).optional(),
     jsonMode: z.boolean().optional(),
     jsonSchema: z.record(z.string(), z.unknown()).optional(),
     timeoutMs: z.number().int().min(1_000).max(300_000).optional(),

@@ -288,18 +288,39 @@ export class OllamaProvider implements AiProvider {
       })
     }
 
-    const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = []
+    const hasImages = request.messages.some((m) => Array.isArray(m.images) && m.images.length > 0)
+    if (hasImages && Array.isArray(matchedModel.capabilities) && !matchedModel.capabilities.includes('vision')) {
+      throw new AiProviderError({
+        code: 'INVALID_REQUEST',
+        provider: 'ollama',
+        message: `Ollama model "${model}" does not advertise vision capability (capabilities: ${matchedModel.capabilities.join(', ') || 'none'}). Select a vision-capable model.`,
+        recoverable: false
+      })
+    }
+
+    const messages: Array<{
+      role: 'system' | 'user' | 'assistant'
+      content: string
+      images?: string[]
+    }> = []
     if (request.systemPrompt?.trim()) {
       messages.push({ role: 'system', content: request.systemPrompt.trim() })
     }
     for (const msg of request.messages) {
-      messages.push({ role: msg.role, content: msg.content })
+      messages.push({
+        role: msg.role,
+        content: msg.content,
+        ...(msg.images && msg.images.length > 0 ? { images: msg.images } : {})
+      })
     }
 
     const body: Record<string, unknown> = {
       model,
       messages,
       stream: false
+    }
+    if (request.keepAlive !== undefined) {
+      body['keep_alive'] = request.keepAlive
     }
     if (request.jsonMode) {
       // Use Ollama native JSON Schema structured outputs when a schema is provided.
@@ -314,6 +335,7 @@ export class OllamaProvider implements AiProvider {
     if (request.temperature !== undefined) opts['temperature'] = request.temperature
     if (request.topP !== undefined) opts['top_p'] = request.topP
     if (request.maxTokens !== undefined) opts['num_predict'] = request.maxTokens
+    if (request.numCtx !== undefined) opts['num_ctx'] = request.numCtx
     if (Object.keys(opts).length > 0) {
       body['options'] = opts
     }

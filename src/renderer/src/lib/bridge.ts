@@ -26,6 +26,12 @@ import type {
   ValidateDraftApplyResponse
 } from '@shared/timelineDraft'
 import type {
+  GetSceneUnderstandingResponse,
+  RunSceneUnderstandingRequest,
+  SceneUnderstandingResult,
+  VisionModelCapability
+} from '@shared/sceneUnderstanding'
+import type {
   AnalysisCacheStats,
   AnalysisJob,
   AssetIntelligenceOverview,
@@ -36,7 +42,8 @@ import type {
   WorkerStatus
 } from '@shared/analysis'
 import type { IpcResult } from '@shared/ipc'
-import type { RecentProjectEntry } from '@shared/project'
+import type { ProjectFootageUnderstanding } from '@shared/footageUnderstanding'
+import type { Project, RecentProjectEntry } from '@shared/project'
 import type {
   AnalysisStatusResponse,
   AppInfoResponse,
@@ -172,6 +179,16 @@ export const bridge = {
       payload: GetMediaIntelligenceDatasetRequest
     ): Promise<IpcResult<MediaIntelligenceDataset>> =>
       getApi().analysis.getMediaDataset(payload),
+    buildFootageUnderstanding: (payload: {
+      project: Project
+      assetIds?: string[]
+      forceRecompute?: boolean
+    }): Promise<IpcResult<ProjectFootageUnderstanding>> =>
+      getApi().analysis.buildFootageUnderstanding(payload),
+    getFootageUnderstanding: (payload: {
+      projectId: string
+    }): Promise<IpcResult<{ understanding: ProjectFootageUnderstanding | null }>> =>
+      getApi().analysis.getFootageUnderstanding(payload),
     probeWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.probeWorker(),
     shutdownWorker: (): Promise<IpcResult<WorkerStatus>> => getApi().analysis.shutdownWorker(),
     submitJob: (payload: SubmitAnalysisJobRequest): Promise<IpcResult<SubmitAnalysisJobResponse>> =>
@@ -253,7 +270,25 @@ export const bridge = {
     validateTimelineDraftApply: (
       payload: ValidateDraftApplyRequest
     ): Promise<IpcResult<ValidateDraftApplyResponse>> =>
-      getApi().ai.validateTimelineDraftApply(payload)
+      getApi().ai.validateTimelineDraftApply(payload),
+    listVisionModels: (payload?: {
+      provider?: AiProviderId
+    }): Promise<IpcResult<{ models: VisionModelCapability[] }>> =>
+      getApi().ai.listVisionModels(payload),
+    runSceneUnderstanding: (
+      payload: RunSceneUnderstandingRequest
+    ): Promise<IpcResult<SceneUnderstandingResult>> =>
+      getApi().ai.runSceneUnderstanding(payload),
+    getSceneUnderstanding: (payload: {
+      projectId: string
+      assetId: string
+      filePath?: string
+    }): Promise<IpcResult<GetSceneUnderstandingResponse>> =>
+      getApi().ai.getSceneUnderstanding(payload),
+    cancelSceneUnderstanding: (payload: {
+      requestId: string
+    }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().ai.cancelSceneUnderstanding(payload)
   },
   editingTools: {
     getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>

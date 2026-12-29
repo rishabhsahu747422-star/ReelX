@@ -1,9 +1,11 @@
 import type { BrowserWindow } from 'electron'
 import type { AiProviderService } from '../services/ai/aiProviderService'
 import type { AiEditPlanService } from '../services/ai/editPlanService'
+import type { SceneUnderstandingService } from '../services/ai/sceneUnderstandingService'
 import type { TimelineDraftService } from '../services/ai/timelineDraftService'
 import type { AnalysisCache } from '../services/analysisCache'
 import type { AnalysisJobQueue } from '../services/analysisJobQueue'
+import type { FootageUnderstandingService } from '../services/footageUnderstandingService'
 import type { EditingToolsStore } from '../services/editingToolsStore'
 import type { ExportService } from '../services/exportService'
 import type { MediaStreamRegistry } from '../services/mediaProtocol'
@@ -29,9 +31,11 @@ export function registerIpcHandlers(options: {
   workerService: WorkerService
   analysisCache: AnalysisCache
   analysisJobQueue: AnalysisJobQueue
+  footageUnderstandingService: FootageUnderstandingService
   whisperModelService: WhisperModelService
   aiProviderService: AiProviderService
   editPlanService: AiEditPlanService
+  sceneUnderstandingService: SceneUnderstandingService
   timelineDraftService: TimelineDraftService
   onForceClose: (win: BrowserWindow) => void
 }): void {
@@ -48,12 +52,14 @@ export function registerIpcHandlers(options: {
     workerService: options.workerService,
     analysisCache: options.analysisCache,
     analysisJobQueue: options.analysisJobQueue,
+    footageUnderstandingService: options.footageUnderstandingService,
     whisperModelService: options.whisperModelService,
     mediaStreamRegistry: options.mediaStreamRegistry
   })
   registerAiHandlers({
     aiProviderService: options.aiProviderService,
     editPlanService: options.editPlanService,
+    sceneUnderstandingService: options.sceneUnderstandingService,
     timelineDraftService: options.timelineDraftService,
     mediaStreamRegistry: options.mediaStreamRegistry
   })
