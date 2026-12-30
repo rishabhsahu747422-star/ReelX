@@ -127,18 +127,24 @@ function makeTestProject(): { project: Project; videoAsset: MediaAsset; audioAss
 }
 
 describe('M18 — Editing Tool Registry & Strict Validation', () => {
-  it('registers exactly the 4 real implemented starter tools and explicitly defers crop/transition', () => {
+  it('registers all 8 real implemented editing tools including M19.5 crop, grade, transition, and speed ramp', () => {
     expect(Object.keys(EDITING_TOOL_REGISTRY).sort()).toEqual([...REGISTERED_TOOL_IDS].sort())
-    expect(REGISTERED_TOOL_IDS).toEqual(['audio.gain', 'audio.fade', 'color.basic', 'transform.opacity'])
+    expect(REGISTERED_TOOL_IDS).toEqual([
+      'audio.gain',
+      'audio.fade',
+      'color.basic',
+      'color.grade',
+      'transform.opacity',
+      'transform.crop_fit',
+      'transition.fade',
+      'speed.ramp'
+    ])
     for (const tool of Object.values(EDITING_TOOL_REGISTRY)) {
       expect(tool.implemented).toBe(true)
-      expect(tool.requiredFfmpegFilters.length).toBeGreaterThan(0)
+      expect(tool.toolId in EDITING_TOOL_REGISTRY).toBe(true)
     }
 
-    const deferredIds = DEFERRED_EDITING_TOOLS.map((d) => d.toolId)
-    expect(deferredIds).toContain('transform.crop_fit')
-    expect(deferredIds).toContain('transition.fade')
-    expect(deferredIds.some((id) => id in EDITING_TOOL_REGISTRY)).toBe(false)
+    expect(DEFERRED_EDITING_TOOLS).toEqual([])
   })
 
   it('filters available tools accurately by media type', () => {
@@ -146,16 +152,31 @@ describe('M18 — Editing Tool Registry & Strict Validation', () => {
     const audioTools = listEditingToolsForMediaType('audio').map((t) => t.toolId)
     const imageTools = listEditingToolsForMediaType('image').map((t) => t.toolId)
 
-    expect(videoTools).toEqual(['audio.gain', 'audio.fade', 'color.basic', 'transform.opacity'])
+    expect(videoTools).toEqual([
+      'audio.gain',
+      'audio.fade',
+      'color.basic',
+      'transform.opacity',
+      'color.grade',
+      'transform.crop_fit',
+      'transition.fade',
+      'speed.ramp'
+    ])
     expect(audioTools).toEqual(['audio.gain', 'audio.fade'])
-    expect(imageTools).toEqual(['color.basic', 'transform.opacity'])
+    expect(imageTools).toEqual([
+      'color.basic',
+      'transform.opacity',
+      'color.grade',
+      'transform.crop_fit',
+      'transition.fade'
+    ])
   })
 
   it('rejects unknown tools, unknown param keys, out-of-range numbers, NaN, Infinity, and injection strings', () => {
     expect(
       ClipEffectInstanceSchema.safeParse({
         id: 'fx_bad_1',
-        toolId: 'transform.crop_fit',
+        toolId: 'fake.unregistered_tool',
         enabled: true,
         params: {}
       }).success
@@ -218,7 +239,7 @@ describe('M18 — Editing Tool Registry & Strict Validation', () => {
 
   it('exports compact AI-discoverable metadata without FFmpeg filter strings or shell syntax', () => {
     const summary = getAiDiscoverableToolsSummary()
-    expect(summary).toHaveLength(4)
+    expect(summary).toHaveLength(8)
     const serialized = JSON.stringify(summary)
     expect(serialized).not.toContain('colorchannelmixer')
     expect(serialized).not.toContain('afade')

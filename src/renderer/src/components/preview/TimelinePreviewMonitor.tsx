@@ -20,8 +20,10 @@ import { formatFrameRate } from '@shared/project'
 import {
   compilePreviewAudioGain,
   compilePreviewCssFilter,
-  compilePreviewOpacity
+  compilePreviewOpacity,
+  compilePreviewTransformStyle
 } from '@shared/effectStack'
+import { evaluateTextOverlayPreviewOpacity } from '@shared/textOverlays'
 import { getMediaFileName } from '@shared/media'
 import { clampVolume, isEditableElement } from '@shared/preview'
 import { formatTimelineTimecode, getClipTimelineDurationUs } from '@shared/timeline'
@@ -49,6 +51,15 @@ function arrayEquals(a: readonly string[], b: readonly string[]): boolean {
     if (a[i] !== b[i]) return false
   }
   return true
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '')
+  const r = parseInt(clean.slice(0, 2), 16) || 0
+  const g = parseInt(clean.slice(2, 4), 16) || 0
+  const b = parseInt(clean.slice(4, 6), 16) || 0
+  const a = Math.max(0, Math.min(1, alpha))
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`
 }
 
 export function TimelinePreviewMonitor({ project, availability }: TimelinePreviewMonitorProps) {
@@ -79,6 +90,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   const setActiveClipIds = useTimelineStore((state) => state.setActiveClipIds)
   const toggleLoop = useTimelineStore((state) => state.toggleLoop)
   const clipEffects = useProjectStore((state) => state.clipEffects)
+  const textOverlays = useProjectStore((state) => state.textOverlays)
 
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
@@ -645,17 +657,34 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
 
   const activeVisualStyle = useMemo(() => {
     const visual = evaluation?.activeVisual
-    if (!visual) return { filter: undefined, opacity: 1 }
+    if (!visual) {
+      return { filter: undefined, opacity: 1, objectFit: 'contain' as const, transform: undefined }
+    }
     const effects = clipEffects[visual.clip.id]
-    if (!effects || effects.length === 0) return { filter: undefined, opacity: 1 }
+    if (!effects || effects.length === 0) {
+      return { filter: undefined, opacity: 1, objectFit: 'contain' as const, transform: undefined }
+    }
     const localTimeUs = Math.max(0, playheadUs - visual.clip.timelineStartUs)
     const cssFilter = compilePreviewCssFilter(effects, localTimeUs)
     const opacity = compilePreviewOpacity(effects, localTimeUs)
+    const transformStyle = compilePreviewTransformStyle(effects, localTimeUs)
     return {
       filter: cssFilter || undefined,
-      opacity
+      opacity,
+      objectFit: transformStyle.objectFit,
+      transform: transformStyle.transform || undefined
     }
   }, [evaluation, clipEffects, playheadUs])
+
+  const activeTextOverlays = useMemo(() => {
+    if (!textOverlays || textOverlays.length === 0) return []
+    return textOverlays
+      .map((overlay) => ({
+        overlay,
+        opacity: evaluateTextOverlayPreviewOpacity(overlay, playheadUs)
+      }))
+      .filter((entry) => entry.opacity > 0.005)
+  }, [textOverlays, playheadUs])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -703,12 +732,13 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
               `Unable to decode video clip${visualLabel ? ` "${visualLabel}"` : ''}.`
             )
           }}
-          className={`h-full w-full cursor-pointer object-contain ${
-            visualKind === 'video' ? 'block' : 'hidden'
-          }`}
+          className={`h-full w-full cursor-pointer ${
+            activeVisualStyle.objectFit === 'cover' ? 'object-cover' : 'object-contain'
+          } ${visualKind === 'video' ? 'block' : 'hidden'}`}
           style={{
             filter: activeVisualStyle.filter,
-            opacity: activeVisualStyle.opacity
+            opacity: activeVisualStyle.opacity,
+            transform: activeVisualStyle.transform
           }}
         />
 
@@ -716,13 +746,57 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
           <img
             src={visualUrl}
             alt={visualLabel ?? 'Timeline image clip'}
-            className="h-full w-full object-contain"
+            className={`h-full w-full ${
+              activeVisualStyle.objectFit === 'cover' ? 'object-cover' : 'object-contain'
+            }`}
             style={{
               filter: activeVisualStyle.filter,
-              opacity: activeVisualStyle.opacity
+              opacity: activeVisualStyle.opacity,
+              transform: activeVisualStyle.transform
             }}
             draggable={false}
           />
+        )}
+
+        {/* Active UTF-8 Text Overlays (M19.5 preview parity; React-escaped text nodes) */}
+        {activeTextOverlays.length > 0 && (
+          <div className="pointer-events-none absolute inset-3 overflow-hidden">
+            {activeTextOverlays.map(({ overlay, opacity }) => {
+              const translateX =
+                overlay.alignment === 'left'
+                  ? '0%'
+                  : overlay.alignment === 'right'
+                    ? '-100%'
+                    : '-50%'
+              return (
+                <div
+                  key={overlay.id}
+                  style={{
+                    position: 'absolute',
+                    left: `${(Math.max(0.02, Math.min(0.98, overlay.positionX)) * 100).toFixed(2)}%`,
+                    top: `${(Math.max(0.04, Math.min(0.96, overlay.positionY)) * 100).toFixed(2)}%`,
+                    transform: `translate(${translateX}, -50%)`,
+                    opacity,
+                    fontFamily: overlay.fontFamily,
+                    fontSize: `${Math.max(12, Math.min(48, Math.round(overlay.fontSize * 0.45)))}px`,
+                    color: overlay.colorHex,
+                    backgroundColor:
+                      overlay.backgroundHex && overlay.backgroundOpacity > 0
+                        ? hexToRgba(overlay.backgroundHex, overlay.backgroundOpacity)
+                        : undefined,
+                    padding: '4px 10px',
+                    borderRadius: '4px',
+                    textAlign: overlay.alignment,
+                    whiteSpace: 'pre-wrap',
+                    maxWidth: '90%',
+                    lineHeight: 1.25
+                  }}
+                >
+                  {overlay.text}
+                </div>
+              )
+            })}
+          </div>
         )}
 
         {(!project || totalDurationUs === 0) && (

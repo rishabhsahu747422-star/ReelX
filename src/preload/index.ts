@@ -28,11 +28,24 @@ import type {
   ValidateDraftApplyResponse
 } from '../shared/timelineDraft'
 import type {
+  CompileCreativeTimelineDraftRequest,
+  CreativeTimelineDraft,
+  ValidateCreativeDraftApplyRequest,
+  ValidateCreativeDraftApplyResponse
+} from '../shared/creativeTimelineDraft'
+import type { TextOverlay } from '../shared/textOverlays'
+import type {
   GetSceneUnderstandingResponse,
   RunSceneUnderstandingRequest,
   SceneUnderstandingResult,
   VisionModelCapability
 } from '../shared/sceneUnderstanding'
+import type { ContentFormatProfile } from '../shared/contentFormats'
+import type {
+  CreativeDirectionProposal,
+  CreativeEditPlan,
+  CreativeEditPlanListEntry
+} from '../shared/creativeEditPlan'
 import type {
   AnalysisCacheStats,
   AnalysisJob,
@@ -178,6 +191,7 @@ const api: ReelXPreloadApi = {
     checkCapabilities: (): Promise<
       IpcResult<{
         libx264: boolean
+        h264Nvenc?: boolean
         aac: boolean
         ffmpegAvailable: boolean
         filters: EditingFilterCapabilities
@@ -354,7 +368,62 @@ const api: ReelXPreloadApi = {
     cancelSceneUnderstanding: (payload: {
       requestId: string
     }): Promise<IpcResult<{ cancelled: boolean }>> =>
-      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelSceneUnderstanding, payload)
+      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelSceneUnderstanding, payload),
+    listContentFormats: (): Promise<IpcResult<{ formats: ContentFormatProfile[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.listContentFormats),
+    generateAutoCreativePlan: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<IpcResult<CreativeEditPlan>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.generateAutoCreativePlan, payload),
+    proposeCreativeDirections: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<
+      IpcResult<{
+        directions: CreativeDirectionProposal[]
+        warnings: string[]
+        provider: AiProviderId
+        model: string
+        fallbackUsed: boolean
+        projectFingerprint: string
+      }>
+    > => ipcRenderer.invoke(IPC_CHANNELS.ai.proposeCreativeDirections, payload),
+    generateCreativeExecutionPlan: (payload: {
+      requestId?: string
+      project: Project
+      selectedDirection: CreativeDirectionProposal
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<IpcResult<CreativeEditPlan>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.generateCreativeExecutionPlan, payload),
+    listCreativePlans: (payload: {
+      project: Project
+    }): Promise<IpcResult<{ plans: CreativeEditPlanListEntry[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.listCreativePlans, payload),
+    deleteCreativePlan: (payload: {
+      planId: string
+    }): Promise<IpcResult<{ deleted: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.deleteCreativePlan, payload),
+    cancelCreativePlan: (payload: {
+      requestId: string
+    }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.cancelCreativePlan, payload),
+    compileCreativeTimelineDraft: (
+      payload: CompileCreativeTimelineDraftRequest
+    ): Promise<IpcResult<CreativeTimelineDraft>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.compileCreativeTimelineDraft, payload),
+    validateCreativeTimelineDraftApply: (
+      payload: ValidateCreativeDraftApplyRequest
+    ): Promise<IpcResult<ValidateCreativeDraftApplyResponse>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ai.validateCreativeTimelineDraftApply, payload)
   },
   editingTools: {
     getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>
@@ -369,6 +438,13 @@ const api: ReelXPreloadApi = {
       projectId: string
     }): Promise<IpcResult<{ deleted: boolean }>> =>
       ipcRenderer.invoke(IPC_CHANNELS.editingTools.deleteProjectEffects, payload),
+    getProjectTextOverlays: (payload: { projectId: string }): Promise<IpcResult<TextOverlay[]>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.getProjectTextOverlays, payload),
+    saveProjectTextOverlays: (payload: {
+      projectId: string
+      textOverlays: TextOverlay[]
+    }): Promise<IpcResult<TextOverlay[]>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.editingTools.saveProjectTextOverlays, payload),
     listPresets: (): Promise<IpcResult<ToolPreset[]>> =>
       ipcRenderer.invoke(IPC_CHANNELS.editingTools.listPresets),
     savePreset: (payload: { preset: ToolPreset }): Promise<IpcResult<ToolPreset>> =>

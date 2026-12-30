@@ -81,7 +81,7 @@ export function EditorShellView({
   const [isExportOpen, setIsExportOpen] = useState(false)
   const [analysisModal, setAnalysisModal] = useState<{
     open: boolean
-    initialTab: 'overview' | 'plan'
+    initialTab: 'overview' | 'plan' | 'creative'
   }>({ open: false, initialTab: 'overview' })
 
   // Resizable studio layout state (bounds tuned for 1366×768 through 1920×1080)
@@ -211,9 +211,9 @@ export function EditorShellView({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setAnalysisModal({ open: true, initialTab: 'plan' })}
+            onClick={() => setAnalysisModal({ open: true, initialTab: 'creative' })}
             disabled={!activeProject}
-            title="Generate, preview, and apply an AI edit"
+            title="Run Auto Edit or Creative Edit workflow"
             className="border-[#5b7fff]/30 bg-[#5b7fff]/12 text-[#c8d6ff] hover:border-[#5b7fff]/55 hover:bg-[#5b7fff]/22"
           >
             <Sparkles className="h-3.5 w-3.5 text-[#8aa4ff]" />
@@ -658,6 +658,7 @@ export function EditorShellView({
         project={activeProject}
         selectedAssetId={selectedAssetId}
         initialTab={analysisModal.initialTab}
+        onOpenExport={() => setIsExportOpen(true)}
         onClose={() => setAnalysisModal((prev) => ({ ...prev, open: false }))}
       />
     </div>

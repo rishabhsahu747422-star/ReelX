@@ -1,11 +1,18 @@
 import type { Track } from '@shared/project'
 import type { ClipEffectsMap } from '@shared/editingTools'
+import type { TextOverlay } from '@shared/textOverlays'
 import {
   computeProjectRevision,
   type TimelineDraft,
   type ValidateDraftApplyRequest,
   type ValidateDraftApplyResponse
 } from '@shared/timelineDraft'
+import type {
+  CreativeDraftExecutionReport,
+  CreativeTimelineDraft,
+  ValidateCreativeDraftApplyRequest,
+  ValidateCreativeDraftApplyResponse
+} from '@shared/creativeTimelineDraft'
 import { useProjectStore } from '../store/projectStore'
 import { useTimelineStore } from '../store/timelineStore'
 import { bridge } from './bridge'
@@ -270,6 +277,231 @@ export async function applyTimelineDraft(
       ok: false,
       code: 'COMMIT_FAILED',
       message: `Draft application failed and was rolled back: ${message}`,
+      errors: [message]
+    }
+  }
+}
+
+export type ApplyCreativeDraftResult =
+  | {
+      ok: true
+      draftId: string
+      executionReport: CreativeDraftExecutionReport
+      warnings: string[]
+    }
+  | {
+      ok: false
+      code: ApplyDraftErrorCode
+      message: string
+      errors: string[]
+    }
+
+export interface ApplyCreativeTimelineDraftOptions {
+  validateFn?: (
+    payload: ValidateCreativeDraftApplyRequest
+  ) => Promise<
+    { ok: true; data: ValidateCreativeDraftApplyResponse } | { ok: false; error: { message: string } }
+  >
+  beforeCommitHook?: () => void
+  afterCommitHook?: () => void
+}
+
+/**
+ * Atomically applies a validated M19.5 multi-asset CreativeTimelineDraft (clips + M18 effects
+ * + UTF-8 text overlays) through `commitTracksAndEffects()` as ONE logical undo step.
+ */
+export async function applyCreativeTimelineDraft(
+  draft: CreativeTimelineDraft,
+  options?: ApplyCreativeTimelineDraftOptions
+): Promise<ApplyCreativeDraftResult> {
+  const projectState = useProjectStore.getState()
+  const project = projectState.activeProject
+
+  if (!project) {
+    return {
+      ok: false,
+      code: 'NO_PROJECT',
+      message: 'No active project is open.',
+      errors: ['No active project is open.']
+    }
+  }
+  if (draft.projectId !== project.id) {
+    return {
+      ok: false,
+      code: 'WRONG_PROJECT',
+      message: 'This creative draft belongs to a different project.',
+      errors: [`Draft project "${draft.projectId}" does not match active project "${project.id}".`]
+    }
+  }
+  if (hasDraftBeenApplied(project.id, draft.draftId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_APPLIED',
+      message: 'This creative draft has already been applied in this session.',
+      errors: ['Duplicate creative draft application prevented.']
+    }
+  }
+  if (draft.projectRevision !== computeProjectRevision(project)) {
+    return {
+      ok: false,
+      code: 'STALE_PROJECT',
+      message: 'The project changed after this creative draft was compiled. Recompile before applying.',
+      errors: ['Project revision mismatch.']
+    }
+  }
+
+  const validateFn =
+    options?.validateFn ?? ((payload) => bridge.ai.validateCreativeTimelineDraftApply(payload))
+  let validationWarnings: string[] = []
+
+  try {
+    const res = await validateFn({
+      draft,
+      project,
+      existingClipEffects: projectState.clipEffects
+    })
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: 'VALIDATION_FAILED',
+        message: res.error.message,
+        errors: [res.error.message]
+      }
+    }
+    if (!res.data.valid) {
+      const errs = res.data.errors.length ? res.data.errors : ['Creative draft validation failed.']
+      return {
+        ok: false,
+        code: 'VALIDATION_FAILED',
+        message: errs.join(' '),
+        errors: errs
+      }
+    }
+    validationWarnings = res.data.warnings
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Pre-apply validation failed.'
+    return {
+      ok: false,
+      code: 'VALIDATION_FAILED',
+      message,
+      errors: [message]
+    }
+  }
+
+  const latestState = useProjectStore.getState()
+  const latestProject = latestState.activeProject
+  if (!latestProject || latestProject.id !== project.id) {
+    return {
+      ok: false,
+      code: 'WRONG_PROJECT',
+      message: 'Active project changed during validation.',
+      errors: ['Active project changed during async validation.']
+    }
+  }
+  if (computeProjectRevision(latestProject) !== draft.projectRevision) {
+    return {
+      ok: false,
+      code: 'STALE_PROJECT',
+      message: 'Timeline changed during validation. Recompile before applying.',
+      errors: ['Project revision changed during async validation.']
+    }
+  }
+  if (hasDraftBeenApplied(latestProject.id, draft.draftId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_APPLIED',
+      message: 'This creative draft has already been applied.',
+      errors: ['Duplicate creative draft application prevented.']
+    }
+  }
+
+  const rollbackProject = structuredClone(latestProject)
+  const rollbackEffects = structuredClone(latestState.clipEffects) as ClipEffectsMap
+  const rollbackOverlays = structuredClone(latestState.textOverlays) as TextOverlay[]
+  const rollbackUndo = structuredClone(latestState.undoStack) as Track[][]
+  const rollbackRedo = structuredClone(latestState.redoStack) as Track[][]
+  const rollbackEffectUndo = structuredClone(latestState.effectUndoStack) as ClipEffectsMap[]
+  const rollbackEffectRedo = structuredClone(latestState.effectRedoStack) as ClipEffectsMap[]
+  const rollbackOverlayUndo = structuredClone(latestState.textOverlayUndoStack) as TextOverlay[][]
+  const rollbackOverlayRedo = structuredClone(latestState.textOverlayRedoStack) as TextOverlay[][]
+  const rollbackIsDirty = latestState.isDirty
+  const rollbackNotice = latestState.notice
+
+  const restoreRollbackSnapshot = (): void => {
+    useProjectStore.setState({
+      activeProject: rollbackProject,
+      clipEffects: rollbackEffects,
+      textOverlays: rollbackOverlays,
+      activeEffectsGesture: null,
+      undoStack: rollbackUndo,
+      redoStack: rollbackRedo,
+      effectUndoStack: rollbackEffectUndo,
+      effectRedoStack: rollbackEffectRedo,
+      textOverlayUndoStack: rollbackOverlayUndo,
+      textOverlayRedoStack: rollbackOverlayRedo,
+      isDirty: rollbackIsDirty,
+      notice: rollbackNotice
+    })
+  }
+
+  try {
+    options?.beforeCommitHook?.()
+
+    const nextOverlays =
+      draft.placementMode === 'replace_timeline'
+        ? draft.proposedTextOverlays
+        : [...rollbackOverlays, ...draft.proposedTextOverlays]
+
+    const commitRes = useProjectStore
+      .getState()
+      .commitTracksAndEffects(
+        draft.proposedNextTracks,
+        draft.proposedNextClipEffects,
+        nextOverlays
+      )
+    if (!commitRes.ok) {
+      restoreRollbackSnapshot()
+      return {
+        ok: false,
+        code: 'COMMIT_FAILED',
+        message: commitRes.reason,
+        errors: [commitRes.reason]
+      }
+    }
+
+    options?.afterCommitHook?.()
+
+    appliedDraftKeys.add(draftKey(latestProject.id, draft.draftId))
+
+    const updatedProject = useProjectStore.getState().activeProject
+    if (updatedProject) {
+      useTimelineStore
+        .getState()
+        .pruneMissingSelection(
+          updatedProject.tracks.map((t) => t.id),
+          updatedProject.tracks.flatMap((t) => t.clips.map((c) => c.id))
+        )
+    }
+
+    useProjectStore
+      .getState()
+      .setNotice(
+        `Applied creative edit "${draft.planTitle}" (${draft.executionReport.appliedClipCount} clips, ${draft.executionReport.attachedEffectCount} effects). Press Ctrl+Z to undo.`
+      )
+
+    return {
+      ok: true,
+      draftId: draft.draftId,
+      executionReport: draft.executionReport,
+      warnings: validationWarnings
+    }
+  } catch (err) {
+    restoreRollbackSnapshot()
+    const message = err instanceof Error ? err.message : 'Unexpected error applying creative draft.'
+    return {
+      ok: false,
+      code: 'COMMIT_FAILED',
+      message: `Creative draft application failed and was rolled back: ${message}`,
       errors: [message]
     }
   }

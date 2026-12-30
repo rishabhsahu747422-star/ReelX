@@ -38,12 +38,15 @@ from .scene_detection import (
     _write_jpeg_atomic,
 )
 
-VISUAL_ANALYSIS_VERSION = "1.0.0"
+VISUAL_ANALYSIS_VERSION = "1.1.0"
 
 DHASH_MAX_HAMMING = 6
 MIN_USABLE_SHARPNESS = 12.0
 OVEREXPOSED_LUMA = 245
 UNDEREXPOSED_LUMA = 15
+ACTIVITY_CURVE_W = 64
+ACTIVITY_CURVE_H = 36
+ACTIVITY_CURVE_MAX_SAMPLES = 600
 
 
 def _gcd(a: int, b: int) -> int:
@@ -151,6 +154,97 @@ def _probe_video_detailed(ffprobe_bin: str, file_path: str) -> dict[str, Any] | 
         }
     except Exception:
         return None
+
+
+def _extract_activity_curve(
+    ffmpeg_bin: str,
+    file_path: str,
+    source_duration_us: int,
+    cancel_event: threading.Event,
+    cv2_mod: Any,
+    np_mod: Any,
+) -> dict[str, Any] | None:
+    """Streams tiny 64x36 grayscale frames to compute bounded motion/sharpness activity curve."""
+    if source_duration_us <= 0:
+        return None
+    dur_sec = source_duration_us / 1_000_000.0
+    # Default 2 Hz (500 ms interval), scaled smoothly down so long videos stay <= 600 samples.
+    raw_interval_ms = max(500, int(math.ceil((dur_sec * 1000.0) / float(ACTIVITY_CURVE_MAX_SAMPLES))))
+    sample_fps = 1000.0 / float(raw_interval_ms)
+    frame_bytes = ACTIVITY_CURVE_W * ACTIVITY_CURVE_H
+
+    cmd = [
+        ffmpeg_bin,
+        "-nostdin",
+        "-v",
+        "error",
+        "-i",
+        file_path,
+        "-vf",
+        f"fps={sample_fps:.5f},scale={ACTIVITY_CURVE_W}:{ACTIVITY_CURVE_H},format=gray",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "pipe:1",
+    ]
+    proc: subprocess.Popen[bytes] | None = None
+    timestamps_us: list[int] = []
+    motion_scores: list[float] = []
+    sharpness_scores: list[float] = []
+    mean_lumas: list[float] = []
+    prev_gray: Any = None
+    idx = 0
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            shell=False,
+            creationflags=_creation_flags(),
+        )
+        assert proc.stdout is not None
+        while idx < ACTIVITY_CURVE_MAX_SAMPLES:
+            if cancel_event.is_set():
+                return None
+            raw = _read_exact(proc.stdout, frame_bytes)
+            if len(raw) < frame_bytes:
+                break
+            gray = np_mod.frombuffer(raw, dtype=np_mod.uint8).reshape(
+                (ACTIVITY_CURVE_H, ACTIVITY_CURVE_W)
+            ).copy()
+            ts_us = min(source_duration_us, int(idx * raw_interval_ms * 1000))
+            if prev_gray is None:
+                motion = 0.0
+            else:
+                diff = cv2_mod.absdiff(gray, prev_gray)
+                motion = float(np_mod.mean(diff)) / 255.0
+            lap = cv2_mod.Laplacian(gray, cv2_mod.CV_64F)
+            sharp = float(lap.var())
+            luma = float(np_mod.mean(gray))
+            timestamps_us.append(ts_us)
+            motion_scores.append(round(max(0.0, min(1.0, motion)), 5))
+            sharpness_scores.append(round(max(0.0, sharp), 2))
+            mean_lumas.append(round(max(0.0, min(255.0, luma)), 2))
+            prev_gray = gray
+            idx += 1
+
+        if not timestamps_us:
+            return None
+        return {
+            "sampleIntervalMs": raw_interval_ms,
+            "timestampsUs": timestamps_us,
+            "motionScores": motion_scores,
+            "sharpnessScores": sharpness_scores,
+            "meanLumas": mean_lumas,
+        }
+    except Exception:
+        return None
+    finally:
+        if proc is not None:
+            _stop_process(proc)
 
 
 def _compute_dhash_and_tiny(cv2_mod: Any, np_mod: Any, gray: Any) -> tuple[str, Any]:
@@ -626,6 +720,15 @@ def run_visual_analysis(
             if isinstance(keyframe_dir_key, str) and len(keyframe_dir_key) == 64:
                 frame_dir_key = keyframe_dir_key
 
+        activity_curve = _extract_activity_curve(
+            ffmpeg_bin=ffmpeg_bin,
+            file_path=file_path,
+            source_duration_us=source_duration_us,
+            cancel_event=cancel_event,
+            cv2_mod=cv2,
+            np_mod=np,
+        )
+
         elapsed_ms = round((time.monotonic() - started) * 1000.0, 2)
         return {
             "analyzerId": "reelx.visual_analysis",
@@ -646,6 +749,7 @@ def run_visual_analysis(
             "elapsedMs": elapsed_ms,
             "sceneBoundariesUsed": scene_boundaries if effective_strategy == "scene_aware" else [],
             "frames": accepted,
+            "activityCurve": activity_curve,
         }
     finally:
         if staging_dir is not None:

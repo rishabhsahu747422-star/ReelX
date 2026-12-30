@@ -36,12 +36,23 @@ import { TranscriptPanel } from './TranscriptPanel'
 import { AudioAnalysisPanel } from './AudioAnalysisPanel'
 import { MediaIntelligenceOverviewPanel } from './MediaIntelligenceOverviewPanel'
 import { EditPlanPanel } from './EditPlanPanel'
+import { CreativeWorkflowPanel } from './CreativeWorkflowPanel'
+
+export type AnalysisDialogTab =
+  | 'overview'
+  | 'scenes'
+  | 'transcript'
+  | 'audio'
+  | 'plan'
+  | 'creative'
+  | 'system'
 
 interface AnalysisDialogProps {
   isOpen: boolean
   project: Project | null
   selectedAssetId: string | null
-  initialTab?: 'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'
+  initialTab?: AnalysisDialogTab
+  onOpenExport?: () => void
   onClose: () => void
 }
 
@@ -64,9 +75,10 @@ export function AnalysisDialog({
   project,
   selectedAssetId,
   initialTab = 'overview',
+  onOpenExport,
   onClose
 }: AnalysisDialogProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'scenes' | 'transcript' | 'audio' | 'plan' | 'system'>(initialTab)
+  const [activeTab, setActiveTab] = useState<AnalysisDialogTab>(initialTab)
 
   useEffect(() => {
     if (isOpen) {
@@ -389,12 +401,18 @@ export function AnalysisDialog({
             <Activity className="h-4.5 w-4.5 text-[#6384f5]" />
             <div>
               <h2 id="analysis-dialog-title" className="text-[14.5px] font-semibold text-[#f1f4f9]">
-                {activeTab === 'plan' ? 'AI Auto Edit' : 'Media Analysis'}
+                {activeTab === 'creative'
+                  ? 'AI Auto Edit & Creative Edit'
+                  : activeTab === 'plan'
+                    ? 'AI Edit Plan (Legacy Single-Asset)'
+                    : 'Media Analysis'}
               </h2>
               <p className="text-[11px] text-[#7c879b]">
-                {activeTab === 'plan'
-                  ? 'Select a plan, preview the sequence, and apply to the timeline.'
-                  : 'Local scene detection, transcription, audio levels, and worker queue.'}
+                {activeTab === 'creative'
+                  ? 'Analyze footage sequentially, generate Auto or Creative edits, apply atomically, and render separately.'
+                  : activeTab === 'plan'
+                    ? 'Select a plan, preview the sequence, and apply to the timeline.'
+                    : 'Local scene detection, transcription, audio levels, and worker queue.'}
               </p>
             </div>
           </div>
@@ -447,6 +465,17 @@ export function AnalysisDialog({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('creative')}
+                className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
+                  activeTab === 'creative'
+                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
+                    : 'text-[#8d98ab] hover:text-white'
+                }`}
+              >
+                Auto / Creative
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('plan')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'plan'
@@ -496,6 +525,13 @@ export function AnalysisDialog({
               refreshToken={overviewRefreshToken}
               onSelectAssetId={(id) => setTargetAssetId(id)}
               onOpenTab={(tab) => setActiveTab(tab)}
+              onClose={onClose}
+            />
+          ) : activeTab === 'creative' ? (
+            <CreativeWorkflowPanel
+              project={project}
+              initialAssetId={targetAssetId || selectedAssetId || ''}
+              onOpenExport={onOpenExport}
               onClose={onClose}
             />
           ) : activeTab === 'plan' ? (

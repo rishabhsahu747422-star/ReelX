@@ -26,11 +26,24 @@ import type {
   ValidateDraftApplyResponse
 } from '@shared/timelineDraft'
 import type {
+  CompileCreativeTimelineDraftRequest,
+  CreativeTimelineDraft,
+  ValidateCreativeDraftApplyRequest,
+  ValidateCreativeDraftApplyResponse
+} from '@shared/creativeTimelineDraft'
+import type { TextOverlay } from '@shared/textOverlays'
+import type {
   GetSceneUnderstandingResponse,
   RunSceneUnderstandingRequest,
   SceneUnderstandingResult,
   VisionModelCapability
 } from '@shared/sceneUnderstanding'
+import type { ContentFormatProfile } from '@shared/contentFormats'
+import type {
+  CreativeDirectionProposal,
+  CreativeEditPlan,
+  CreativeEditPlanListEntry
+} from '@shared/creativeEditPlan'
 import type {
   AnalysisCacheStats,
   AnalysisJob,
@@ -154,6 +167,7 @@ export const bridge = {
     checkCapabilities: (): Promise<
       IpcResult<{
         libx264: boolean
+        h264Nvenc?: boolean
         aac: boolean
         ffmpegAvailable: boolean
         filters: EditingFilterCapabilities
@@ -288,7 +302,62 @@ export const bridge = {
     cancelSceneUnderstanding: (payload: {
       requestId: string
     }): Promise<IpcResult<{ cancelled: boolean }>> =>
-      getApi().ai.cancelSceneUnderstanding(payload)
+      getApi().ai.cancelSceneUnderstanding(payload),
+    listContentFormats: (): Promise<IpcResult<{ formats: ContentFormatProfile[] }>> =>
+      getApi().ai.listContentFormats(),
+    generateAutoCreativePlan: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<IpcResult<CreativeEditPlan>> =>
+      getApi().ai.generateAutoCreativePlan(payload),
+    proposeCreativeDirections: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<
+      IpcResult<{
+        directions: CreativeDirectionProposal[]
+        warnings: string[]
+        provider: AiProviderId
+        model: string
+        fallbackUsed: boolean
+        projectFingerprint: string
+      }>
+    > => getApi().ai.proposeCreativeDirections(payload),
+    generateCreativeExecutionPlan: (payload: {
+      requestId?: string
+      project: Project
+      selectedDirection: CreativeDirectionProposal
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }): Promise<IpcResult<CreativeEditPlan>> =>
+      getApi().ai.generateCreativeExecutionPlan(payload),
+    listCreativePlans: (payload: {
+      project: Project
+    }): Promise<IpcResult<{ plans: CreativeEditPlanListEntry[] }>> =>
+      getApi().ai.listCreativePlans(payload),
+    deleteCreativePlan: (payload: {
+      planId: string
+    }): Promise<IpcResult<{ deleted: boolean }>> =>
+      getApi().ai.deleteCreativePlan(payload),
+    cancelCreativePlan: (payload: {
+      requestId: string
+    }): Promise<IpcResult<{ cancelled: boolean }>> =>
+      getApi().ai.cancelCreativePlan(payload),
+    compileCreativeTimelineDraft: (
+      payload: CompileCreativeTimelineDraftRequest
+    ): Promise<IpcResult<CreativeTimelineDraft>> =>
+      getApi().ai.compileCreativeTimelineDraft(payload),
+    validateCreativeTimelineDraftApply: (
+      payload: ValidateCreativeDraftApplyRequest
+    ): Promise<IpcResult<ValidateCreativeDraftApplyResponse>> =>
+      getApi().ai.validateCreativeTimelineDraftApply(payload)
   },
   editingTools: {
     getProjectEffects: (payload: { projectId: string }): Promise<IpcResult<ClipEffectsMap>> =>
@@ -302,6 +371,13 @@ export const bridge = {
       projectId: string
     }): Promise<IpcResult<{ deleted: boolean }>> =>
       getApi().editingTools.deleteProjectEffects(payload),
+    getProjectTextOverlays: (payload: { projectId: string }): Promise<IpcResult<TextOverlay[]>> =>
+      getApi().editingTools.getProjectTextOverlays(payload),
+    saveProjectTextOverlays: (payload: {
+      projectId: string
+      textOverlays: TextOverlay[]
+    }): Promise<IpcResult<TextOverlay[]>> =>
+      getApi().editingTools.saveProjectTextOverlays(payload),
     listPresets: (): Promise<IpcResult<ToolPreset[]>> => getApi().editingTools.listPresets(),
     savePreset: (payload: { preset: ToolPreset }): Promise<IpcResult<ToolPreset>> =>
       getApi().editingTools.savePreset(payload),

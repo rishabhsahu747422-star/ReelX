@@ -436,7 +436,25 @@ export const KeyframeExtractionResultSchema = z
   })
   .strict()
 
-export const AUDIO_ANALYSIS_VERSION = '1.0.0' as const
+export const AUDIO_ANALYSIS_VERSION = '1.1.0' as const
+
+export const DOMINANT_AUDIO_CLASSES = ['speech', 'music', 'mixed', 'ambient', 'silence'] as const
+export type DominantAudioClass = (typeof DOMINANT_AUDIO_CLASSES)[number]
+export const DominantAudioClassSchema = z.enum(DOMINANT_AUDIO_CLASSES)
+
+export const AudioRhythmProfileSchema = z
+  .object({
+    windowMs: z.number().int().positive(),
+    rmsEnergyCurve: z.array(z.number().min(0).max(1)).max(500),
+    onsetTimestampsUs: z.array(z.number().int().nonnegative()).max(2000),
+    estimatedBpm: z.number().min(40).max(240).nullable(),
+    bpmConfidence: z.number().min(0).max(1),
+    beatTimestampsUs: z.array(z.number().int().nonnegative()).max(2000),
+    dominantContent: DominantAudioClassSchema
+  })
+  .strict()
+
+export type AudioRhythmProfile = z.infer<typeof AudioRhythmProfileSchema>
 
 export const AudioAnalysisConfigSchema = z
   .object({
@@ -445,7 +463,8 @@ export const AudioAnalysisConfigSchema = z
     minSilenceDurationMs: z.number().int().min(50).max(30_000).default(500),
     detectLowVolume: z.boolean().default(true),
     lowVolumeThresholdDb: z.number().min(-80).max(-5).default(-25),
-    minLowVolumeDurationMs: z.number().int().min(200).max(60_000).default(2000)
+    minLowVolumeDurationMs: z.number().int().min(200).max(60_000).default(2000),
+    analyzeRhythm: z.boolean().default(true)
   })
   .strict()
 
@@ -500,6 +519,7 @@ export const AudioAnalysisResultSchema = z
     silenceIntervals: z.array(SilenceIntervalSchema),
     lowVolumeIntervals: z.array(SilenceIntervalSchema),
     totalSilenceDurationUs: z.number().int().nonnegative(),
+    rhythm: AudioRhythmProfileSchema.optional(),
     elapsedMs: z.number().nonnegative(),
     notes: z.array(z.string())
   })
@@ -546,7 +566,7 @@ export function validateAudioIntervals(
   return { valid: true }
 }
 
-export const VISUAL_ANALYSIS_VERSION = '1.0.0' as const
+export const VISUAL_ANALYSIS_VERSION = '1.1.0' as const
 export const MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION = 1 as const
 
 export const VISUAL_SAMPLING_STRATEGIES = ['scene_aware', 'interval'] as const
@@ -601,6 +621,24 @@ export const SceneBoundaryRefSchema = z
 
 export type SceneBoundaryRef = z.infer<typeof SceneBoundaryRefSchema>
 
+export const VisualActivityCurveSchema = z
+  .object({
+    sampleIntervalMs: z.number().int().min(100).max(60_000),
+    timestampsUs: z.array(z.number().int().nonnegative()).max(600),
+    motionScores: z.array(z.number().min(0).max(1)).max(600),
+    sharpnessScores: z.array(z.number().min(0)).max(600),
+    meanLumas: z.array(z.number().min(0).max(255)).max(600)
+  })
+  .strict()
+  .refine(
+    (c) =>
+      c.timestampsUs.length === c.motionScores.length &&
+      c.timestampsUs.length === c.sharpnessScores.length &&
+      c.timestampsUs.length === c.meanLumas.length,
+    'VisualActivityCurve arrays must have identical length.'
+  )
+export type VisualActivityCurve = z.infer<typeof VisualActivityCurveSchema>
+
 export const VisualAnalysisResultSchema = z
   .object({
     analyzerId: z.literal('reelx.visual_analysis'),
@@ -620,7 +658,8 @@ export const VisualAnalysisResultSchema = z
     decodeBackend: z.string().min(1),
     elapsedMs: z.number().nonnegative(),
     sceneBoundariesUsed: z.array(SceneBoundaryRefSchema),
-    frames: z.array(VisualFrameSampleSchema)
+    frames: z.array(VisualFrameSampleSchema),
+    activityCurve: VisualActivityCurveSchema.nullable().optional()
   })
   .strict()
 

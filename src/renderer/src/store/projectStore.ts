@@ -9,6 +9,7 @@ import {
 } from '@shared/project'
 import { ClipEffectsMapSchema, type ClipEffectsMap } from '@shared/editingTools'
 import { pruneClipEffectsMap } from '@shared/effectStack'
+import type { TextOverlay } from '@shared/textOverlays'
 import { normalizeMediaPathKey } from '@shared/media'
 import { areTracksReferentiallyValid } from '@shared/timeline'
 
@@ -25,6 +26,9 @@ export interface ProjectStoreState {
   // Sidecar-persisted editing tool effect stacks (M18, keeps `.reelx.json` at schemaVersion: 1)
   clipEffects: ClipEffectsMap
 
+  // Sidecar-persisted UTF-8 text overlays (M19.5, keeps `.reelx.json` at schemaVersion: 1)
+  textOverlays: TextOverlay[]
+
   // Active transient slider-drag gesture snapshot for undo coalescing (M18.1)
   activeEffectsGesture: {
     tracks: Track[]
@@ -32,11 +36,13 @@ export interface ProjectStoreState {
   } | null
 
   // Single unified bounded undo/redo history:
-  // `undoStack[i]` and `effectUndoStack[i]` always represent the same logical snapshot (1:1 lockstep).
+  // `undoStack[i]`, `effectUndoStack[i]`, and `textOverlayUndoStack[i]` stay 1:1 lockstep.
   undoStack: Track[][]
   redoStack: Track[][]
   effectUndoStack: ClipEffectsMap[]
   effectRedoStack: ClipEffectsMap[]
+  textOverlayUndoStack: TextOverlay[][]
+  textOverlayRedoStack: TextOverlay[][]
 
   // Recent projects state
   recentProjects: RecentProjectEntry[]
@@ -51,6 +57,7 @@ export interface ProjectStoreState {
   // Pure state transitions (no filesystem/IPC calls inside store)
   setLoadedProject: (project: Project, filePath: string, notice?: string | null) => void
   setLoadedEffects: (effects: ClipEffectsMap, markClean?: boolean) => void
+  setTextOverlays: (overlays: TextOverlay[]) => void
   markEffectsSaved: (effects: ClipEffectsMap) => void
   markSaved: (project: Project, filePath: string, notice?: string | null) => void
   clearActiveProject: () => void
@@ -67,7 +74,8 @@ export interface ProjectStoreState {
   cancelEffectsGesture: () => void
   commitTracksAndEffects: (
     nextTracks: Track[],
-    nextEffects: ClipEffectsMap
+    nextEffects: ClipEffectsMap,
+    nextTextOverlays?: TextOverlay[]
   ) => { ok: true } | { ok: false; reason: string }
   undoTracks: () => boolean
   redoTracks: () => boolean
@@ -135,12 +143,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   isDirty: false,
 
   clipEffects: {},
+  textOverlays: [],
   activeEffectsGesture: null,
 
   undoStack: [],
   redoStack: [],
   effectUndoStack: [],
   effectRedoStack: [],
+  textOverlayUndoStack: [],
+  textOverlayRedoStack: [],
 
   recentProjects: [],
 
@@ -158,14 +169,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       lastSavedSnapshot: snapshot,
       lastSavedEffectsSnapshot: '{}',
       clipEffects: {},
+      textOverlays: [],
       activeEffectsGesture: null,
       isDirty: false,
       undoStack: [],
       redoStack: [],
       effectUndoStack: [],
       effectRedoStack: [],
+      textOverlayUndoStack: [],
+      textOverlayRedoStack: [],
       error: null,
       notice
+    })
+  },
+
+  setTextOverlays: (overlays) => {
+    set({
+      textOverlays: structuredClone(overlays) as TextOverlay[]
     })
   },
 
@@ -224,12 +244,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       lastSavedSnapshot: null,
       lastSavedEffectsSnapshot: null,
       clipEffects: {},
+      textOverlays: [],
       activeEffectsGesture: null,
       isDirty: false,
       undoStack: [],
       redoStack: [],
       effectUndoStack: [],
       effectRedoStack: [],
+      textOverlayUndoStack: [],
+      textOverlayRedoStack: [],
       error: null,
       notice: null
     }),
@@ -491,12 +514,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const nextEffectUndo = [...get().effectUndoStack, cloneEffects(gesture.effects)].slice(
       -MAX_TIMELINE_HISTORY
     )
+    const nextOverlayUndo = [
+      ...get().textOverlayUndoStack,
+      structuredClone(get().textOverlays) as TextOverlay[]
+    ].slice(-MAX_TIMELINE_HISTORY)
     set({
       activeEffectsGesture: null,
       undoStack: nextUndo,
       redoStack: [],
       effectUndoStack: nextEffectUndo,
       effectRedoStack: [],
+      textOverlayUndoStack: nextOverlayUndo,
+      textOverlayRedoStack: [],
       isDirty: computeIsDirty(
         current,
         currentEffects,
@@ -528,7 +557,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     })
   },
 
-  commitTracksAndEffects: (nextTracks, nextEffects) => {
+  commitTracksAndEffects: (nextTracks, nextEffects, nextTextOverlays) => {
     const current = get().activeProject
     if (!current) {
       return { ok: false, reason: 'No active project.' }
@@ -556,11 +585,19 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }
 
     const currentEffects = get().clipEffects
+    const currentOverlays = get().textOverlays
+    const resolvedOverlays =
+      nextTextOverlays !== undefined
+        ? (structuredClone(nextTextOverlays) as TextOverlay[])
+        : currentOverlays
     const tracksUnchanged = serializeTracks(current.tracks) === serializeTracks(nextTracks)
     const effectsUnchanged = serializeEffects(currentEffects) === serializeEffects(parsedEffects.data)
+    const overlaysUnchanged =
+      nextTextOverlays === undefined ||
+      JSON.stringify(currentOverlays) === JSON.stringify(resolvedOverlays)
 
     // Avoid duplicate history entries when state did not actually change.
-    if (tracksUnchanged && effectsUnchanged) {
+    if (tracksUnchanged && effectsUnchanged && overlaysUnchanged) {
       return { ok: true }
     }
 
@@ -568,6 +605,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const nextEffectUndo = [...get().effectUndoStack, cloneEffects(currentEffects)].slice(
       -MAX_TIMELINE_HISTORY
     )
+    const nextOverlayUndo = [
+      ...get().textOverlayUndoStack,
+      structuredClone(currentOverlays) as TextOverlay[]
+    ].slice(-MAX_TIMELINE_HISTORY)
 
     const nextProject: Project = {
       ...current,
@@ -577,10 +618,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       activeProject: nextProject,
       clipEffects: cloneEffects(parsedEffects.data),
+      textOverlays: resolvedOverlays,
       undoStack: nextUndo,
       redoStack: [],
       effectUndoStack: nextEffectUndo,
       effectRedoStack: [],
+      textOverlayUndoStack: nextOverlayUndo,
+      textOverlayRedoStack: [],
       isDirty: computeIsDirty(
         nextProject,
         parsedEffects.data,
@@ -599,6 +643,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().activeProject
     const undoStack = get().undoStack
     const effectUndoStack = get().effectUndoStack
+    const textOverlayUndoStack = get().textOverlayUndoStack
     const savedSnapshot = get().lastSavedSnapshot
     const savedEffectsSnapshot = get().lastSavedEffectsSnapshot
     if (!current || undoStack.length === 0) return false
@@ -613,12 +658,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }
 
     const previousEffects = effectUndoStack[effectUndoStack.length - 1] ?? {}
+    const previousOverlays = textOverlayUndoStack[textOverlayUndoStack.length - 1] ?? []
     const nextUndo = undoStack.slice(0, -1)
     const nextEffectUndo = effectUndoStack.slice(0, -1)
+    const nextOverlayUndo = textOverlayUndoStack.slice(0, -1)
     const nextRedo = [...get().redoStack, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
     const nextEffectRedo = [...get().effectRedoStack, cloneEffects(get().clipEffects)].slice(
       -MAX_TIMELINE_HISTORY
     )
+    const nextOverlayRedo = [
+      ...get().textOverlayRedoStack,
+      structuredClone(get().textOverlays) as TextOverlay[]
+    ].slice(-MAX_TIMELINE_HISTORY)
     const nextProject: Project = {
       ...current,
       tracks: cloneTracks(previousTracks)
@@ -631,10 +682,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       activeProject: nextProject,
       clipEffects: restoredEffects,
+      textOverlays: structuredClone(previousOverlays) as TextOverlay[],
       undoStack: nextUndo,
       redoStack: nextRedo,
       effectUndoStack: nextEffectUndo,
       effectRedoStack: nextEffectRedo,
+      textOverlayUndoStack: nextOverlayUndo,
+      textOverlayRedoStack: nextOverlayRedo,
       isDirty: computeIsDirty(
         nextProject,
         restoredEffects,
@@ -654,6 +708,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().activeProject
     const redoStack = get().redoStack
     const effectRedoStack = get().effectRedoStack
+    const textOverlayRedoStack = get().textOverlayRedoStack
     const savedSnapshot = get().lastSavedSnapshot
     const savedEffectsSnapshot = get().lastSavedEffectsSnapshot
     if (!current || redoStack.length === 0) return false
@@ -667,12 +722,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }
 
     const restoredRawEffects = effectRedoStack[effectRedoStack.length - 1] ?? {}
+    const restoredOverlays = textOverlayRedoStack[textOverlayRedoStack.length - 1] ?? []
     const nextRedo = redoStack.slice(0, -1)
     const nextEffectRedo = effectRedoStack.slice(0, -1)
+    const nextOverlayRedo = textOverlayRedoStack.slice(0, -1)
     const nextUndo = [...get().undoStack, cloneTracks(current.tracks)].slice(-MAX_TIMELINE_HISTORY)
     const nextEffectUndo = [...get().effectUndoStack, cloneEffects(get().clipEffects)].slice(
       -MAX_TIMELINE_HISTORY
     )
+    const nextOverlayUndo = [
+      ...get().textOverlayUndoStack,
+      structuredClone(get().textOverlays) as TextOverlay[]
+    ].slice(-MAX_TIMELINE_HISTORY)
     const nextProject: Project = {
       ...current,
       tracks: cloneTracks(restoredTracks)
@@ -685,10 +746,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       activeProject: nextProject,
       clipEffects: restoredEffects,
+      textOverlays: structuredClone(restoredOverlays) as TextOverlay[],
       undoStack: nextUndo,
       redoStack: nextRedo,
       effectUndoStack: nextEffectUndo,
       effectRedoStack: nextEffectRedo,
+      textOverlayUndoStack: nextOverlayUndo,
+      textOverlayRedoStack: nextOverlayRedo,
       isDirty: computeIsDirty(
         nextProject,
         restoredEffects,

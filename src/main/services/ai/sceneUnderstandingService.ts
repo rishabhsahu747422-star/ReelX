@@ -58,6 +58,7 @@ function buildSystemPrompt(): string {
     'Allowed shotType values: wide, medium, closeup, detail, selfie_vlog, unknown.',
     'Allowed observationType values: shot, action, context, quality, moment.',
     'Allowed contextCategories values: gym_environment, exercise_equipment, workout_activity, physique_posing, rest_period, walking_preparation, camera_facing_speech, non_gym, unknown.',
+    'For stylized logos, Roman numerals, or partially visible/animated text, describe visible shapes and colors factually instead of guessing brand names or letters; if text reading is uncertain, mark confidence below 0.55 and explain uncertaintyReason.',
     'Keep description to 1 concise factual sentence and actionMoment to 1 short phrase (or null if static/no action).',
     'Never output markdown fences, commentary, shell commands, or code.'
   ].join('\n')

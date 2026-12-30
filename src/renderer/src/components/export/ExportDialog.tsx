@@ -48,13 +48,19 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
   const [fpsProfile, setFpsProfile] = useState<ExportFpsProfile>('project')
   const [quality, setQuality] = useState<ExportQualityPreset>('balanced')
   const [audioBitrateKbps, setAudioBitrateKbps] = useState<number>(192)
+  const [preferNvenc, setPreferNvenc] = useState(true)
 
   const [capabilities, setCapabilities] = useState<{
     ffmpegAvailable: boolean
     libx264: boolean
+    h264Nvenc?: boolean
     aac: boolean
   } | null>(null)
   const [isCheckingCaps, setIsCheckingCaps] = useState(false)
+
+  const activeTextOverlayCount = useProjectStore(
+    (s) => s.textOverlays.filter((o) => o.enabled && o.endUs > o.startUs).length
+  )
 
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const activeTaskIdRef = useRef<string | null>(null)
@@ -189,7 +195,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     const overwriteConfirmed = explicitOverwrite || confirmedOverwritePath === trimmedPath
 
     try {
-      const clipEffects = useProjectStore.getState().clipEffects
+      const { clipEffects, textOverlays } = useProjectStore.getState()
       const result = await bridge.export.start({
         project,
         settings: {
@@ -203,7 +209,9 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
           audioBitrateKbps,
           overwriteConfirmed
         },
-        ...(Object.keys(clipEffects).length > 0 ? { clipEffectsByClipId: clipEffects } : {})
+        ...(Object.keys(clipEffects).length > 0 ? { clipEffectsByClipId: clipEffects } : {}),
+        ...(textOverlays.length > 0 ? { textOverlays } : {}),
+        preferNvenc: Boolean(preferNvenc && capabilities?.h264Nvenc)
       })
 
       if (!result.ok) {
@@ -409,9 +417,33 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 {resolvedRes.width}×{resolvedRes.height} ·{' '}
                 {formatFrameRate(resolvedFps.fpsNumerator, resolvedFps.fpsDenominator)} · MP4
               </span>
-              <span className="font-mono text-[#c8cfdc]">
-                Duration {formatTimelineTimecode(totalDurationUs)}
-              </span>
+              <div className="flex items-center gap-2">
+                {activeTextOverlayCount > 0 && (
+                  <Badge tone="accent" className="text-[10px]">
+                    {activeTextOverlayCount} text overlay{activeTextOverlayCount === 1 ? '' : 's'}
+                  </Badge>
+                )}
+                <span className="font-mono text-[#c8cfdc]">
+                  Duration {formatTimelineTimecode(totalDurationUs)}
+                </span>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] pt-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#cfd6e3]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(preferNvenc && capabilities?.h264Nvenc)}
+                  disabled={isExporting || !capabilities?.h264Nvenc}
+                  onChange={(e) => setPreferNvenc(e.target.checked)}
+                  className="accent-[#6384f5]"
+                />
+                <span>
+                  Use GPU encoding (NVENC)
+                  {capabilities?.h264Nvenc
+                    ? ' — falls back to CPU libx264 automatically if unavailable'
+                    : ' — not detected on this FFmpeg build'}
+                </span>
+              </label>
             </div>
             <p className="mt-1 text-[10.5px] text-[#6e788a]">
               {QUALITY_PRESET_CONFIG[quality].description}. Top-most visible video track wins on

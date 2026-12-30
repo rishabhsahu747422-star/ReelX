@@ -70,7 +70,11 @@ export const REGISTERED_TOOL_IDS = [
   'audio.gain',
   'audio.fade',
   'color.basic',
-  'transform.opacity'
+  'color.grade',
+  'transform.opacity',
+  'transform.crop_fit',
+  'transition.fade',
+  'speed.ramp'
 ] as const
 export type RegisteredToolId = (typeof REGISTERED_TOOL_IDS)[number]
 export const RegisteredToolIdSchema = z.enum(REGISTERED_TOOL_IDS)
@@ -102,12 +106,55 @@ export const ColorBasicParamsSchema = z
   .strict()
 export type ColorBasicParams = z.infer<typeof ColorBasicParamsSchema>
 
+export const ColorGradeParamsSchema = z
+  .object({
+    temperature: z.number().finite().min(-1).max(1),
+    tint: z.number().finite().min(-1).max(1),
+    vignette: z.number().finite().min(0).max(1),
+    sharpen: z.number().finite().min(0).max(1)
+  })
+  .strict()
+export type ColorGradeParams = z.infer<typeof ColorGradeParamsSchema>
+
 export const TransformOpacityParamsSchema = z
   .object({
     opacity: z.number().finite().min(0).max(1)
   })
   .strict()
 export type TransformOpacityParams = z.infer<typeof TransformOpacityParamsSchema>
+
+/**
+ * mode: 0 = fit (letterbox), 1 = fill (center-crop cover e.g. 16:9->9:16), 2 = zoom_crop (manual zoom/pan).
+ */
+export const TransformCropFitParamsSchema = z
+  .object({
+    mode: z.number().int().min(0).max(2),
+    zoom: z.number().finite().min(1).max(4),
+    panX: z.number().finite().min(-1).max(1),
+    panY: z.number().finite().min(-1).max(1)
+  })
+  .strict()
+export type TransformCropFitParams = z.infer<typeof TransformCropFitParamsSchema>
+
+/**
+ * kind: 0 = crossfade (xfade/acrossfade), 1 = fade_to_black, 2 = dip_to_black.
+ * audioCrossfade: 0 = off, 1 = on.
+ */
+export const TransitionFadeParamsSchema = z
+  .object({
+    kind: z.number().int().min(0).max(2),
+    durationUs: z.number().int().min(0).max(5_000_000),
+    audioCrossfade: z.number().int().min(0).max(1)
+  })
+  .strict()
+export type TransitionFadeParams = z.infer<typeof TransitionFadeParamsSchema>
+
+export const SpeedRampParamsSchema = z
+  .object({
+    speedMultiplier: z.number().finite().min(0.25).max(4)
+  })
+  .strict()
+export type SpeedRampParams = z.infer<typeof SpeedRampParamsSchema>
 
 export interface EditingToolParamSpec {
   readonly key: string
@@ -154,25 +201,10 @@ export interface DeferredToolEntry {
 }
 
 /**
- * Tools intentionally NOT registered in `EDITING_TOOL_REGISTRY` yet.
- * Listed transparently so callers and future AI planners never assume fake support.
+ * Both `transform.crop_fit` and `transition.fade` were promoted into `EDITING_TOOL_REGISTRY` in M19.5.
+ * Kept empty for strict backward compatibility with existing exports.
  */
-export const DEFERRED_EDITING_TOOLS: readonly DeferredToolEntry[] = [
-  {
-    toolId: 'transform.crop_fit',
-    category: 'transform',
-    label: 'Crop & Fit',
-    reason: 'Deferred until interactive canvas framing handles and safe export crop/pad composition are built.',
-    plannedMilestone: 'M19+'
-  },
-  {
-    toolId: 'transition.fade',
-    category: 'transition',
-    label: 'Transition Fade',
-    reason: 'Deferred until cross-clip transition track anchors and xfade/acrossfade graph segments are implemented.',
-    plannedMilestone: 'M19+'
-  }
-] as const
+export const DEFERRED_EDITING_TOOLS: readonly DeferredToolEntry[] = [] as const
 
 export const EDITING_TOOL_REGISTRY: Readonly<Record<RegisteredToolId, EditingToolDescriptor>> = {
   'audio.gain': {
@@ -360,6 +392,238 @@ export const EDITING_TOOL_REGISTRY: Readonly<Record<RegisteredToolId, EditingToo
     aiMetadata: {
       intentTags: ['transform', 'opacity', 'fade', 'alpha', 'dim'],
       summary: 'Dim or fade a visual clip against the black project background.',
+      safeForAutoEdit: true
+    }
+  },
+  'color.grade': {
+    toolId: 'color.grade',
+    version: '1.0.0',
+    category: 'color',
+    label: 'Color Grade',
+    description: 'Warm/cool temperature, green/magenta tint, vignette, and sharpening.',
+    targetScopes: ['clip'],
+    supportedMediaTypes: ['video', 'image'],
+    implemented: true,
+    paramsSchema: ColorGradeParamsSchema,
+    defaultParams: { temperature: 0, tint: 0, vignette: 0, sharpen: 0 },
+    paramSpecs: [
+      {
+        key: 'temperature',
+        label: 'Temperature',
+        unit: 'offset',
+        min: -1,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: false,
+        description: 'Cool blue (-1) to warm amber (+1) midtone balance.'
+      },
+      {
+        key: 'tint',
+        label: 'Tint',
+        unit: 'offset',
+        min: -1,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: false,
+        description: 'Green (-1) to magenta (+1) midtone tint.'
+      },
+      {
+        key: 'vignette',
+        label: 'Vignette',
+        unit: 'ratio',
+        min: 0,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: false,
+        description: 'Subtle edge darkening intensity (0 off, 1 strong).'
+      },
+      {
+        key: 'sharpen',
+        label: 'Sharpen',
+        unit: 'ratio',
+        min: 0,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: false,
+        description: 'Unsharp mask clarity boost (0 off, 1 strong).'
+      }
+    ],
+    animatableParams: [],
+    previewSupport: 'approximate',
+    previewSupportNote:
+      'Preview approximates temperature/vignette with CSS filters; FFmpeg renders colorbalance, vignette, and unsharp accurately on export.',
+    exportSupport: 'ffmpeg_filter',
+    requiredFfmpegFilters: ['colorbalance', 'vignette', 'unsharp'],
+    aiMetadata: {
+      intentTags: ['color', 'temperature', 'warm', 'cool', 'tint', 'vignette', 'sharpen', 'cinematic'],
+      summary: 'Apply secondary color grade (temperature, tint, vignette, sharpen).',
+      safeForAutoEdit: true
+    }
+  },
+  'transform.crop_fit': {
+    toolId: 'transform.crop_fit',
+    version: '1.0.0',
+    category: 'transform',
+    label: 'Crop & Fit',
+    description: 'Controls fit (letterbox), fill (center-crop cover e.g. 9:16/1:1), and animated zoom/pan.',
+    targetScopes: ['clip'],
+    supportedMediaTypes: ['video', 'image'],
+    implemented: true,
+    paramsSchema: TransformCropFitParamsSchema,
+    defaultParams: { mode: 0, zoom: 1, panX: 0, panY: 0 },
+    paramSpecs: [
+      {
+        key: 'mode',
+        label: 'Mode',
+        unit: 'ratio',
+        min: 0,
+        max: 2,
+        step: 1,
+        defaultValue: 0,
+        animatable: false,
+        description: '0 = Fit (letterbox), 1 = Fill (cover crop), 2 = Zoom & Pan crop.'
+      },
+      {
+        key: 'zoom',
+        label: 'Zoom',
+        unit: 'ratio',
+        min: 1,
+        max: 4,
+        step: 0.05,
+        defaultValue: 1,
+        animatable: true,
+        description: 'Scale factor applied around the panned crop window (1.0–4.0×).'
+      },
+      {
+        key: 'panX',
+        label: 'Pan X',
+        unit: 'offset',
+        min: -1,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: true,
+        description: 'Horizontal crop offset (-1 left edge, 0 center, +1 right edge).'
+      },
+      {
+        key: 'panY',
+        label: 'Pan Y',
+        unit: 'offset',
+        min: -1,
+        max: 1,
+        step: 0.05,
+        defaultValue: 0,
+        animatable: true,
+        description: 'Vertical crop offset (-1 top edge, 0 center, +1 bottom edge).'
+      }
+    ],
+    animatableParams: ['zoom', 'panX', 'panY'],
+    previewSupport: 'approximate',
+    previewSupportNote:
+      'Preview applies CSS object-fit and transform scale/translate; FFmpeg applies exact crop+scale with animated zoom/pan on export.',
+    exportSupport: 'ffmpeg_filter',
+    requiredFfmpegFilters: ['crop'],
+    aiMetadata: {
+      intentTags: ['crop', 'fit', 'fill', 'reframe', '9:16', 'vertical', 'zoom', 'pan', 'ken-burns'],
+      summary: 'Reframe video (fit/fill/crop) for 9:16, 1:1, or 16:9 with optional animated zoom and pan.',
+      safeForAutoEdit: true
+    }
+  },
+  'transition.fade': {
+    toolId: 'transition.fade',
+    version: '1.0.0',
+    category: 'transition',
+    label: 'Transition',
+    description: 'Applies crossfade (xfade/acrossfade), fade to black, or dip to black at clip boundaries.',
+    targetScopes: ['clip'],
+    supportedMediaTypes: ['video', 'image'],
+    implemented: true,
+    paramsSchema: TransitionFadeParamsSchema,
+    defaultParams: { kind: 0, durationUs: 500_000, audioCrossfade: 1 },
+    paramSpecs: [
+      {
+        key: 'kind',
+        label: 'Kind',
+        unit: 'ratio',
+        min: 0,
+        max: 2,
+        step: 1,
+        defaultValue: 0,
+        animatable: false,
+        description: '0 = Crossfade into clip, 1 = Fade to black out, 2 = Dip to black (in/out).'
+      },
+      {
+        key: 'durationUs',
+        label: 'Duration',
+        unit: 'seconds',
+        min: 0,
+        max: 5_000_000,
+        step: 50_000,
+        defaultValue: 500_000,
+        animatable: false,
+        description: 'Transition duration in microseconds.'
+      },
+      {
+        key: 'audioCrossfade',
+        label: 'Audio Xfade',
+        unit: 'ratio',
+        min: 0,
+        max: 1,
+        step: 1,
+        defaultValue: 1,
+        animatable: false,
+        description: '1 = crossfade embedded audio alongside video crossfade, 0 = video only.'
+      }
+    ],
+    animatableParams: [],
+    previewSupport: 'approximate',
+    previewSupportNote:
+      'Preview applies opacity dip envelope near cut edges; FFmpeg renders exact xfade/acrossfade and fade-to-black on export.',
+    exportSupport: 'ffmpeg_filter',
+    requiredFfmpegFilters: ['xfade', 'acrossfade', 'fade'],
+    aiMetadata: {
+      intentTags: ['transition', 'crossfade', 'fade', 'dip-to-black', 'fade-to-black', 'smooth'],
+      summary: 'Transition between clips using crossfade, fade-to-black, or dip-to-black.',
+      safeForAutoEdit: true
+    }
+  },
+  'speed.ramp': {
+    toolId: 'speed.ramp',
+    version: '1.0.0',
+    category: 'effect',
+    label: 'Speed / Ramp',
+    description: 'Controls slow motion, fast motion, or keyframed piecewise speed ramps.',
+    targetScopes: ['clip'],
+    supportedMediaTypes: ['video'],
+    implemented: true,
+    paramsSchema: SpeedRampParamsSchema,
+    defaultParams: { speedMultiplier: 1 },
+    paramSpecs: [
+      {
+        key: 'speedMultiplier',
+        label: 'Speed',
+        unit: 'ratio',
+        min: 0.25,
+        max: 4,
+        step: 0.05,
+        defaultValue: 1,
+        animatable: true,
+        description: 'Playback speed multiplier (0.25× slow motion to 4.0× fast motion).'
+      }
+    ],
+    animatableParams: ['speedMultiplier'],
+    previewSupport: 'approximate',
+    previewSupportNote:
+      'Preview adjusts HTML5 playbackRate per animation frame; FFmpeg renders synchronized piecewise setpts + atempo segments on export.',
+    exportSupport: 'ffmpeg_filter',
+    requiredFfmpegFilters: ['volume'],
+    aiMetadata: {
+      intentTags: ['speed', 'slow-motion', 'slowmo', 'ramp', 'fast', 'timelapse'],
+      summary: 'Apply constant slow/fast motion or keyframed speed ramp with synchronized audio.',
       safeForAutoEdit: true
     }
   }
@@ -641,6 +905,15 @@ export interface EditingFilterCapabilities {
   fade: boolean
   colorchannelmixer: boolean
   geq: boolean
+  crop?: boolean
+  zoompan?: boolean
+  xfade?: boolean
+  acrossfade?: boolean
+  ass?: boolean
+  colorbalance?: boolean
+  vignette?: boolean
+  unsharp?: boolean
+  loudnorm?: boolean
 }
 
 export const EditingFilterCapabilitiesSchema = z
@@ -650,6 +923,15 @@ export const EditingFilterCapabilitiesSchema = z
     afade: z.boolean(),
     fade: z.boolean(),
     colorchannelmixer: z.boolean(),
-    geq: z.boolean()
+    geq: z.boolean(),
+    crop: z.boolean().optional(),
+    zoompan: z.boolean().optional(),
+    xfade: z.boolean().optional(),
+    acrossfade: z.boolean().optional(),
+    ass: z.boolean().optional(),
+    colorbalance: z.boolean().optional(),
+    vignette: z.boolean().optional(),
+    unsharp: z.boolean().optional(),
+    loudnorm: z.boolean().optional()
   })
   .strict()

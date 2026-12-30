@@ -1,11 +1,14 @@
 import { IPC_CHANNELS } from '@shared/ipc'
 import type { ClipEffectsMap, EditingFilterCapabilities, ToolPreset } from '@shared/editingTools'
+import type { TextOverlay } from '@shared/textOverlays'
 import {
   DeleteProjectEffectsRequestSchema,
   DeleteToolPresetRequestSchema,
   EmptyPayloadSchema,
   GetProjectEffectsRequestSchema,
+  GetProjectTextOverlaysRequestSchema,
   SaveProjectEffectsRequestSchema,
+  SaveProjectTextOverlaysRequestSchema,
   SaveToolPresetRequestSchema
 } from '@shared/schemas'
 import type { EditingToolsStore } from '../services/editingToolsStore'
@@ -68,5 +71,22 @@ export function registerEditingToolsHandlers(options: {
     schema: EmptyPayloadSchema,
     handler: async (): Promise<EditingFilterCapabilities> =>
       options.exportService.checkFilterCapabilities()
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.editingTools.getProjectTextOverlays,
+    schema: GetProjectTextOverlaysRequestSchema,
+    handler: async (_event, payload): Promise<TextOverlay[]> =>
+      options.editingToolsStore.getProjectTextOverlays(payload.projectId)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.editingTools.saveProjectTextOverlays,
+    schema: SaveProjectTextOverlaysRequestSchema,
+    handler: async (_event, payload): Promise<TextOverlay[]> =>
+      options.editingToolsStore.saveProjectTextOverlays({
+        projectId: payload.projectId,
+        textOverlays: payload.textOverlays
+      })
   })
 }

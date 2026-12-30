@@ -175,9 +175,10 @@ class WorkerRuntime:
 
         # Pre-import C-extension modules on the main thread
         # to avoid Windows DLL loader/OpenMP deadlocks inside background worker threads.
-        if op == "run_job" and args.get("analysisType") in ("scene_detection", "visual_analysis"):
+        if op == "run_job" and args.get("analysisType") in ("scene_detection", "visual_analysis", "audio_analysis"):
             try:
-                import cv2  # noqa: F401  # type: ignore[import-not-found]
+                if args.get("analysisType") in ("scene_detection", "visual_analysis"):
+                    import cv2  # noqa: F401  # type: ignore[import-not-found]
                 import numpy  # noqa: F401  # type: ignore[import-not-found]
                 if args.get("analysisType") == "scene_detection":
                     import scenedetect  # noqa: F401  # type: ignore[import-not-found]

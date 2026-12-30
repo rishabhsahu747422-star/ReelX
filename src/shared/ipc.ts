@@ -26,11 +26,24 @@ import type {
   ValidateDraftApplyResponse
 } from './timelineDraft'
 import type {
+  CompileCreativeTimelineDraftRequest,
+  CreativeTimelineDraft,
+  ValidateCreativeDraftApplyRequest,
+  ValidateCreativeDraftApplyResponse
+} from './creativeTimelineDraft'
+import type { TextOverlay } from './textOverlays'
+import type {
   GetSceneUnderstandingResponse,
   RunSceneUnderstandingRequest,
   SceneUnderstandingResult,
   VisionModelCapability
 } from './sceneUnderstanding'
+import type { ContentFormatProfile } from './contentFormats'
+import type {
+  CreativeDirectionProposal,
+  CreativeEditPlan,
+  CreativeEditPlanListEntry
+} from './creativeEditPlan'
 import type {
   AnalysisCacheStats,
   AnalysisJob,
@@ -179,12 +192,23 @@ export const IPC_CHANNELS = {
     listVisionModels: 'ai:v1:list-vision-models',
     runSceneUnderstanding: 'ai:v1:run-scene-understanding',
     getSceneUnderstanding: 'ai:v1:get-scene-understanding',
-    cancelSceneUnderstanding: 'ai:v1:cancel-scene-understanding'
+    cancelSceneUnderstanding: 'ai:v1:cancel-scene-understanding',
+    listContentFormats: 'ai:v1:list-content-formats',
+    generateAutoCreativePlan: 'ai:v1:generate-auto-creative-plan',
+    proposeCreativeDirections: 'ai:v1:propose-creative-directions',
+    generateCreativeExecutionPlan: 'ai:v1:generate-creative-execution-plan',
+    listCreativePlans: 'ai:v1:list-creative-plans',
+    deleteCreativePlan: 'ai:v1:delete-creative-plan',
+    cancelCreativePlan: 'ai:v1:cancel-creative-plan',
+    compileCreativeTimelineDraft: 'ai:v1:compile-creative-timeline-draft',
+    validateCreativeTimelineDraftApply: 'ai:v1:validate-creative-timeline-draft-apply'
   },
   editingTools: {
     getProjectEffects: 'editing-tools:v1:get-project-effects',
     saveProjectEffects: 'editing-tools:v1:save-project-effects',
     deleteProjectEffects: 'editing-tools:v1:delete-project-effects',
+    getProjectTextOverlays: 'editing-tools:v1:get-project-text-overlays',
+    saveProjectTextOverlays: 'editing-tools:v1:save-project-text-overlays',
     listPresets: 'editing-tools:v1:list-presets',
     savePreset: 'editing-tools:v1:save-preset',
     deletePreset: 'editing-tools:v1:delete-preset',
@@ -245,6 +269,7 @@ export interface ReelXPreloadApi {
       Promise<
         IpcResult<{
           libx264: boolean
+          h264Nvenc?: boolean
           aac: boolean
           ffmpegAvailable: boolean
           filters: EditingFilterCapabilities
@@ -336,6 +361,53 @@ export interface ReelXPreloadApi {
     cancelSceneUnderstanding: (payload: {
       requestId: string
     }) => Promise<IpcResult<{ cancelled: boolean }>>
+    listContentFormats: () => Promise<IpcResult<{ formats: ContentFormatProfile[] }>>
+    generateAutoCreativePlan: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }) => Promise<IpcResult<CreativeEditPlan>>
+    proposeCreativeDirections: (payload: {
+      requestId?: string
+      project: Project
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }) => Promise<
+      IpcResult<{
+        directions: CreativeDirectionProposal[]
+        warnings: string[]
+        provider: AiProviderId
+        model: string
+        fallbackUsed: boolean
+        projectFingerprint: string
+      }>
+    >
+    generateCreativeExecutionPlan: (payload: {
+      requestId?: string
+      project: Project
+      selectedDirection: CreativeDirectionProposal
+      customInstructions?: string
+      provider?: AiProviderId
+      model?: string
+    }) => Promise<IpcResult<CreativeEditPlan>>
+    listCreativePlans: (payload: {
+      project: Project
+    }) => Promise<IpcResult<{ plans: CreativeEditPlanListEntry[] }>>
+    deleteCreativePlan: (payload: {
+      planId: string
+    }) => Promise<IpcResult<{ deleted: boolean }>>
+    cancelCreativePlan: (payload: {
+      requestId: string
+    }) => Promise<IpcResult<{ cancelled: boolean }>>
+    compileCreativeTimelineDraft: (
+      payload: CompileCreativeTimelineDraftRequest
+    ) => Promise<IpcResult<CreativeTimelineDraft>>
+    validateCreativeTimelineDraftApply: (
+      payload: ValidateCreativeDraftApplyRequest
+    ) => Promise<IpcResult<ValidateCreativeDraftApplyResponse>>
   }
   readonly editingTools: {
     getProjectEffects: (payload: { projectId: string }) => Promise<IpcResult<ClipEffectsMap>>
@@ -347,6 +419,11 @@ export interface ReelXPreloadApi {
     deleteProjectEffects: (payload: {
       projectId: string
     }) => Promise<IpcResult<{ deleted: boolean }>>
+    getProjectTextOverlays: (payload: { projectId: string }) => Promise<IpcResult<TextOverlay[]>>
+    saveProjectTextOverlays: (payload: {
+      projectId: string
+      textOverlays: TextOverlay[]
+    }) => Promise<IpcResult<TextOverlay[]>>
     listPresets: () => Promise<IpcResult<ToolPreset[]>>
     savePreset: (payload: { preset: ToolPreset }) => Promise<IpcResult<ToolPreset>>
     deletePreset: (payload: { presetId: string }) => Promise<IpcResult<{ deleted: boolean }>>

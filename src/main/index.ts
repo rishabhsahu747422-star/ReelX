@@ -24,6 +24,9 @@ import { SceneUnderstandingStore } from './services/ai/sceneUnderstandingStore'
 import { SceneUnderstandingService } from './services/ai/sceneUnderstandingService'
 import { FootageUnderstandingStore } from './services/footageUnderstandingStore'
 import { FootageUnderstandingService } from './services/footageUnderstandingService'
+import { CreativePlanStore } from './services/ai/creativePlanStore'
+import { CreativePlanService } from './services/ai/creativePlanService'
+import { CreativeTimelineDraftService } from './services/ai/creativeTimelineDraftService'
 import { TimelineDraftService } from './services/ai/timelineDraftService'
 import {
   MediaStreamRegistry,
@@ -197,6 +200,20 @@ if (!gotSingleInstanceLock) {
       sceneUnderstandingService,
       store: footageUnderstandingStore
     })
+    const creativePlanStore = new CreativePlanStore(
+      path.join(app.getPath('userData'), 'creative-edit-plans.json')
+    )
+    const creativePlanService = new CreativePlanService({
+      aiProviderService,
+      analysisJobQueue,
+      footageUnderstandingService,
+      store: creativePlanStore
+    })
+    const creativeTimelineDraftService = new CreativeTimelineDraftService({
+      creativePlanStore,
+      footageUnderstandingService,
+      analysisJobQueue
+    })
     const timelineDraftService = new TimelineDraftService({
       editPlanStore: aiEditPlanStore,
       analysisJobQueue
@@ -218,6 +235,8 @@ if (!gotSingleInstanceLock) {
       whisperModelService,
       aiProviderService,
       editPlanService,
+      creativePlanService,
+      creativeTimelineDraftService,
       sceneUnderstandingService,
       timelineDraftService,
       onForceClose: forceCloseWindow

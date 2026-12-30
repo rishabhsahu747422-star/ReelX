@@ -20,7 +20,14 @@ from typing import Any
 
 from .protocol import JsonlWriter
 
-AUDIO_ANALYSIS_VERSION = "1.0.0"
+AUDIO_ANALYSIS_VERSION = "1.1.0"
+RHYTHM_SAMPLE_RATE = 8000
+RHYTHM_HOP_SAMPLES = 160  # 20 ms hop (50 Hz envelope)
+RHYTHM_MIN_BPM = 60.0
+RHYTHM_MAX_BPM = 200.0
+RHYTHM_CONFIDENCE_MIN = 0.30
+MAX_CURVE_POINTS = 400
+MAX_EVENT_TIMESTAMPS = 2000
 
 _SILENCE_START_RE = re.compile(
     r"\[(?:Parsed_silencedetect_\d+|silencedetect@(reelx_sil|reelx_low))\s+@[^\]]+\]\s*silence_start:\s*([-+]?\d+(?:\.\d+)?)"
@@ -112,6 +119,252 @@ def _finalize_intervals(
         )
         prev_end = e
     return cleaned
+
+
+def _analyze_rhythm_numpy(
+    request_id: str,
+    file_path: str,
+    audio_stream_index: int,
+    duration_us: int,
+    silence_ratio: float,
+    writer: JsonlWriter,
+    cancel_event: threading.Event,
+) -> dict[str, Any]:
+    """Bounded-memory FFmpeg PCM -> NumPy RMS energy curve, onsets, BPM & beat grid.
+
+    Never imports librosa or torch. Returns honest null BPM / empty beat grid on silence,
+    ambient noise, steady tones, or low autocorrelation confidence.
+    """
+    import numpy as np  # type: ignore[import-not-found]
+    from .handlers import JobCancelledError
+
+    writer.progress(
+        request_id,
+        stage="analyzing-rhythm",
+        percent=92.0,
+        message="Extracting bounded PCM energy envelope and beat candidates…",
+    )
+
+    frame_bytes = RHYTHM_HOP_SAMPLES * 2  # mono s16le
+    chunk_frames = 250  # 5 seconds per read chunk
+    read_bytes = frame_bytes * chunk_frames
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        file_path,
+        "-map",
+        f"0:a:{audio_stream_index}",
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        str(RHYTHM_SAMPLE_RATE),
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        shell=False,
+        creationflags=creationflags,
+    )
+
+    rms_values: list[float] = []
+    # Cap safety buffer to ~4 hours of 50Hz floats (720k floats ~= 2.8 MB)
+    max_envelope_frames = 720_000
+    leftover = b""
+    try:
+        while True:
+            if cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise JobCancelledError("Audio rhythm analysis cancelled.")
+            chunk = proc.stdout.read(read_bytes) if proc.stdout else b""
+            if not chunk:
+                break
+            data = leftover + chunk
+            usable = (len(data) // frame_bytes) * frame_bytes
+            leftover = data[usable:]
+            if usable <= 0:
+                continue
+            arr = np.frombuffer(data[:usable], dtype=np.int16).astype(np.float32) / 32768.0
+            n_frames = usable // frame_bytes
+            arr = arr.reshape((n_frames, RHYTHM_HOP_SAMPLES))
+            frame_rms = np.sqrt(np.mean(arr * arr, axis=1))
+            if len(rms_values) < max_envelope_frames:
+                remaining = max_envelope_frames - len(rms_values)
+                rms_values.extend(frame_rms[:remaining].tolist())
+        proc.wait(timeout=5.0)
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+
+    if len(rms_values) < 4:
+        return {
+            "windowMs": 20,
+            "rmsEnergyCurve": [],
+            "onsetTimestampsUs": [],
+            "estimatedBpm": None,
+            "bpmConfidence": 0.0,
+            "beatTimestampsUs": [],
+            "dominantContent": "silence",
+        }
+
+    rms = np.asarray(rms_values, dtype=np.float32)
+    max_rms = float(np.max(rms))
+    mean_rms = float(np.mean(rms))
+    std_rms = float(np.std(rms))
+    hop_sec = RHYTHM_HOP_SAMPLES / float(RHYTHM_SAMPLE_RATE)
+    env_duration_us = int(round(len(rms) * hop_sec * 1_000_000.0))
+    effective_dur_us = duration_us if duration_us > 0 else env_duration_us
+
+    # Downsample RMS energy curve to <= MAX_CURVE_POINTS normalized [0..1]
+    if max_rms > 1e-6:
+        norm_rms = np.clip(rms / max_rms, 0.0, 1.0)
+    else:
+        norm_rms = np.zeros_like(rms)
+    bucket = max(1, int(math.ceil(len(norm_rms) / float(MAX_CURVE_POINTS))))
+    trimmed_len = (len(norm_rms) // bucket) * bucket
+    if trimmed_len > 0:
+        curve = np.mean(norm_rms[:trimmed_len].reshape((-1, bucket)), axis=1).tolist()
+    else:
+        curve = norm_rms[:MAX_CURVE_POINTS].tolist()
+    rms_curve = [round(float(v), 4) for v in curve[:MAX_CURVE_POINTS]]
+    curve_window_ms = max(20, int(round(bucket * hop_sec * 1000.0)))
+
+    # Silence gate
+    if max_rms < 0.005 or mean_rms < 0.0008 or silence_ratio >= 0.90:
+        return {
+            "windowMs": curve_window_ms,
+            "rmsEnergyCurve": rms_curve,
+            "onsetTimestampsUs": [],
+            "estimatedBpm": None,
+            "bpmConfidence": 0.0,
+            "beatTimestampsUs": [],
+            "dominantContent": "silence",
+        }
+
+    # Positive first-order RMS difference onset envelope
+    onset = np.zeros_like(rms)
+    onset[1:] = np.maximum(0.0, rms[1:] - rms[:-1])
+    pos = onset[onset > 0.002]
+    # Percentile-based threshold handles both uniform click tracks (high bimodality)
+    # and dynamic real-world music without pushing the threshold above identical peaks.
+    onset_thresh = (
+        max(0.015, float(np.percentile(pos, 80)) * 0.45)
+        if pos.size > 0
+        else 1.0
+    )
+    min_onset_gap = max(1, int(round(0.18 / hop_sec)))  # >=180ms apart
+
+    onset_indices: list[int] = []
+    last_idx = -min_onset_gap - 1
+    for i in range(1, len(onset) - 1):
+        val = float(onset[i])
+        if val >= onset_thresh and val >= float(onset[i - 1]) and val >= float(onset[i + 1]):
+            if i - last_idx >= min_onset_gap:
+                onset_indices.append(i)
+                last_idx = i
+
+    onset_timestamps_us = [
+        min(effective_dur_us, int(round(idx * hop_sec * 1_000_000.0)))
+        for idx in onset_indices[:MAX_EVENT_TIMESTAMPS]
+    ]
+
+    # Normalized autocorrelation BPM estimator over [60, 200] BPM
+    estimated_bpm: float | None = None
+    bpm_confidence = 0.0
+    beat_timestamps_us: list[int] = []
+
+    min_lag = max(2, int(round((60.0 / RHYTHM_MAX_BPM) / hop_sec)))
+    max_lag = min(len(onset) // 2, int(round((60.0 / RHYTHM_MIN_BPM) / hop_sec)))
+    onset_std = float(np.std(onset))
+
+    if len(onset_indices) >= 3 and onset_std > 0.005 and max_lag > min_lag:
+        centered = onset - float(np.mean(onset))
+        denom = float(np.dot(centered, centered))
+        if denom > 1e-8:
+            # Compute FFT-based autocorrelation cleanly in O(N log N)
+            n = len(centered)
+            n_fft = 1 << int(math.ceil(math.log2(max(2, 2 * n))))
+            spec = np.fft.rfft(centered, n=n_fft)
+            acf = np.fft.irfft(spec * np.conjugate(spec), n=n_fft)[: max_lag + 2]
+            acf_norm = acf / denom
+
+            search = acf_norm[min_lag : max_lag + 1]
+            best_rel = int(np.argmax(search))
+            best_lag = min_lag + best_rel
+            best_r = float(search[best_rel])
+
+            # Sub-frame parabolic interpolation around peak lag
+            refined_lag = float(best_lag)
+            if 0 < best_lag < len(acf_norm) - 1:
+                y0 = float(acf_norm[best_lag - 1])
+                y1 = float(acf_norm[best_lag])
+                y2 = float(acf_norm[best_lag + 1])
+                d = (y0 - 2.0 * y1 + y2)
+                if abs(d) > 1e-8:
+                    delta = max(-0.5, min(0.5, 0.5 * (y0 - y2) / d))
+                    refined_lag = max(float(min_lag), min(float(max_lag), best_lag + delta))
+
+            bpm_confidence = round(max(0.0, min(1.0, best_r)), 3)
+            if bpm_confidence >= RHYTHM_CONFIDENCE_MIN:
+                period_sec = refined_lag * hop_sec
+                raw_bpm = 60.0 / max(1e-6, period_sec)
+                if 40.0 <= raw_bpm <= 240.0:
+                    estimated_bpm = round(raw_bpm, 2)
+                    # Choose phase maximizing onset energy alignment
+                    period_frames = max(2.0, refined_lag)
+                    best_phase = 0
+                    best_phase_score = -1.0
+                    max_phase = min(len(onset), int(math.ceil(period_frames)))
+                    for ph in range(max_phase):
+                        idxs = np.round(ph + np.arange(0, int((len(onset) - ph) / period_frames)) * period_frames).astype(np.int64)
+                        idxs = idxs[idxs < len(onset)]
+                        if idxs.size == 0:
+                            continue
+                        sc = float(np.sum(onset[idxs]))
+                        if sc > best_phase_score:
+                            best_phase_score = sc
+                            best_phase = ph
+
+                    beat_t = float(best_phase) * hop_sec
+                    while beat_t * 1_000_000.0 <= effective_dur_us and len(beat_timestamps_us) < MAX_EVENT_TIMESTAMPS:
+                        beat_timestamps_us.append(int(round(beat_t * 1_000_000.0)))
+                        beat_t += period_sec
+
+    # Honest dominant audio classification
+    modulation_cv = (std_rms / mean_rms) if mean_rms > 1e-6 else 0.0
+    if bpm_confidence >= 0.45 and len(beat_timestamps_us) >= 4 and silence_ratio < 0.60:
+        dominant_content = "music"
+    elif bpm_confidence >= RHYTHM_CONFIDENCE_MIN and silence_ratio < 0.70:
+        dominant_content = "mixed"
+    elif modulation_cv >= 0.45 and 0.05 <= silence_ratio <= 0.75:
+        dominant_content = "speech"
+    else:
+        dominant_content = "ambient"
+
+    return {
+        "windowMs": curve_window_ms,
+        "rmsEnergyCurve": rms_curve,
+        "onsetTimestampsUs": onset_timestamps_us,
+        "estimatedBpm": estimated_bpm,
+        "bpmConfidence": bpm_confidence,
+        "beatTimestampsUs": beat_timestamps_us,
+        "dominantContent": dominant_content,
+    }
 
 
 def run_audio_analysis(
@@ -376,9 +629,27 @@ def run_audio_analysis(
     sample_rate = args.get("audioSampleRate")
     channels = args.get("audioChannels")
     codec_name = args.get("audioCodecName")
+    analyze_rhythm = bool(settings.get("analyzeRhythm", True))
+    rhythm: dict[str, Any] | None = None
+    if analyze_rhythm:
+        silence_ratio = (total_silence_us / float(duration_us)) if duration_us > 0 else 0.0
+        try:
+            rhythm = _analyze_rhythm_numpy(
+                request_id=request_id,
+                file_path=file_path,
+                audio_stream_index=audio_stream_index,
+                duration_us=duration_us,
+                silence_ratio=min(1.0, max(0.0, silence_ratio)),
+                writer=writer,
+                cancel_event=cancel_event,
+            )
+        except JobCancelledError:
+            raise
+        except Exception as exc:
+            notes.append(f"Rhythm analysis skipped: {type(exc).__name__}.")
 
     elapsed_ms = round((time.monotonic() - started) * 1000.0, 2)
-    return {
+    result: dict[str, Any] = {
         "analyzerId": "reelx.audio_analysis",
         "analyzerVersion": AUDIO_ANALYSIS_VERSION,
         "ffmpegVersion": _get_ffmpeg_version(),
@@ -409,3 +680,6 @@ def run_audio_analysis(
         "elapsedMs": elapsed_ms,
         "notes": notes,
     }
+    if rhythm is not None:
+        result["rhythm"] = rhythm
+    return result

@@ -34,6 +34,8 @@
     "tests/timeline-draft-m16.test.ts",
     "tests/timeline-m17.test.ts",
     "tests/editing-tools-m18.test.ts",
-    "tests/ai-autoedit-ui-stabilization.test.ts"
+    "tests/ai-autoedit-ui-stabilization.test.ts",
+    "tests/m19-5-execution-and-tools.test.ts",
+    "tests/m19-6-creative-workflow.test.ts"
   ]
 }

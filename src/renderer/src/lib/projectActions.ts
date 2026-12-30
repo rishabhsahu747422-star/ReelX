@@ -159,17 +159,27 @@ export const projectActions = {
         useProjectStore.getState().setError(result.error.message)
         return false
       }
-      const { clipEffects } = useProjectStore.getState()
+      const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const fxResult = await bridge.editingTools.saveProjectEffects({
-        projectId: result.data.project.id,
-        clipEffects,
-        validClipIds
-      })
+      const [fxResult, ovResult] = await Promise.all([
+        bridge.editingTools.saveProjectEffects({
+          projectId: result.data.project.id,
+          clipEffects,
+          validClipIds
+        }),
+        bridge.editingTools.saveProjectTextOverlays({
+          projectId: result.data.project.id,
+          textOverlays
+        })
+      ])
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
+        return false
+      }
+      if (!ovResult.ok) {
+        useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
@@ -209,17 +219,27 @@ export const projectActions = {
       if (!result.data) {
         return false
       }
-      const { clipEffects } = useProjectStore.getState()
+      const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const fxResult = await bridge.editingTools.saveProjectEffects({
-        projectId: result.data.project.id,
-        clipEffects,
-        validClipIds
-      })
+      const [fxResult, ovResult] = await Promise.all([
+        bridge.editingTools.saveProjectEffects({
+          projectId: result.data.project.id,
+          clipEffects,
+          validClipIds
+        }),
+        bridge.editingTools.saveProjectTextOverlays({
+          projectId: result.data.project.id,
+          textOverlays
+        })
+      ])
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
+        return false
+      }
+      if (!ovResult.ok) {
+        useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {

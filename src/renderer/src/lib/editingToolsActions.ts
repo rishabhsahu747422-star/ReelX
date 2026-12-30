@@ -159,14 +159,42 @@ export const editingToolsActions = {
 
   async loadSidecarEffectsForProject(projectId: string): Promise<void> {
     try {
-      const res = await bridge.editingTools.getProjectEffects({ projectId })
-      if (res.ok) {
-        // Guard against stale async completion after switching projects quickly.
-        if (useProjectStore.getState().activeProject?.id !== projectId) return
-        useProjectStore.getState().setLoadedEffects(res.data, true)
+      const [fxRes, ovRes] = await Promise.all([
+        bridge.editingTools.getProjectEffects({ projectId }),
+        bridge.editingTools.getProjectTextOverlays({ projectId })
+      ])
+      if (useProjectStore.getState().activeProject?.id !== projectId) return
+      if (fxRes.ok) {
+        useProjectStore.getState().setLoadedEffects(fxRes.data, true)
+      }
+      if (ovRes.ok) {
+        useProjectStore.getState().setTextOverlays(ovRes.data)
       }
     } catch {
-      // Non-fatal: missing/unavailable sidecar leaves `.reelx.json` usable with empty effects.
+      // Non-fatal: missing/unavailable sidecar leaves `.reelx.json` usable with empty effects/overlays.
+    }
+  },
+
+  async saveSidecarOverlaysForActiveProject(): Promise<boolean> {
+    const { activeProject, textOverlays } = useProjectStore.getState()
+    if (!activeProject) return false
+    try {
+      const res = await bridge.editingTools.saveProjectTextOverlays({
+        projectId: activeProject.id,
+        textOverlays
+      })
+      if (!res.ok) {
+        useProjectStore.getState().setError(res.error.message)
+        return false
+      }
+      return true
+    } catch (error) {
+      useProjectStore
+        .getState()
+        .setError(
+          error instanceof Error ? error.message : 'Failed to save text overlays.'
+        )
+      return false
     }
   },
 

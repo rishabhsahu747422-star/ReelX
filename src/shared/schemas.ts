@@ -8,6 +8,7 @@ import {
 } from './project'
 import { ExportSettingsSchema } from './export'
 import { ClipEffectsMapSchema, ToolPresetSchema } from './editingTools'
+import { TextOverlaySchema } from './textOverlays'
 import {
   AnalysisCacheStatsSchema,
   AnalysisJobSchema,
@@ -296,7 +297,9 @@ export const StartExportRequestSchema = z
   .object({
     project: ProjectSchema,
     settings: ExportSettingsSchema,
-    clipEffectsByClipId: ClipEffectsMapSchema.optional()
+    clipEffectsByClipId: ClipEffectsMapSchema.optional(),
+    textOverlays: z.array(TextOverlaySchema).max(200).optional(),
+    preferNvenc: z.boolean().optional()
   })
   .strict()
 
@@ -313,6 +316,19 @@ export const SaveProjectEffectsRequestSchema = z
     projectId: z.string().min(1).max(128),
     clipEffects: ClipEffectsMapSchema,
     validClipIds: z.array(z.string().min(1).max(128)).max(10_000).optional()
+  })
+  .strict()
+
+export const GetProjectTextOverlaysRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128)
+  })
+  .strict()
+
+export const SaveProjectTextOverlaysRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    textOverlays: z.array(TextOverlaySchema).max(200)
   })
   .strict()
 

@@ -582,6 +582,44 @@ export function getRequiredFfmpegFilters(
         }
         continue
       }
+      if (instance.toolId === 'transform.crop_fit') {
+        const mode = Math.round(instance.params['mode'] ?? 0)
+        const zoom = instance.params['zoom'] ?? 1
+        if (hasAnimatedKeyframes(instance.keyframes?.['zoom'])) {
+          needed.add('zoompan')
+        } else if (
+          mode !== 0 ||
+          zoom > 1.001 ||
+          hasAnimatedKeyframes(instance.keyframes?.['panX']) ||
+          hasAnimatedKeyframes(instance.keyframes?.['panY'])
+        ) {
+          needed.add('crop')
+        }
+        continue
+      }
+      if (instance.toolId === 'color.grade') {
+        if (Math.abs(instance.params['temperature'] ?? 0) > 1e-3 || Math.abs(instance.params['tint'] ?? 0) > 1e-3) {
+          needed.add('colorbalance')
+        }
+        if ((instance.params['vignette'] ?? 0) > 1e-3) needed.add('vignette')
+        if ((instance.params['sharpen'] ?? 0) > 1e-3) needed.add('unsharp')
+        continue
+      }
+      if (instance.toolId === 'transition.fade') {
+        const kind = Math.round(instance.params['kind'] ?? 0)
+        const durUs = Math.round(instance.params['durationUs'] ?? 0)
+        if (durUs <= 0) continue
+        if (kind === 0) {
+          needed.add('xfade')
+          if ((instance.params['audioCrossfade'] ?? 1) >= 1) needed.add('acrossfade')
+        } else {
+          needed.add('fade')
+        }
+        continue
+      }
+      if (instance.toolId === 'speed.ramp') {
+        continue
+      }
       for (const filterName of descriptor.requiredFfmpegFilters) {
         needed.add(filterName)
       }
@@ -612,25 +650,219 @@ export function compilePreviewCssFilter(
   const parts: string[] = []
 
   for (const effect of effects) {
-    if (!effect.enabled || effect.toolId !== 'color.basic') continue
-    const brightness = resolveEffectParam(effect, 'brightness', localTimeUs, 0)
-    const contrast = resolveEffectParam(effect, 'contrast', localTimeUs, 1)
-    const saturation = resolveEffectParam(effect, 'saturation', localTimeUs, 1)
+    if (!effect.enabled) continue
+    if (effect.toolId === 'color.basic') {
+      const brightness = resolveEffectParam(effect, 'brightness', localTimeUs, 0)
+      const contrast = resolveEffectParam(effect, 'contrast', localTimeUs, 1)
+      const saturation = resolveEffectParam(effect, 'saturation', localTimeUs, 1)
 
-    // FFmpeg eq brightness is additive in [-1, 1]; CSS brightness() is multiplicative around 1.
-    const cssBrightness = Math.max(0, Math.min(2, 1 + brightness))
-    if (Math.abs(cssBrightness - 1) > 1e-3) {
-      parts.push(`brightness(${cssBrightness.toFixed(3)})`)
-    }
-    if (Math.abs(contrast - 1) > 1e-3) {
-      parts.push(`contrast(${Math.max(0, Math.min(2, contrast)).toFixed(3)})`)
-    }
-    if (Math.abs(saturation - 1) > 1e-3) {
-      parts.push(`saturate(${Math.max(0, Math.min(3, saturation)).toFixed(3)})`)
+      // FFmpeg eq brightness is additive in [-1, 1]; CSS brightness() is multiplicative around 1.
+      const cssBrightness = Math.max(0, Math.min(2, 1 + brightness))
+      if (Math.abs(cssBrightness - 1) > 1e-3) {
+        parts.push(`brightness(${cssBrightness.toFixed(3)})`)
+      }
+      if (Math.abs(contrast - 1) > 1e-3) {
+        parts.push(`contrast(${Math.max(0, Math.min(2, contrast)).toFixed(3)})`)
+      }
+      if (Math.abs(saturation - 1) > 1e-3) {
+        parts.push(`saturate(${Math.max(0, Math.min(3, saturation)).toFixed(3)})`)
+      }
+    } else if (effect.toolId === 'color.grade') {
+      const temp = Math.max(-1, Math.min(1, effect.params['temperature'] ?? 0))
+      const tint = Math.max(-1, Math.min(1, effect.params['tint'] ?? 0))
+      // Approximate warmth/coolness and tint cleanly for live CSS preview.
+      if (temp > 0.02) {
+        parts.push(`sepia(${(temp * 0.35).toFixed(3)})`)
+      } else if (temp < -0.02) {
+        parts.push(`hue-rotate(${(temp * 25).toFixed(1)}deg)`)
+      }
+      if (Math.abs(tint) > 0.02) {
+        parts.push(`hue-rotate(${(tint * 18).toFixed(1)}deg)`)
+      }
     }
   }
 
   return parts.join(' ')
+}
+
+export interface PreviewTransformResult {
+  objectFit: 'contain' | 'cover'
+  transform: string
+}
+
+/**
+ * Compiles enabled `transform.crop_fit` effects into matching CSS preview fit/zoom/pan styling.
+ */
+export function compilePreviewTransformStyle(
+  effects: readonly ClipEffectInstance[] | undefined,
+  localTimeUs: number
+): PreviewTransformResult {
+  if (!effects || effects.length === 0) {
+    return { objectFit: 'contain', transform: '' }
+  }
+  let objectFit: 'contain' | 'cover' = 'contain'
+  let zoom = 1
+  let panX = 0
+  let panY = 0
+  for (const effect of effects) {
+    if (!effect.enabled || effect.toolId !== 'transform.crop_fit') continue
+    const mode = Math.round(effect.params['mode'] ?? 0)
+    if (mode === 1 || mode === 2) objectFit = 'cover'
+    zoom = Math.max(1, Math.min(4, resolveEffectParam(effect, 'zoom', localTimeUs, 1)))
+    panX = Math.max(-1, Math.min(1, resolveEffectParam(effect, 'panX', localTimeUs, 0)))
+    panY = Math.max(-1, Math.min(1, resolveEffectParam(effect, 'panY', localTimeUs, 0)))
+  }
+  const hasTransform = zoom > 1.001 || Math.abs(panX) > 1e-3 || Math.abs(panY) > 1e-3
+  if (!hasTransform) return { objectFit, transform: '' }
+  const maxShiftPct = ((zoom - 1) / (2 * zoom)) * 100
+  const tx = -panX * maxShiftPct
+  const ty = -panY * maxShiftPct
+  return {
+    objectFit,
+    transform: `scale(${zoom.toFixed(3)}) translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%)`
+  }
+}
+
+export interface ClipCrossfadeConfig {
+  durationUs: number
+  audioCrossfade: boolean
+}
+
+/**
+ * Returns crossfade-in config if the clip carries an enabled `transition.fade` with `kind === 0`.
+ */
+export function getClipCrossfadeTransition(
+  effects: readonly ClipEffectInstance[] | undefined
+): ClipCrossfadeConfig | null {
+  if (!effects || effects.length === 0) return null
+  for (const effect of effects) {
+    if (!effect.enabled || effect.toolId !== 'transition.fade') continue
+    const kind = Math.round(effect.params['kind'] ?? 0)
+    const durationUs = Math.max(0, Math.round(effect.params['durationUs'] ?? 0))
+    if (kind === 0 && durationUs > 0) {
+      return {
+        durationUs,
+        audioCrossfade: (effect.params['audioCrossfade'] ?? 1) >= 1
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Evaluates effective playback speed multiplier from an enabled `speed.ramp` effect.
+ */
+export function getEffectiveSpeedRampMultiplier(
+  effects: readonly ClipEffectInstance[] | undefined,
+  localTimeUs: number
+): number {
+  if (!effects || effects.length === 0) return 1
+  for (const effect of effects) {
+    if (!effect.enabled || effect.toolId !== 'speed.ramp') continue
+    return Math.max(0.25, Math.min(4, resolveEffectParam(effect, 'speedMultiplier', localTimeUs, 1)))
+  }
+  return 1
+}
+
+/**
+ * Builds the FFmpeg scale/crop/pad fragment for a visual clip honoring `transform.crop_fit`.
+ * Always emits exact even target dimensions `(w, h)` with `setsar=1`.
+ */
+export function compileFfmpegTransformChain(
+  effects: readonly ClipEffectInstance[] | undefined,
+  options: {
+    outputWidth: number
+    outputHeight: number
+    fpsNumerator?: number
+    fpsDenominator?: number
+    segmentOffsetUs?: number
+    availableFilters?: Partial<EditingFilterCapabilities>
+  }
+): string {
+  const w = Math.max(16, Math.round(options.outputWidth))
+  const h = Math.max(16, Math.round(options.outputHeight))
+  const fpsNum = Math.max(1, Math.round(options.fpsNumerator ?? 30))
+  const fpsDen = Math.max(1, Math.round(options.fpsDenominator ?? 1))
+  const fpsFloat = fpsNum / fpsDen
+  const fpsExpr = `${fpsNum}/${fpsDen}`
+  const segOffsetUs = Math.max(0, options.segmentOffsetUs ?? 0)
+  const cropAllowed = !options.availableFilters || options.availableFilters.crop !== false
+  const zoompanAllowed = !options.availableFilters || options.availableFilters.zoompan !== false
+
+  const active = effects?.find((e) => e.enabled && e.toolId === 'transform.crop_fit')
+  if (!active || (!cropAllowed && !zoompanAllowed)) {
+    return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`
+  }
+
+  const mode = Math.round(active.params['mode'] ?? 0)
+  const zoomExpr = compileKeyframeFfmpegExpr(
+    active.keyframes?.['zoom'],
+    active.params['zoom'] ?? 1,
+    { min: 1, max: 4, timeVar: 't', segmentOffsetUs: segOffsetUs }
+  )
+  const panXExpr = compileKeyframeFfmpegExpr(
+    active.keyframes?.['panX'],
+    active.params['panX'] ?? 0,
+    { min: -1, max: 1, timeVar: 't', segmentOffsetUs: segOffsetUs }
+  )
+  const panYExpr = compileKeyframeFfmpegExpr(
+    active.keyframes?.['panY'],
+    active.params['panY'] ?? 0,
+    { min: -1, max: 1, timeVar: 't', segmentOffsetUs: segOffsetUs }
+  )
+
+  const zoomVal = zoomExpr.animated ? 1.5 : Number(zoomExpr.expr)
+  const anyAnimated = zoomExpr.animated || panXExpr.animated || panYExpr.animated
+
+  if (mode === 0 && !anyAnimated && zoomVal <= 1.001) {
+    return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`
+  }
+
+  // Animated zoom (Ken Burns / punch-in): use FFmpeg `zoompan` with `d=1` (1 output frame per input frame)
+  // so output frame dimensions remain exact (w x h) while zoom AND pan vary smoothly over time.
+  if (zoomExpr.animated && zoompanAllowed) {
+    const fpsStr = formatBoundedFloat(fpsFloat, 1, 240, 4)
+    const timeSub = `(on/${fpsStr})`
+    const zExpr = zoomExpr.expr.replace(/\bt\b/g, timeSub)
+    const pxExpr = panXExpr.animated ? panXExpr.expr.replace(/\bt\b/g, timeSub) : panXExpr.expr
+    const pyExpr = panYExpr.animated ? panYExpr.expr.replace(/\bt\b/g, timeSub) : panYExpr.expr
+    return (
+      `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},` +
+      `zoompan=z='${zExpr}':x='max(0,min(iw-iw/zoom,(iw-iw/zoom)*(0.5+0.5*(${pxExpr}))))':` +
+      `y='max(0,min(ih-ih/zoom,(ih-ih/zoom)*(0.5+0.5*(${pyExpr}))))':d=1:s=${w}x${h}:fps=${fpsExpr},setsar=1`
+    )
+  }
+
+  if (!cropAllowed) {
+    return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`
+  }
+
+  // Fill/cover: scale UP so the canvas is completely covered with zero black bars (e.g. 16:9 -> 9:16),
+  // then crop to exact (w, h) using panX/panY offsets.
+  if (!anyAnimated) {
+    const z = Math.max(1, Math.min(4, Number(zoomExpr.expr)))
+    const px = Math.max(-1, Math.min(1, Number(panXExpr.expr)))
+    const py = Math.max(-1, Math.min(1, Number(panYExpr.expr)))
+    const scaledW = Math.max(w, Math.round((w * z) / 2) * 2)
+    const scaledH = Math.max(h, Math.round((h * z) / 2) * 2)
+    const xRatio = ((px + 1) / 2).toFixed(4)
+    const yRatio = ((py + 1) / 2).toFixed(4)
+    return (
+      `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,` +
+      `crop=${w}:${h}:(iw-ow)*${xRatio}:(ih-oh)*${yRatio},setsar=1`
+    )
+  }
+
+  // Animated pan at static zoom headroom using dynamic `crop` x/y coordinates.
+  const safeZoom = Math.max(1.25, Math.min(4, Number(zoomExpr.expr) || 1.5))
+  const hw = Math.round((w * safeZoom) / 2) * 2
+  const hh = Math.round((h * safeZoom) / 2) * 2
+  const pxSafe = panXExpr.animated ? `(${panXExpr.expr})` : panXExpr.expr
+  const pySafe = panYExpr.animated ? `(${panYExpr.expr})` : panYExpr.expr
+  return (
+    `scale=${hw}:${hh}:force_original_aspect_ratio=increase,` +
+    `crop=${w}:${h}:x='max(0,min(iw-ow,(iw-ow)*(0.5+0.5*${pxSafe})))':y='max(0,min(ih-oh,(ih-oh)*(0.5+0.5*${pySafe})))',setsar=1`
+  )
 }
 
 /**
@@ -830,11 +1062,13 @@ export function compileFfmpegVideoFilters(
   effects: readonly ClipEffectInstance[] | undefined,
   options?: {
     sampleTimeUs?: number
+    segmentDurationUs?: number
     availableFilters?: Partial<EditingFilterCapabilities>
   }
 ): string[] {
   if (!effects || effects.length === 0) return []
   const segOffsetUs = Math.max(0, options?.sampleTimeUs ?? 0)
+  const segDurUs = Math.max(1, options?.segmentDurationUs ?? 0)
   const available = options?.availableFilters
   const fragments: string[] = []
 
@@ -902,6 +1136,46 @@ export function compileFfmpegVideoFilters(
         fragments.push(
           `format=gbrp,geq=r='r(X,Y)*${op.expr}':g='g(X,Y)*${op.expr}':b='b(X,Y)*${op.expr}'`
         )
+      }
+    } else if (effect.toolId === 'color.grade') {
+      const temp = Math.max(-1, Math.min(1, effect.params['temperature'] ?? 0))
+      const tint = Math.max(-1, Math.min(1, effect.params['tint'] ?? 0))
+      const vignette = Math.max(0, Math.min(1, effect.params['vignette'] ?? 0))
+      const sharpen = Math.max(0, Math.min(1, effect.params['sharpen'] ?? 0))
+
+      if ((Math.abs(temp) > 1e-3 || Math.abs(tint) > 1e-3) && (!available || available.colorbalance !== false)) {
+        const rm = formatBoundedFloat(temp * 0.25, -0.5, 0.5)
+        const bm = formatBoundedFloat(-temp * 0.25, -0.5, 0.5)
+        const gm = formatBoundedFloat(-tint * 0.2, -0.5, 0.5)
+        fragments.push(`colorbalance=rm=${rm}:gm=${gm}:bm=${bm}`)
+      }
+      if (vignette > 1e-3 && (!available || available.vignette !== false)) {
+        // Angle in [PI/10, PI/2.2] scaled by vignette strength
+        const angle = formatBoundedFloat(0.2 + vignette * 0.9, 0.2, 1.35)
+        fragments.push(`vignette=angle=${angle}`)
+      }
+      if (sharpen > 1e-3 && (!available || available.unsharp !== false)) {
+        const amount = formatBoundedFloat(sharpen * 1.5, 0.05, 1.5)
+        fragments.push(`unsharp=5:5:${amount}:5:5:0.0`)
+      }
+    } else if (effect.toolId === 'transition.fade') {
+      if (available && available.fade === false) continue
+      const kind = Math.round(effect.params['kind'] ?? 0)
+      const durUs = Math.max(0, Math.round(effect.params['durationUs'] ?? 0))
+      if (durUs <= 0 || segDurUs <= 0) continue
+      const safeFadeUs = Math.min(durUs, Math.floor(segDurUs / 2))
+      if (safeFadeUs < 10_000) continue
+      const dSec = formatBoundedFloat(safeFadeUs / 1_000_000, 0.01, 5, 4)
+
+      if (kind === 1) {
+        // fade_to_black at clip end
+        const outStartSec = formatBoundedFloat(Math.max(0, segDurUs - safeFadeUs) / 1_000_000, 0, 86400, 4)
+        fragments.push(`fade=t=out:st=${outStartSec}:d=${dSec}`)
+      } else if (kind === 2) {
+        // dip_to_black (fade in from black AND fade out to black)
+        const outStartSec = formatBoundedFloat(Math.max(0, segDurUs - safeFadeUs) / 1_000_000, 0, 86400, 4)
+        fragments.push(`fade=t=in:st=0:d=${dSec}`)
+        fragments.push(`fade=t=out:st=${outStartSec}:d=${dSec}`)
       }
     }
   }

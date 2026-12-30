@@ -1,6 +1,8 @@
 import type { BrowserWindow } from 'electron'
 import type { AiProviderService } from '../services/ai/aiProviderService'
 import type { AiEditPlanService } from '../services/ai/editPlanService'
+import type { CreativePlanService } from '../services/ai/creativePlanService'
+import type { CreativeTimelineDraftService } from '../services/ai/creativeTimelineDraftService'
 import type { SceneUnderstandingService } from '../services/ai/sceneUnderstandingService'
 import type { TimelineDraftService } from '../services/ai/timelineDraftService'
 import type { AnalysisCache } from '../services/analysisCache'
@@ -35,6 +37,8 @@ export function registerIpcHandlers(options: {
   whisperModelService: WhisperModelService
   aiProviderService: AiProviderService
   editPlanService: AiEditPlanService
+  creativePlanService: CreativePlanService
+  creativeTimelineDraftService: CreativeTimelineDraftService
   sceneUnderstandingService: SceneUnderstandingService
   timelineDraftService: TimelineDraftService
   onForceClose: (win: BrowserWindow) => void
@@ -59,6 +63,8 @@ export function registerIpcHandlers(options: {
   registerAiHandlers({
     aiProviderService: options.aiProviderService,
     editPlanService: options.editPlanService,
+    creativePlanService: options.creativePlanService,
+    creativeTimelineDraftService: options.creativeTimelineDraftService,
     sceneUnderstandingService: options.sceneUnderstandingService,
     timelineDraftService: options.timelineDraftService,
     mediaStreamRegistry: options.mediaStreamRegistry

@@ -10,12 +10,16 @@ import {
   type ToolPreset
 } from '@shared/editingTools'
 import { pruneClipEffectsMap } from '@shared/effectStack'
+import { TextOverlaySchema, type TextOverlay } from '@shared/textOverlays'
 import { atomicWriteJson, normalizeAbsolutePath } from './fileUtils'
 import { logger } from './logger'
 
+export const MAX_TEXT_OVERLAYS_PER_PROJECT = 200
+
 const ProjectEditingToolsEntrySchema = z
   .object({
-    clipEffects: ClipEffectsMapSchema
+    clipEffects: ClipEffectsMapSchema,
+    textOverlays: z.array(TextOverlaySchema).max(MAX_TEXT_OVERLAYS_PER_PROJECT).optional()
   })
   .strict()
 
@@ -110,14 +114,47 @@ export class EditingToolsStore {
       ? pruneClipEffectsMap(validated, new Set(params.validClipIds))
       : pruneClipEffectsMap(validated, new Set(Object.keys(validated)))
 
-    if (Object.keys(normalized).length === 0) {
+    const existingOverlays = this.data.projects[params.projectId]?.textOverlays
+    if (Object.keys(normalized).length === 0 && (!existingOverlays || existingOverlays.length === 0)) {
       delete this.data.projects[params.projectId]
     } else {
-      this.data.projects[params.projectId] = { clipEffects: normalized }
+      this.data.projects[params.projectId] = {
+        clipEffects: normalized,
+        ...(existingOverlays && existingOverlays.length > 0 ? { textOverlays: existingOverlays } : {})
+      }
     }
 
     await this.persist()
     return structuredClone(normalized) as ClipEffectsMap
+  }
+
+  async getProjectTextOverlays(projectId: string): Promise<TextOverlay[]> {
+    await this.ensureLoaded()
+    const overlays = this.data.projects[projectId]?.textOverlays
+    if (!overlays) return []
+    return structuredClone(overlays) as TextOverlay[]
+  }
+
+  async saveProjectTextOverlays(params: {
+    projectId: string
+    textOverlays: TextOverlay[]
+  }): Promise<TextOverlay[]> {
+    await this.ensureLoaded()
+    const validated = z
+      .array(TextOverlaySchema)
+      .max(MAX_TEXT_OVERLAYS_PER_PROJECT)
+      .parse(params.textOverlays)
+    const existingEffects = this.data.projects[params.projectId]?.clipEffects ?? {}
+    if (validated.length === 0 && Object.keys(existingEffects).length === 0) {
+      delete this.data.projects[params.projectId]
+    } else {
+      this.data.projects[params.projectId] = {
+        clipEffects: existingEffects,
+        ...(validated.length > 0 ? { textOverlays: validated } : {})
+      }
+    }
+    await this.persist()
+    return structuredClone(validated) as TextOverlay[]
   }
 
   async deleteProjectEffects(projectId: string): Promise<boolean> {

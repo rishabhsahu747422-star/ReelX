@@ -36,12 +36,28 @@ import {
   type SceneUnderstandingResult,
   type VisionModelCapability
 } from '@shared/sceneUnderstanding'
+import type { ContentFormatProfile } from '@shared/contentFormats'
+import {
+  CreativeDirectionProposalSchema,
+  type CreativeDirectionProposal,
+  type CreativeEditPlan,
+  type CreativeEditPlanListEntry
+} from '@shared/creativeEditPlan'
+import {
+  CompileCreativeTimelineDraftRequestSchema,
+  ValidateCreativeDraftApplyRequestSchema,
+  type CreativeTimelineDraft,
+  type ValidateCreativeDraftApplyResponse
+} from '@shared/creativeTimelineDraft'
+import { ProjectSchema } from '@shared/project'
 import { EmptyPayloadSchema } from '@shared/schemas'
 import { IpcAppError } from '../services/fileUtils'
 import { analyzeMediaFile } from '../services/mediaAnalysis'
 import type { MediaStreamRegistry } from '../services/mediaProtocol'
 import { AiProviderError } from '../services/ai/types'
 import type { AiProviderService } from '../services/ai/aiProviderService'
+import type { CreativePlanService } from '../services/ai/creativePlanService'
+import type { CreativeTimelineDraftService } from '../services/ai/creativeTimelineDraftService'
 import type { AiEditPlanService } from '../services/ai/editPlanService'
 import type { SceneUnderstandingService } from '../services/ai/sceneUnderstandingService'
 import type { TimelineDraftService } from '../services/ai/timelineDraftService'
@@ -70,6 +86,8 @@ function toIpcError(error: unknown): IpcAppError {
 export function registerAiHandlers(options: {
   aiProviderService: AiProviderService
   editPlanService: AiEditPlanService
+  creativePlanService: CreativePlanService
+  creativeTimelineDraftService: CreativeTimelineDraftService
   sceneUnderstandingService: SceneUnderstandingService
   timelineDraftService: TimelineDraftService
   mediaStreamRegistry: MediaStreamRegistry
@@ -77,6 +95,8 @@ export function registerAiHandlers(options: {
   const {
     aiProviderService,
     editPlanService,
+    creativePlanService,
+    creativeTimelineDraftService,
     sceneUnderstandingService,
     timelineDraftService,
     mediaStreamRegistry
@@ -335,5 +355,150 @@ export function registerAiHandlers(options: {
     handler: (_event, payload): { cancelled: boolean } => ({
       cancelled: sceneUnderstandingService.cancelUnderstanding(payload.requestId)
     })
+  })
+
+  // --- M19.4 Content Format Registry & Creative Planning Engine IPC ---
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.listContentFormats,
+    schema: EmptyPayloadSchema,
+    handler: (): { formats: ContentFormatProfile[] } => ({
+      formats: creativePlanService.listFormats()
+    })
+  })
+
+  const assertProjectAssetsAuthorized = (project: { assets: Array<{ id: string; path: string }> }): void => {
+    for (const asset of project.assets) {
+      if (!mediaStreamRegistry.isAuthorizedPath(asset.path)) {
+        throw new IpcAppError(
+          'PERMISSION_DENIED',
+          `Asset "${asset.id}" is not authorized. Import or open the project first.`
+        )
+      }
+    }
+  }
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.generateAutoCreativePlan,
+    schema: z
+      .object({
+        requestId: z.string().min(1).max(128).optional(),
+        project: ProjectSchema,
+        customInstructions: z.string().max(4000).optional(),
+        provider: AiProviderIdSchema.optional(),
+        model: z.string().trim().max(256).optional()
+      })
+      .strict(),
+    handler: async (_event, payload): Promise<CreativeEditPlan> => {
+      assertProjectAssetsAuthorized(payload.project)
+      try {
+        return await creativePlanService.generateAutoPlan(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.proposeCreativeDirections,
+    schema: z
+      .object({
+        requestId: z.string().min(1).max(128).optional(),
+        project: ProjectSchema,
+        customInstructions: z.string().max(4000).optional(),
+        provider: AiProviderIdSchema.optional(),
+        model: z.string().trim().max(256).optional()
+      })
+      .strict(),
+    handler: async (
+      _event,
+      payload
+    ): Promise<{
+      directions: CreativeDirectionProposal[]
+      warnings: string[]
+      provider: 'groq' | 'ollama'
+      model: string
+      fallbackUsed: boolean
+      projectFingerprint: string
+    }> => {
+      assertProjectAssetsAuthorized(payload.project)
+      try {
+        return await creativePlanService.proposeCreativeDirections(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.generateCreativeExecutionPlan,
+    schema: z
+      .object({
+        requestId: z.string().min(1).max(128).optional(),
+        project: ProjectSchema,
+        selectedDirection: CreativeDirectionProposalSchema,
+        customInstructions: z.string().max(4000).optional(),
+        provider: AiProviderIdSchema.optional(),
+        model: z.string().trim().max(256).optional()
+      })
+      .strict(),
+    handler: async (_event, payload): Promise<CreativeEditPlan> => {
+      assertProjectAssetsAuthorized(payload.project)
+      try {
+        return await creativePlanService.generateExecutionPlanFromDirection(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.listCreativePlans,
+    schema: z.object({ project: ProjectSchema }).strict(),
+    handler: async (_event, payload): Promise<{ plans: CreativeEditPlanListEntry[] }> => ({
+      plans: await creativePlanService.listPlans({ project: payload.project })
+    })
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.deleteCreativePlan,
+    schema: z.object({ planId: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/) }).strict(),
+    handler: async (_event, payload): Promise<{ deleted: boolean }> => ({
+      deleted: await creativePlanService.deletePlan(payload.planId)
+    })
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.cancelCreativePlan,
+    schema: CancelAiRequestSchema,
+    handler: (_event, payload): { cancelled: boolean } => ({
+      cancelled: creativePlanService.cancelRequest(payload.requestId)
+    })
+  })
+
+  // --- M19.5 Multi-Asset Creative Timeline Draft Compilation & Validation ---
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.compileCreativeTimelineDraft,
+    schema: CompileCreativeTimelineDraftRequestSchema,
+    handler: async (_event, payload): Promise<CreativeTimelineDraft> => {
+      assertProjectAssetsAuthorized(payload.project)
+      try {
+        return await creativeTimelineDraftService.compileDraft(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.ai.validateCreativeTimelineDraftApply,
+    schema: ValidateCreativeDraftApplyRequestSchema,
+    handler: async (_event, payload): Promise<ValidateCreativeDraftApplyResponse> => {
+      assertProjectAssetsAuthorized(payload.project)
+      try {
+        return await creativeTimelineDraftService.validateForApply(payload)
+      } catch (error) {
+        throw toIpcError(error)
+      }
+    }
   })
 }
