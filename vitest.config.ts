@@ -10,6 +10,9 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts']
+    include: ['tests/**/*.test.ts'],
+    // Target hardware has 4 GB VRAM; run test files sequentially so live
+    // Ollama, faster-whisper, and NVENC tests do not contend for GPU memory.
+    fileParallelism: false
   }
 })

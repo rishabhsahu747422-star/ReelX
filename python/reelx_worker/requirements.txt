@@ -1,0 +1,20 @@
+# ReelX Python Analysis Worker — Runtime Dependencies (Python 3.12)
+#
+# Verified against every third-party import in python/reelx_worker/*.py
+# on Windows 11 / Python 3.12.10.
+#
+# Core media analysis (scene detection, keyframe extraction, visual analysis,
+# audio rhythm analysis):
+scenedetect==0.7.4
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+
+# Local speech transcription (model weights are downloaded explicitly by the
+# user from Settings / Analysis; never downloaded automatically at startup):
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+
+# Notes:
+# - scenedetect pulls opencv-python==5.1.0.95 transitively.
+# - CPU fallback works without CUDA/cuDNN. For GPU transcription on Windows,
+#   install CUDA 12 runtime libraries (e.g. nvidia-cublas-cu12) separately.

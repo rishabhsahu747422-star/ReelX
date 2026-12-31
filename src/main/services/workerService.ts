@@ -169,11 +169,20 @@ export class WorkerService {
   }
 
   private writeJsonLine(payload: Record<string, unknown>): void {
-    if (!this.child?.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
+    const stdin = this.child?.stdin
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
       throw new WorkerProtocolError('WORKER_NOT_RUNNING', 'Python worker stdin is unavailable.')
     }
     const line = `${JSON.stringify({ v: ANALYSIS_PROTOCOL_VERSION, ...payload })}\n`
-    this.child.stdin.write(line, 'utf8')
+    try {
+      stdin.write(line, 'utf8')
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+        throw new WorkerProtocolError('WORKER_NOT_RUNNING', 'Python worker stdin closed.', true)
+      }
+      throw error
+    }
   }
 
   private handleStdoutChunk(chunk: string): void {
@@ -404,6 +413,16 @@ export class WorkerService {
         this.setState('error', err.message)
         reject(err)
       }, timeoutMs)
+
+      child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
+        if (this.stopping || error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED') {
+          if (!this.stopping) {
+            logger.warn('worker', 'Python worker stdin closed during write', { code: error.code })
+          }
+          return
+        }
+        logger.error('worker', 'Python worker stdin error', { message: error.message })
+      })
 
       child.stdout?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => this.handleStdoutChunk(chunk))

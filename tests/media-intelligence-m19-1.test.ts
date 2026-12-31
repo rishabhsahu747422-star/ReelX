@@ -64,10 +64,16 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
   let longVideoPath: string
   let corruptPath: string
   let workers: WorkerService[] = []
+  let queues: AnalysisJobQueue[] = []
 
   const track = (w: WorkerService): WorkerService => {
     workers.push(w)
     return w
+  }
+
+  const trackQueue = (q: AnalysisJobQueue): AnalysisJobQueue => {
+    queues.push(q)
+    return q
   }
 
   beforeAll(async () => {
@@ -135,6 +141,11 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
       await w.shutdown().catch(() => w.dispose())
     }
     workers = []
+    for (const q of queues) {
+      await q.flushPersistence().catch(() => undefined)
+      q.dispose()
+    }
+    queues = []
   })
 
   afterAll(async () => {
@@ -234,12 +245,12 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
     const worker = track(new WorkerService())
     const cacheDir = path.join(tempDir, 'cache-e2e')
     const cache = new AnalysisCache(cacheDir)
-    const queue = new AnalysisJobQueue({
+    const queue = trackQueue(new AnalysisJobQueue({
       workerService: worker,
       cache,
       jobsFilePath: path.join(tempDir, 'jobs-e2e.json'),
       maxConcurrency: 1
-    })
+    }))
 
     // 1. Run scene detection first
     const scSubmit = await queue.submitJob({
@@ -381,12 +392,12 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
 
   it('deduplicates redundant static frames honestly', async () => {
     const worker = track(new WorkerService())
-    const queue = new AnalysisJobQueue({
+    const queue = trackQueue(new AnalysisJobQueue({
       workerService: worker,
       cache: new AnalysisCache(path.join(tempDir, 'cache-static')),
       jobsFilePath: path.join(tempDir, 'jobs-static.json'),
       maxConcurrency: 1
-    })
+    }))
 
     const submit = await queue.submitJob({
       projectId: 'proj_static',
@@ -407,12 +418,12 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
 
   it('supports bounded-memory sampling on a 60s 720p video and real job cancellation', async () => {
     const worker = track(new WorkerService())
-    const queue = new AnalysisJobQueue({
+    const queue = trackQueue(new AnalysisJobQueue({
       workerService: worker,
       cache: new AnalysisCache(path.join(tempDir, 'cache-long')),
       jobsFilePath: path.join(tempDir, 'jobs-long.json'),
       maxConcurrency: 1
-    })
+    }))
 
     const rssBefore = process.memoryUsage().rss
     const t0 = Date.now()
@@ -452,12 +463,12 @@ describe('M19.1 Media Intelligence Foundation (Real Media Integration)', () => {
 
   it('fails honestly on missing and corrupt media without returning fake results', async () => {
     const worker = track(new WorkerService())
-    const queue = new AnalysisJobQueue({
+    const queue = trackQueue(new AnalysisJobQueue({
       workerService: worker,
       cache: new AnalysisCache(path.join(tempDir, 'cache-fail')),
       jobsFilePath: path.join(tempDir, 'jobs-fail.json'),
       maxConcurrency: 1
-    })
+    }))
 
     const missingSubmit = await queue.submitJob({
       projectId: 'proj_fail',
