@@ -10,7 +10,12 @@ import {
   buildCandidateSelectionJsonSchema,
   buildCandidateSelectionOutputSchema,
   buildPlanningCandidateCatalog,
-  materializePlanFromCandidates
+  isExerciseCandidate,
+  materializePlanFromCandidates,
+  sanitizeUserFacingWarnings,
+  scoreCandidateVisualQuality,
+  type PlanningCandidate,
+  type PlanningCandidateCatalog
 } from '@shared/candidatePlanning'
 import { DEFAULT_CONTENT_FORMAT_REGISTRY } from '@shared/contentFormats'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
@@ -672,5 +677,392 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true })
     }
+  })
+
+  it('Phase 2A Rule 1: rejects overlapping source ranges on the same asset within one edit', () => {
+    const { project, understanding } = makeFixture()
+    const formatProfile = DEFAULT_CONTENT_FORMAT_REGISTRY.get('gym_vlog')!
+    const catalog = {
+      formatProfile,
+      candidates: [
+        {
+          candidateId: 'C1',
+          assetId: 'gym_shoulder_press',
+          assetFileName: 'sp.mp4',
+          sceneId: 'sc_0001',
+          momentId: 'mm_1',
+          originalSceneStartUs: 0,
+          originalSceneEndUs: 12_000_000,
+          sourceStartUs: 0,
+          sourceEndUs: 5_170_000,
+          durationUs: 5_170_000,
+          momentKind: 'speech_utterance',
+          score: 0.9,
+          shotType: 'medium',
+          contextCategories: ['workout_activity'],
+          description: 'First line',
+          speechText: null,
+          evidenceSignals: ['test'],
+          excludedRegionSummary: null,
+          trimReason: 'test',
+          isExercise: true,
+          walkAwayOrBlurRisk: false,
+          motionBlurPenalty: 0,
+          qualityRiskNote: null
+        },
+        {
+          candidateId: 'C2',
+          assetId: 'gym_shoulder_press',
+          assetFileName: 'sp.mp4',
+          sceneId: 'sc_0001',
+          momentId: 'mm_2',
+          originalSceneStartUs: 0,
+          originalSceneEndUs: 12_000_000,
+          sourceStartUs: 4_850_000,
+          sourceEndUs: 11_970_000,
+          durationUs: 7_120_000,
+          momentKind: 'speech_utterance',
+          score: 0.88,
+          shotType: 'medium',
+          contextCategories: ['workout_activity'],
+          description: 'Overlapping second line',
+          speechText: null,
+          evidenceSignals: ['test'],
+          excludedRegionSummary: null,
+          trimReason: 'test',
+          isExercise: true,
+          walkAwayOrBlurRisk: false,
+          motionBlurPenalty: 0,
+          qualityRiskNote: null
+        }
+      ],
+      byId: new Map(),
+      allEditorialMoments: []
+    }
+    catalog.byId = new Map(catalog.candidates.map((c) => [c.candidateId, c]))
+
+    const res = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'Overlap Check',
+        creativeConcept: 'Test',
+        intendedAudience: 'Gym',
+        emotionalTone: 'Focused',
+        openingHook: 'Open',
+        pacingStrategy: 'Medium',
+        audioStrategy: 'speech_first',
+        rationale: 'Test',
+        confidence: 0.9,
+        selections: [
+          { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'A', recommendedEffects: [] },
+          { candidateId: 'C2', role: 'ending', playbackRate: 1, rationale: 'B', recommendedEffects: [] }
+        ],
+        warnings: []
+      },
+      catalog,
+      project,
+      understanding
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.errors.some((e) => /overlapping source ranges/i.test(e) && e.includes('0.32s'))).toBe(true)
+    }
+  })
+
+  it('Phase 2A Rule 2: enforces exact format minShotUs with no 0.5x relaxation', () => {
+    const { project, understanding } = makeFixture()
+    const formatProfile = DEFAULT_CONTENT_FORMAT_REGISTRY.get('gym_vlog')! // minShotUs = 1_500_000 (1.50s)
+    const cShort = {
+      candidateId: 'C1',
+      assetId: 'gym_shoulder_press',
+      assetFileName: 'sp.mp4',
+      sceneId: 'sc_0001',
+      momentId: 'mm_short',
+      originalSceneStartUs: 0,
+      originalSceneEndUs: 24_866_667,
+      sourceStartUs: 2_000_000,
+      sourceEndUs: 3_170_000,
+      durationUs: 1_170_000, // 1.17s < 1.50s gym_vlog minimum
+      momentKind: 'steady_action',
+      score: 0.9,
+      shotType: 'medium',
+      contextCategories: ['workout_activity'],
+      description: 'Short shot',
+      speechText: null,
+      evidenceSignals: ['test'],
+      excludedRegionSummary: null,
+      trimReason: 'test',
+      isExercise: true,
+      walkAwayOrBlurRisk: false,
+      motionBlurPenalty: 0,
+      qualityRiskNote: null
+    }
+    const catalog = {
+      formatProfile,
+      candidates: [cShort],
+      byId: new Map([['C1', cShort]]),
+      allEditorialMoments: []
+    }
+    const res = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'Short Check',
+        creativeConcept: 'Test',
+        intendedAudience: 'Gym',
+        emotionalTone: 'Focused',
+        openingHook: 'Open',
+        pacingStrategy: 'Medium',
+        audioStrategy: 'speech_first',
+        rationale: 'Test',
+        confidence: 0.9,
+        selections: [
+          { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'Too short', recommendedEffects: [] }
+        ],
+        warnings: []
+      },
+      catalog,
+      project,
+      understanding
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.errors.some((e) => /below gym_vlog minimum shot duration 1\.50s/i.test(e))).toBe(true)
+    }
+  })
+
+  it('Phase 2A Rule 3: penalizes motion-blurred / walk-away intervals and blocks them as hook or ending', () => {
+    // Real-like steady baseline (motion ~0.01, sharp ~4000) with blurred high-motion tail spike (motion 0.20, sharp 1800)
+    const curve: VisualActivityCurve = {
+      sampleIntervalMs: 500,
+      timestampsUs: Array.from({ length: 56 }, (_, i) => i * 500_000),
+      motionScores: Array.from({ length: 56 }, (_, i) => (i === 0 ? 0 : i >= 48 ? 0.20 : 0.01)),
+      sharpnessScores: Array.from({ length: 56 }, (_, i) => (i >= 48 ? 1800 : 4000)),
+      meanLumas: Array.from({ length: 56 }, () => 110)
+    }
+    const cleanQ = scoreCandidateVisualQuality({
+      sourceStartUs: 4_000_000,
+      sourceEndUs: 8_000_000,
+      assetDurationUs: 28_000_000,
+      activityCurve: curve
+    })
+    const tailQ = scoreCandidateVisualQuality({
+      sourceStartUs: 24_000_000,
+      sourceEndUs: 27_500_000,
+      assetDurationUs: 28_000_000,
+      activityCurve: curve
+    })
+    expect(cleanQ.walkAwayOrBlurRisk).toBe(false)
+    expect(cleanQ.motionBlurPenalty).toBe(0)
+    expect(tailQ.walkAwayOrBlurRisk).toBe(true)
+    expect(tailQ.motionBlurPenalty).toBeGreaterThanOrEqual(0.4)
+
+    // Materializer blocks flagged candidate as hook/ending when a clean candidate exists
+    const { project, understanding } = makeFixture()
+    const formatProfile = DEFAULT_CONTENT_FORMAT_REGISTRY.get('workout_montage')!
+    const cClean = {
+      candidateId: 'C1',
+      assetId: 'gym_shoulder_press',
+      assetFileName: 'sp.mp4',
+      sceneId: 'sc_0001',
+      momentId: 'mm_clean',
+      originalSceneStartUs: 0,
+      originalSceneEndUs: 24_866_667,
+      sourceStartUs: 4_000_000,
+      sourceEndUs: 6_500_000,
+      durationUs: 2_500_000,
+      momentKind: 'action_peak',
+      score: 0.9,
+      shotType: 'medium',
+      contextCategories: ['workout_activity'],
+      description: 'Clean lift',
+      speechText: null,
+      evidenceSignals: ['test'],
+      excludedRegionSummary: null,
+      trimReason: 'test',
+      isExercise: true,
+      walkAwayOrBlurRisk: false,
+      motionBlurPenalty: 0,
+      qualityRiskNote: null
+    }
+    const cBlurTail: PlanningCandidate = {
+      ...cClean,
+      candidateId: 'C2',
+      momentId: 'mm_tail',
+      sourceStartUs: 15_000_000,
+      sourceEndUs: 17_500_000,
+      score: 0.3,
+      description: 'Blurred walk-away',
+      walkAwayOrBlurRisk: true,
+      motionBlurPenalty: 0.5,
+      qualityRiskNote: 'high-motion tail / possible walk-away'
+    }
+    const catalog: PlanningCandidateCatalog = {
+      formatProfile,
+      candidates: [cClean, cBlurTail],
+      byId: new Map<string, PlanningCandidate>([
+        ['C1', cClean],
+        ['C2', cBlurTail]
+      ]),
+      allEditorialMoments: []
+    }
+    const res = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'Blur Check',
+        creativeConcept: 'Test',
+        intendedAudience: 'Gym',
+        emotionalTone: 'Intense',
+        openingHook: 'Open',
+        pacingStrategy: 'Fast',
+        audioStrategy: 'music_first',
+        rationale: 'Test',
+        confidence: 0.9,
+        selections: [
+          { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'Clean', recommendedEffects: [] },
+          { candidateId: 'C2', role: 'ending', playbackRate: 1, rationale: 'Blur tail', recommendedEffects: [] }
+        ],
+        warnings: []
+      },
+      catalog,
+      project,
+      understanding
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.errors.some((e) => /blur\/walk-away risk/i.test(e) && e.includes('"ending"'))).toBe(true)
+    }
+  })
+
+  it('Phase 2A Rule 4: enforces >50% exercise footage for gym_vlog and workout_montage when available', () => {
+    expect(
+      isExerciseCandidate({
+        contextCategories: ['workout_activity'],
+        shotType: 'medium',
+        description: 'Seated press',
+        speechText: null,
+        momentKind: 'steady_action',
+        isGymContent: true
+      })
+    ).toBe(true)
+    expect(
+      isExerciseCandidate({
+        contextCategories: ['non_gym'],
+        shotType: 'selfie_vlog',
+        description: 'Talking in hoodie about the gym',
+        speechText: 'Hey guys',
+        momentKind: 'speech_utterance',
+        isGymContent: true
+      })
+    ).toBe(false)
+    expect(
+      isExerciseCandidate({
+        contextCategories: ['unknown'],
+        shotType: 'wide',
+        description: 'A man performs sit-ups on a gym floor.',
+        labels: ['sit-ups', 'exercise equipment'],
+        speechText: null,
+        momentKind: 'steady_action',
+        isGymContent: null
+      })
+    ).toBe(true)
+
+    const { project, understanding } = makeFixture()
+    const formatProfile = DEFAULT_CONTENT_FORMAT_REGISTRY.get('gym_vlog')!
+    const cTalk = {
+      candidateId: 'C1',
+      assetId: 'gym_shoulder_press',
+      assetFileName: 'talk.mp4',
+      sceneId: 'sc_0001',
+      momentId: 'mm_talk',
+      originalSceneStartUs: 0,
+      originalSceneEndUs: 24_866_667,
+      sourceStartUs: 0,
+      sourceEndUs: 8_000_000,
+      durationUs: 8_000_000,
+      momentKind: 'speech_utterance',
+      score: 0.9,
+      shotType: 'selfie_vlog',
+      contextCategories: ['non_gym'],
+      description: 'Talking intro',
+      speechText: 'Welcome back guys',
+      evidenceSignals: ['test'],
+      excludedRegionSummary: null,
+      trimReason: 'test',
+      isExercise: false,
+      walkAwayOrBlurRisk: false,
+      motionBlurPenalty: 0,
+      qualityRiskNote: null
+    }
+    const cLift: PlanningCandidate = {
+      candidateId: 'C2',
+      assetId: 'gym_lateral_raises',
+      assetFileName: 'lift.mp4',
+      sceneId: 'sc_0001',
+      momentId: 'mm_lift',
+      originalSceneStartUs: 0,
+      originalSceneEndUs: 23_766_667,
+      sourceStartUs: 2_000_000,
+      sourceEndUs: 5_000_000,
+      durationUs: 3_000_000,
+      momentKind: 'steady_action',
+      score: 0.92,
+      shotType: 'medium',
+      contextCategories: ['workout_activity'],
+      description: 'Lateral raises set',
+      speechText: null,
+      evidenceSignals: ['test'],
+      excludedRegionSummary: null,
+      trimReason: 'test',
+      isExercise: true,
+      walkAwayOrBlurRisk: false,
+      motionBlurPenalty: 0,
+      qualityRiskNote: null
+    }
+    const catalog: PlanningCandidateCatalog = {
+      formatProfile,
+      candidates: [cTalk, cLift],
+      byId: new Map<string, PlanningCandidate>([
+        ['C1', cTalk],
+        ['C2', cLift]
+      ]),
+      allEditorialMoments: []
+    }
+    // 3s exercise / 11s total = 27% -> MUST reject!
+    const res = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'Too Much Talk',
+        creativeConcept: 'Test',
+        intendedAudience: 'Gym',
+        emotionalTone: 'Focused',
+        openingHook: 'Open',
+        pacingStrategy: 'Variable',
+        audioStrategy: 'speech_first',
+        rationale: 'Test',
+        confidence: 0.9,
+        selections: [
+          { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'Long talk', recommendedEffects: [] },
+          { candidateId: 'C2', role: 'ending', playbackRate: 1, rationale: 'Short lift', recommendedEffects: [] }
+        ],
+        warnings: []
+      },
+      catalog,
+      project,
+      understanding
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.errors.some((e) => /more than 50% of edit duration/i.test(e))).toBe(true)
+    }
+  })
+
+  it('Phase 2A Rule 5: strips echoed internal instructions from user-facing warnings while keeping real notes', () => {
+    const cleaned = sanitizeUserFacingWarnings([
+      'Rationale strings must be <=300 characters',
+      'Return ONLY the single JSON object (no markdown, no reasoning).',
+      'Do not output assetId or timestamps.',
+      'Shot "sh_0002" cuts inside spoken segment 4.97s–21.26s.',
+      'Asset "gym_cable_work" was excluded from this edit.'
+    ])
+    expect(cleaned).toEqual([
+      'Shot "sh_0002" cuts inside spoken segment 4.97s–21.26s.',
+      'Asset "gym_cable_work" was excluded from this edit.'
+    ])
   })
 })

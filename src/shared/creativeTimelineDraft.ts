@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
   DEFAULT_CONTENT_FORMAT_REGISTRY,
   type ContentFormatRegistry
@@ -317,8 +318,8 @@ export function compileCreativeEditPlanToDraft(params: {
   const { plan, project, currentProjectFingerprint } = params
   const placementMode: CreativeDraftPlacementMode = params.placementMode ?? 'append'
   const errors: string[] = []
-  const warnings: string[] = [...plan.warnings]
-  const unsupportedWarnings: string[] = [...plan.unsupportedCapabilityWarnings]
+  const warnings: string[] = sanitizeUserFacingWarnings(plan.warnings)
+  const unsupportedWarnings: string[] = sanitizeUserFacingWarnings(plan.unsupportedCapabilityWarnings)
   const skippedEffects: CreativeDraftSkippedEffect[] = []
 
   if (plan.schemaVersion !== CREATIVE_EDIT_PLAN_SCHEMA_VERSION) {
