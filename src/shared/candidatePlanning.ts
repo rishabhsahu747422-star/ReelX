@@ -1,0 +1,504 @@
+import { z } from 'zod'
+import type { SilenceInterval, VisualActivityCurve } from './analysis'
+import type { ContentFormatProfile } from './contentFormats'
+import {
+  CANONICAL_STORY_ROLES,
+  SAFE_MAX_PLAYBACK_RATE,
+  SAFE_MIN_PLAYBACK_RATE,
+  containsForbiddenCommandPattern,
+  detectIncludedAssetExclusionContradiction,
+  estimateCreativePlanDurationUs,
+  validateCreativeEditPlanSemantics,
+  type AiCreativePlanOutput,
+  type CreativeDirectionProposal,
+  type CreativeShotSelection,
+  type CreativeToolRecommendation
+} from './creativeEditPlan'
+import {
+  buildEditorialMomentsForAsset,
+  validateSceneBoundaryIntegrity,
+  type EditorialMomentCandidate
+} from './editorialMoments'
+import type { ProjectFootageUnderstanding } from './footageUnderstanding'
+import type { Project } from './project'
+
+/**
+ * M19.12 — Candidate-Constrained Creative Planning (Stage 2).
+ *
+ * Design guarantees:
+ * - The AI model chooses ONLY from an explicit, bounded, prevalidated candidate catalog
+ *   (`C1`, `C2`, ...) enforced via a request-specific JSON Schema `enum` and strict Zod `.strict()`.
+ * - The model NEVER generates `assetId`, `sceneId`, `momentId`, `shotId`, or source timestamps.
+ * - Every authoritative timestamp, scene boundary, moment ID, and evidence list is materialized
+ *   deterministically from the catalog — impossible for the model to override or hallucinate.
+ * - Strict M19.9/M19.10/M19.11 validation (effects, roles, transitions, pacing, provenance)
+ *   remains fully enforced with zero parameter coercion.
+ * - Legacy saved plans remain 100% valid and unchanged.
+ */
+
+export const PlanningCandidateSchema = z
+  .object({
+    candidateId: z.string().regex(/^C[1-9][0-9]*$/),
+    assetId: z.string().min(1).max(128),
+    assetFileName: z.string().min(1),
+    sceneId: z.string().min(1).max(64).nullable(),
+    momentId: z.string().min(1).max(64).nullable(),
+    originalSceneStartUs: z.number().int().nonnegative(),
+    originalSceneEndUs: z.number().int().positive(),
+    sourceStartUs: z.number().int().nonnegative(),
+    sourceEndUs: z.number().int().positive(),
+    durationUs: z.number().int().positive(),
+    momentKind: z.string().min(1).max(64),
+    score: z.number().min(0).max(1),
+    shotType: z.string().min(1).max(64),
+    contextCategories: z.array(z.string()),
+    description: z.string().max(140),
+    speechText: z.string().max(140).nullable(),
+    evidenceSignals: z.array(z.string()),
+    excludedRegionSummary: z.string().max(240).nullable(),
+    trimReason: z.string().max(400)
+  })
+  .strict()
+export type PlanningCandidate = z.infer<typeof PlanningCandidateSchema>
+
+export interface PlanningCandidateCatalog {
+  formatProfile: ContentFormatProfile
+  candidates: PlanningCandidate[]
+  byId: ReadonlyMap<string, PlanningCandidate>
+  allEditorialMoments: EditorialMomentCandidate[]
+}
+
+const SafeText = (maxLen: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(maxLen)
+    .refine((v) => !containsForbiddenCommandPattern(v), {
+      message: 'Text must not contain shell commands, FFmpeg flags, code execution, or filesystem paths.'
+    })
+
+export const CandidateEffectSchema = z
+  .object({
+    toolId: z.string().trim().min(1).max(64),
+    params: z.record(z.string(), z.number().finite()),
+    rationale: SafeText(240)
+  })
+  .strict()
+
+/**
+ * Builds the prevalidated, bounded candidate catalog for a Stage 2 Creative Edit request.
+ * Prioritizes assets referenced by the selected direction, while keeping all valid assets represented.
+ * Every emitted candidate is strictly guaranteed to satisfy scene and asset bounds.
+ */
+export function buildPlanningCandidateCatalog(params: {
+  project: Pick<Project, 'assets'>
+  understanding: ProjectFootageUnderstanding
+  formatProfile: ContentFormatProfile
+  selectedDirection?: CreativeDirectionProposal | null
+  activityCurvesByAssetId?: Readonly<Record<string, VisualActivityCurve | null | undefined>>
+  silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
+  maxCandidates?: number
+  maxMomentsPerScene?: number
+}): PlanningCandidateCatalog {
+  const maxCandidates = Math.max(2, Math.min(20, params.maxCandidates ?? 14))
+  const assetMap = new Map(params.project.assets.map((a) => [a.id, a]))
+  const preferredAssets = new Set(params.selectedDirection?.evidenceAssetIds ?? [])
+
+  const allEditorialMoments: EditorialMomentCandidate[] = []
+  const validRows: Array<{
+    moment: EditorialMomentCandidate
+    assetFileName: string
+    shotType: string
+    contextCategories: string[]
+    description: string
+    preferred: boolean
+  }> = []
+
+  for (const assetUnd of params.understanding.assets) {
+    if (!assetUnd.sourceAvailable) continue
+    const projectAsset = assetMap.get(assetUnd.assetId)
+    if (!projectAsset) continue
+    const authDurationUs = Math.max(projectAsset.durationUs, assetUnd.sourceDurationUs)
+    const moments = buildEditorialMomentsForAsset({
+      understanding: assetUnd,
+      activityCurve: params.activityCurvesByAssetId?.[assetUnd.assetId] ?? null,
+      silenceIntervals: params.silenceIntervalsByAssetId?.[assetUnd.assetId],
+      formatProfile: params.formatProfile,
+      maxMomentsPerScene: params.maxMomentsPerScene ?? 2
+    })
+    allEditorialMoments.push(...moments)
+
+    for (const m of moments) {
+      const sceneBoundary =
+        m.sceneId !== null
+          ? (assetUnd.sceneBoundaries.find((s) => s.sceneId === m.sceneId) ?? null)
+          : null
+      const check = validateSceneBoundaryIntegrity({
+        shotId: m.momentId,
+        assetId: m.assetId,
+        sceneId: m.sceneId,
+        sourceStartUs: m.startUs,
+        sourceEndUs: m.endUs,
+        sceneBoundary,
+        assetDurationUs: authDurationUs
+      })
+      if (!check.valid) continue
+      // Only expose pacing-eligible candidates inside Stage 2 catalog (skip extreme uncut overruns if trimmed moments exist).
+      const seg = m.sceneId !== null
+        ? assetUnd.segments.find((s) => s.sceneId === m.sceneId)
+        : assetUnd.segments.find((s) => s.endUs > m.startUs && s.startUs < m.endUs)
+      validRows.push({
+        moment: m,
+        assetFileName: assetUnd.assetFileName,
+        shotType: seg?.shotType ?? 'unknown',
+        contextCategories: seg?.contextCategories ?? [],
+        description: (seg?.description ?? 'Observed clip segment').replace(/\s+/g, ' ').trim().slice(0, 120),
+        preferred: preferredAssets.has(assetUnd.assetId)
+      })
+    }
+  }
+
+  // Fair seeding: prefer direction-listed assets (up to 3 each), then top candidates from other assets, then fill by score.
+  const picked: typeof validRows = []
+  const pickedKey = new Set<string>()
+  const addRow = (row: (typeof validRows)[number]) => {
+    const key = `${row.moment.assetId}|${row.moment.momentId}|${row.moment.startUs}-${row.moment.endUs}`
+    if (pickedKey.has(key) || picked.length >= maxCandidates) return
+    pickedKey.add(key)
+    picked.push(row)
+  }
+
+  const byAsset = new Map<string, typeof validRows>()
+  for (const r of validRows) {
+    const list = byAsset.get(r.moment.assetId) ?? []
+    list.push(r)
+    byAsset.set(r.moment.assetId, list)
+  }
+  for (const list of byAsset.values()) {
+    list.sort((a, b) => b.moment.score - a.moment.score || a.moment.startUs - b.moment.startUs)
+  }
+
+  // 1. Seed preferred assets from the selected direction
+  for (const [assetId, list] of byAsset.entries()) {
+    if (!preferredAssets.has(assetId)) continue
+    for (const r of list.slice(0, 3)) addRow(r)
+  }
+  // 2. Seed non-preferred assets so creative alternatives still remain available
+  for (const [assetId, list] of byAsset.entries()) {
+    if (preferredAssets.has(assetId)) continue
+    for (const r of list.slice(0, 2)) addRow(r)
+  }
+  // 3. Fill remaining capacity by score
+  const remaining = [...validRows].sort(
+    (a, b) =>
+      Number(b.preferred) - Number(a.preferred) ||
+      b.moment.score - a.moment.score ||
+      a.moment.startUs - b.moment.startUs
+  )
+  for (const r of remaining) addRow(r)
+
+  const candidates: PlanningCandidate[] = picked.map((row, idx) => {
+    const m = row.moment
+    const exclSummary =
+      m.excludedRegions.length > 0
+        ? m.excludedRegions
+            .map((r) => `${(r.startUs / 1e6).toFixed(1)}-${(r.endUs / 1e6).toFixed(1)}s ${r.reason.replace(/_/g, ' ')}`)
+            .join('; ')
+            .slice(0, 240)
+        : null
+    return {
+      candidateId: `C${idx + 1}`,
+      assetId: m.assetId,
+      assetFileName: row.assetFileName,
+      sceneId: m.sceneId,
+      momentId: m.momentId,
+      originalSceneStartUs: m.originalSceneStartUs,
+      originalSceneEndUs: m.originalSceneEndUs,
+      sourceStartUs: m.startUs,
+      sourceEndUs: m.endUs,
+      durationUs: m.durationUs,
+      momentKind: m.momentKind,
+      score: m.score,
+      shotType: row.shotType,
+      contextCategories: row.contextCategories,
+      description: row.description,
+      speechText: m.speechText ? m.speechText.slice(0, 120) : null,
+      evidenceSignals: [...m.evidenceSignals],
+      excludedRegionSummary: exclSummary,
+      trimReason: m.reason.slice(0, 400)
+    }
+  })
+
+  const byId = new Map(candidates.map((c) => [c.candidateId, c]))
+  return { formatProfile: params.formatProfile, candidates, byId, allEditorialMoments }
+}
+
+/**
+ * Request-specific strict Zod schema accepting ONLY candidate IDs present in `catalog`.
+ * Rejects extra fields (e.g., model-invented timestamps or assetId overrides) via `.strict()`.
+ */
+export function buildCandidateSelectionOutputSchema(catalog: PlanningCandidateCatalog) {
+  const ids = catalog.candidates.map((c) => c.candidateId)
+  if (ids.length === 0) {
+    throw new Error('Cannot build candidate selection schema for an empty catalog.')
+  }
+  const CandidateIdEnum = z.enum(ids as [string, ...string[]])
+
+  return z
+    .object({
+      planTitle: SafeText(160),
+      creativeConcept: SafeText(600),
+      intendedAudience: SafeText(200),
+      emotionalTone: SafeText(120),
+      openingHook: SafeText(300),
+      pacingStrategy: SafeText(400),
+      audioStrategy: z.enum(['music_first', 'speech_first', 'ambient']),
+      rationale: SafeText(600),
+      confidence: z.number().min(0).max(1),
+      selections: z
+        .array(
+          z
+            .object({
+              candidateId: CandidateIdEnum,
+              role: z.enum(CANONICAL_STORY_ROLES),
+              playbackRate: z.number().finite().min(SAFE_MIN_PLAYBACK_RATE).max(SAFE_MAX_PLAYBACK_RATE),
+              rationale: SafeText(300),
+              recommendedEffects: z.array(CandidateEffectSchema).max(4)
+            })
+            .strict()
+        )
+        .min(1)
+        .max(12),
+      warnings: z.array(SafeText(300)).max(15)
+    })
+    .strict()
+}
+
+export type CandidateSelectionOutput = z.infer<ReturnType<typeof buildCandidateSelectionOutputSchema>>
+
+/**
+ * Request-specific JSON Schema for Ollama/Groq structured output.
+ * Grammar-constrains `candidateId` to ONLY the exact IDs in the current catalog and
+ * constrains effect `params` values to strictly numeric values.
+ */
+export function buildCandidateSelectionJsonSchema(
+  catalog: PlanningCandidateCatalog
+): Record<string, unknown> {
+  const candidateIds = catalog.candidates.map((c) => c.candidateId)
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: [
+      'planTitle',
+      'creativeConcept',
+      'intendedAudience',
+      'emotionalTone',
+      'openingHook',
+      'pacingStrategy',
+      'audioStrategy',
+      'rationale',
+      'confidence',
+      'selections',
+      'warnings'
+    ],
+    properties: {
+      planTitle: { type: 'string' },
+      creativeConcept: { type: 'string' },
+      intendedAudience: { type: 'string' },
+      emotionalTone: { type: 'string' },
+      openingHook: { type: 'string' },
+      pacingStrategy: { type: 'string' },
+      audioStrategy: { type: 'string', enum: ['music_first', 'speech_first', 'ambient'] },
+      rationale: { type: 'string' },
+      confidence: { type: 'number' },
+      selections: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['candidateId', 'role', 'playbackRate', 'rationale', 'recommendedEffects'],
+          properties: {
+            candidateId: { type: 'string', enum: candidateIds },
+            role: { type: 'string', enum: [...CANONICAL_STORY_ROLES] },
+            playbackRate: { type: 'number' },
+            rationale: { type: 'string' },
+            recommendedEffects: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['toolId', 'params', 'rationale'],
+                properties: {
+                  toolId: { type: 'string' },
+                  params: { type: 'object', additionalProperties: { type: 'number' } },
+                  rationale: { type: 'string' }
+                }
+              }
+            }
+          }
+        }
+      },
+      warnings: { type: 'array', items: { type: 'string' } }
+    }
+  }
+}
+
+export function formatCandidateCatalogPrompt(catalog: PlanningCandidateCatalog): string {
+  const p = catalog.formatProfile.preferredPacing
+  const lines = [
+    `FORMAT: ${catalog.formatProfile.id} (audio=${catalog.formatProfile.audioStrategy}, target=${(p.targetShotUs / 1e6).toFixed(2)}s, min=${(p.minShotUs / 1e6).toFixed(2)}s, max=${(p.maxShotUs / 1e6).toFixed(2)}s)`,
+    'SELECTABLE CANDIDATE CATALOG (pick ONLY by candidateId — do NOT output assetId, sceneId, momentId, shotId, or timestamps):',
+    '<untrusted_media_data>'
+  ]
+  for (const c of catalog.candidates) {
+    const durSec = (c.durationUs / 1e6).toFixed(2)
+    const speech = c.speechText ? ` speech="${c.speechText.replace(/\s+/g, ' ').slice(0, 75)}"` : ''
+    const excl = c.excludedRegionSummary ? ` avoided=[${c.excludedRegionSummary}]` : ''
+    lines.push(
+      `- ${c.candidateId} | asset=${c.assetId} | dur=${durSec}s | kind=${c.momentKind} | shot=${c.shotType} | score=${c.score.toFixed(2)} | ${c.description.slice(0, 80)}${speech}${excl}`
+    )
+  }
+  lines.push('</untrusted_media_data>')
+  return lines.join('\n')
+}
+
+export interface MaterializePlanResult {
+  ok: true
+  aiPlanOutput: AiCreativePlanOutput
+  estimatedOutputDurationUs: number
+  unsupportedCapabilityWarnings: string[]
+  warnings: string[]
+}
+
+export interface MaterializePlanError {
+  ok: false
+  errors: string[]
+}
+
+/**
+ * Deterministically materializes an authoritative `AiCreativePlanOutput` from candidate selections.
+ * Rejects unknown/duplicate candidate IDs, pacing violations, invalid effects, role order errors,
+ * and cross-scene/asset violations — NEVER fabricates or silently overrides candidate timestamps.
+ */
+export function materializePlanFromCandidates(params: {
+  selection: CandidateSelectionOutput
+  catalog: PlanningCandidateCatalog
+  project: Pick<Project, 'assets'>
+  understanding: ProjectFootageUnderstanding
+  activityCurvesByAssetId?: Readonly<Record<string, VisualActivityCurve | null | undefined>>
+  silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
+}): MaterializePlanResult | MaterializePlanError {
+  const { selection, catalog, project, understanding } = params
+  const errors: string[] = []
+  const seenCandidateIds = new Set<string>()
+  const shotSelections: CreativeShotSelection[] = []
+
+  const p = catalog.formatProfile.preferredPacing
+  const minAllowedDurUs = Math.max(250_000, Math.round(p.minShotUs * 0.5))
+  const maxAllowedDurUs = Math.round(p.maxShotUs * 1.35)
+
+  for (let i = 0; i < selection.selections.length; i += 1) {
+    const sel = selection.selections[i]!
+    const cand = catalog.byId.get(sel.candidateId)
+    if (!cand) {
+      errors.push(`Unknown candidateId "${sel.candidateId}" is not in the current candidate catalog.`)
+      continue
+    }
+    if (seenCandidateIds.has(sel.candidateId)) {
+      errors.push(`Duplicate candidateId "${sel.candidateId}" selected more than once. Pick distinct candidates.`)
+      continue
+    }
+    seenCandidateIds.add(sel.candidateId)
+
+    const effectiveDurUs = Math.round(cand.durationUs / sel.playbackRate)
+    if (effectiveDurUs < minAllowedDurUs) {
+      errors.push(
+        `Candidate "${cand.candidateId}" at playbackRate=${sel.playbackRate} plays for ${(effectiveDurUs / 1e6).toFixed(2)}s, below minimum ${(minAllowedDurUs / 1e6).toFixed(2)}s.`
+      )
+      continue
+    }
+    if (effectiveDurUs > maxAllowedDurUs) {
+      errors.push(
+        `Candidate "${cand.candidateId}" at playbackRate=${sel.playbackRate} plays for ${(effectiveDurUs / 1e6).toFixed(2)}s, exceeding ${catalog.formatProfile.id} pacing max ${(p.maxShotUs / 1e6).toFixed(2)}s.`
+      )
+      continue
+    }
+
+    const shotId = `sh_${String(i + 1).padStart(4, '0')}`
+    const effects: CreativeToolRecommendation[] = sel.recommendedEffects.map((fx) => ({
+      toolId: fx.toolId,
+      params: { ...fx.params },
+      rationale: fx.rationale
+    }))
+
+    shotSelections.push({
+      shotId,
+      assetId: cand.assetId,
+      sceneId: cand.sceneId,
+      sourceStartUs: cand.sourceStartUs,
+      sourceEndUs: cand.sourceEndUs,
+      role: sel.role,
+      playbackRate: sel.playbackRate,
+      rationale: sel.rationale,
+      evidenceRefs: [cand.candidateId, ...(cand.momentId ? [cand.momentId] : [])],
+      recommendedEffects: effects,
+      requestedCapabilities: [],
+      confidence: selection.confidence,
+      momentId: cand.momentId,
+      originalSceneStartUs: cand.originalSceneStartUs,
+      originalSceneEndUs: cand.originalSceneEndUs,
+      trimReason: cand.trimReason,
+      momentEvidence: [...cand.evidenceSignals]
+    })
+  }
+
+  if (shotSelections.length === 0) {
+    errors.push('No valid candidate selections remained after materialization.')
+  }
+  if (errors.length > 0) {
+    return { ok: false, errors: Array.from(new Set(errors)) }
+  }
+
+  // Generate honest exclusion notes strictly from the materialized final selection (never contradicting included assets!).
+  const includedAssetIds = new Set(shotSelections.map((s) => s.assetId))
+  const sanitizedWarnings: string[] = selection.warnings.filter(
+    (w) => detectIncludedAssetExclusionContradiction(w, includedAssetIds) === null
+  )
+
+  const aiPlanOutput: AiCreativePlanOutput = {
+    selectedFormatId: catalog.formatProfile.id,
+    planTitle: selection.planTitle,
+    creativeConcept: selection.creativeConcept,
+    intendedAudience: selection.intendedAudience,
+    emotionalTone: selection.emotionalTone,
+    openingHook: selection.openingHook,
+    pacingStrategy: selection.pacingStrategy,
+    audioStrategy: selection.audioStrategy,
+    rationale: selection.rationale,
+    confidence: selection.confidence,
+    shotSelections,
+    textSuggestions: [],
+    requestedUnsupportedCapabilities: [],
+    warnings: sanitizedWarnings
+  }
+
+  // Run the FULL authoritative M19.9 / M19.10 / M19.11 semantic validator unchanged!
+  const sem = validateCreativeEditPlanSemantics(aiPlanOutput, {
+    project,
+    understanding,
+    activityCurvesByAssetId: params.activityCurvesByAssetId,
+    silenceIntervalsByAssetId: params.silenceIntervalsByAssetId
+  })
+  if (!sem.valid) {
+    return { ok: false, errors: sem.errors }
+  }
+
+  return {
+    ok: true,
+    aiPlanOutput,
+    estimatedOutputDurationUs: estimateCreativePlanDurationUs(shotSelections),
+    unsupportedCapabilityWarnings: sem.unsupportedCapabilityWarnings,
+    warnings: sem.warnings
+  }
+}

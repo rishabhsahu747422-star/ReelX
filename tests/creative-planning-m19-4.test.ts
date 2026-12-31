@@ -416,10 +416,43 @@ describe('M19.4 Content Format Registry, Audio Rhythm & Creative Planning', () =
         await new Promise((r) => setTimeout(r, 40))
         inFlight -= 1
         const isDir = (req.systemPrompt ?? '').includes('PROPOSE 2 OR 3') || (req.systemPrompt ?? '').toUpperCase().includes('MEANINGFULLY DIFFERENT')
+        const isCandidateStage2 = (req.systemPrompt ?? '').includes('Candidate-Constrained Stage 2')
+        const stage2Json = JSON.stringify({
+          planTitle: 'High-Energy Beat Montage',
+          creativeConcept: 'Rapid cuts on beats.',
+          intendedAudience: 'Fitness viewers',
+          emotionalTone: 'Energetic',
+          openingHook: 'Open on rhythmic beat.',
+          pacingStrategy: 'Fast cuts on beats.',
+          audioStrategy: 'music_first',
+          rationale: 'Follows selected direction with validated candidates.',
+          confidence: 0.88,
+          selections: [
+            {
+              candidateId: 'C1',
+              role: 'hook',
+              playbackRate: 1,
+              rationale: 'Strong rhythmic opener.',
+              recommendedEffects: [
+                { toolId: 'color.basic', params: { brightness: 0.05, contrast: 1.15, saturation: 1.1, gamma: 1.0 }, rationale: 'Crisp look' }
+              ]
+            },
+            {
+              candidateId: 'C2',
+              role: 'ending',
+              playbackRate: 1,
+              rationale: 'Clean contrast close.',
+              recommendedEffects: [
+                { toolId: 'audio.fade', params: { fadeInUs: 200_000, fadeOutUs: 300_000 }, rationale: 'Smooth ending' }
+              ]
+            }
+          ],
+          warnings: []
+        })
         return {
           provider: 'ollama',
           model: 'qwen3:4b',
-          text: isDir ? directionsJson : validPlanJson,
+          text: isDir ? directionsJson : isCandidateStage2 ? stage2Json : validPlanJson,
           finishReason: 'stop',
           usage: null,
           elapsedMs: 40,
