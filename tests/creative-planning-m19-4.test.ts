@@ -416,7 +416,48 @@ describe('M19.4 Content Format Registry, Audio Rhythm & Creative Planning', () =
         await new Promise((r) => setTimeout(r, 40))
         inFlight -= 1
         const isDir = (req.systemPrompt ?? '').includes('PROPOSE 2 OR 3') || (req.systemPrompt ?? '').toUpperCase().includes('MEANINGFULLY DIFFERENT')
+        const isAutoFormat = (req.systemPrompt ?? '').includes('Step 1: Format Selection')
+        const isAutoCandidate = (req.systemPrompt ?? '').includes('Candidate-Constrained Auto Edit')
         const isCandidateStage2 = (req.systemPrompt ?? '').includes('Candidate-Constrained Stage 2')
+        const autoFormatJson = JSON.stringify({
+          selectedFormatId: 'workout_montage',
+          rationale: 'Asset 1 has 120 BPM music rhythm.'
+        })
+        const autoCandidateJson = JSON.stringify({
+          planTitle: 'High-Tempo Multi-Clip Cut',
+          creativeConcept: 'Energetic beat-synced montage.',
+          intendedAudience: 'Fitness viewers',
+          emotionalTone: 'Energetic',
+          openingHook: 'Open on rhythmic testsrc2 beat.',
+          pacingStrategy: 'Fast cuts on beats.',
+          audioStrategy: 'music_first',
+          rationale: 'Asset 1 has 120 BPM music rhythm.',
+          confidence: 0.85,
+          selections: [
+            {
+              candidateId: 'C1',
+              role: 'hook',
+              playbackRate: 1,
+              rationale: 'Strong rhythmic start.',
+              recommendedEffects: [
+                { toolId: 'color.basic', params: { brightness: 0.05, contrast: 1.15, saturation: 1.1, gamma: 1.0 }, rationale: 'Crisp look' }
+              ],
+              requestedCapabilities: ['whip transition']
+            },
+            {
+              candidateId: 'C2',
+              role: 'ending',
+              playbackRate: 1,
+              rationale: 'Contrast visual bar close.',
+              recommendedEffects: [
+                { toolId: 'audio.fade', params: { fadeInUs: 200_000, fadeOutUs: 300_000 }, rationale: 'Smooth outro' }
+              ],
+              requestedCapabilities: []
+            }
+          ],
+          requestedUnsupportedCapabilities: ['face tracking auto reframe'],
+          warnings: []
+        })
         const stage2Json = JSON.stringify({
           planTitle: 'High-Energy Beat Montage',
           creativeConcept: 'Rapid cuts on beats.',
@@ -452,7 +493,15 @@ describe('M19.4 Content Format Registry, Audio Rhythm & Creative Planning', () =
         return {
           provider: 'ollama',
           model: 'qwen3:4b',
-          text: isDir ? directionsJson : isCandidateStage2 ? stage2Json : validPlanJson,
+          text: isDir
+            ? directionsJson
+            : isAutoFormat
+              ? autoFormatJson
+              : isAutoCandidate
+                ? autoCandidateJson
+                : isCandidateStage2
+                  ? stage2Json
+                  : validPlanJson,
           finishReason: 'stop',
           usage: null,
           elapsedMs: 40,

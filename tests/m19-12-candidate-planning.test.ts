@@ -1,6 +1,12 @@
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { VisualActivityCurve } from '@shared/analysis'
 import {
+  buildAutoCandidateSelectionOutputSchema,
+  buildAutoFormatSelectionJsonSchema,
+  buildAutoFormatSelectionOutputSchema,
   buildCandidateSelectionJsonSchema,
   buildCandidateSelectionOutputSchema,
   buildPlanningCandidateCatalog,
@@ -15,6 +21,12 @@ import {
   type UnifiedSceneSegment
 } from '@shared/footageUnderstanding'
 import type { Project } from '@shared/project'
+import { AiCredentialStore } from '../src/main/services/ai/credentialStore'
+import { AiProviderService } from '../src/main/services/ai/aiProviderService'
+import { AiSettingsStore } from '../src/main/services/ai/settingsStore'
+import { CreativePlanService } from '../src/main/services/ai/creativePlanService'
+import { CreativePlanStore } from '../src/main/services/ai/creativePlanStore'
+import type { AiProvider } from '../src/main/services/ai/types'
 
 const FP = 'c'.repeat(64)
 
@@ -360,6 +372,305 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       expect(clip.provenanceStatus).toBe('verified')
       expect(clip.sourceStartUs).toBeGreaterThanOrEqual(clip.originalSceneStartUs!)
       expect(clip.sourceEndUs).toBeLessThanOrEqual(clip.originalSceneEndUs!)
+    }
+  })
+
+  it('diversifies Auto Edit candidates across assets and temporal buckets (head, mid, tail)', () => {
+    const now = new Date().toISOString()
+    const scenes = [
+      { sceneId: 'sc_0001', startUs: 0, endUs: 3_000_000, score: 0.99 },
+      { sceneId: 'sc_0002', startUs: 3_000_000, endUs: 6_000_000, score: 0.98 },
+      { sceneId: 'sc_0003', startUs: 15_000_000, endUs: 18_000_000, score: 0.72 },
+      { sceneId: 'sc_0004', startUs: 27_000_000, endUs: 30_000_000, score: 0.65 }
+    ]
+    const makeMultiAsset = (id: string): AssetFootageUnderstanding => ({
+      schemaVersion: 1,
+      aggregatorVersion: FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION,
+      projectId: 'proj_div',
+      assetId: id,
+      assetFileName: `${id}.mp4`,
+      assetFingerprint: FP,
+      datasetFingerprint: FP,
+      sourceAvailable: true,
+      computedAt: now,
+      fromCache: false,
+      metadata: null,
+      statuses: { scenes: 'completed', visual: 'completed', sceneUnderstanding: 'completed', speech: 'completed', audio: 'completed' },
+      sourceDurationUs: 30_000_000,
+      gymContentDetected: true,
+      gymConfidence: 0.95,
+      speechCoverageRatio: 0,
+      audioMetrics: null,
+      sceneBoundaries: scenes.map(({ sceneId, startUs, endUs }) => ({ sceneId, startUs, endUs })),
+      segments: scenes.map((s) => ({
+        ...makeSeg(id, s.sceneId, s.startUs, s.endUs),
+        qualityScores: { ...makeSeg(id, s.sceneId, s.startUs, s.endUs).qualityScores, compositeScore: s.score }
+      })),
+      warnings: [],
+      assetSummary: id
+    })
+    const a1 = makeMultiAsset('asset_a')
+    const a2 = makeMultiAsset('asset_b')
+    const understanding: ProjectFootageUnderstanding = {
+      schemaVersion: 1,
+      aggregatorVersion: FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION,
+      projectId: 'proj_div',
+      projectFingerprint: FP,
+      computedAt: now,
+      assetCount: 2,
+      availableAssetCount: 2,
+      missingAssetIds: [],
+      reusedAssetIds: [],
+      recomputedAssetIds: ['asset_a', 'asset_b'],
+      totalDurationUs: 60_000_000,
+      totalSegmentCount: 8,
+      gymContentDetected: true,
+      contextBreakdown: { workout_activity: 8 },
+      shotBreakdown: { medium: 8 },
+      uncertainSegmentCount: 0,
+      repetitiveGroups: [],
+      assets: [a1, a2],
+      warnings: [],
+      projectSummary: 'Diversity fixture'
+    }
+    const project: Project = {
+      id: 'proj_div',
+      name: 'Diversity',
+      schemaVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+      settings: { width: 1920, height: 1080, fpsNumerator: 30, fpsDenominator: 1, audioSampleRate: 48000 },
+      assets: ['asset_a', 'asset_b'].map((id) => ({
+        id,
+        path: `C:\\fixtures\\${id}.mp4`,
+        mediaType: 'video' as const,
+        durationUs: 30_000_000,
+        width: 1920,
+        height: 1080,
+        fpsNumerator: 30,
+        fpsDenominator: 1,
+        videoCodec: 'h264',
+        audioCodec: 'aac',
+        containerFormat: 'mp4',
+        audioChannels: 2,
+        audioSampleRate: 48000,
+        fileSizeBytes: 1000
+      })),
+      tracks: [{ id: 'v1', type: 'video', name: 'Video 1', order: 0, muted: false, hidden: false, clips: [] }]
+    }
+
+    const catalog = buildPlanningCandidateCatalog({
+      project,
+      understanding,
+      formatProfile: DEFAULT_CONTENT_FORMAT_REGISTRY.get('workout_montage')!,
+      maxCandidates: 6,
+      maxMomentsPerScene: 1,
+      diversifyTemporally: true
+    })
+
+    // Both assets represented in first 2 slots, and head + mid + tail scenes covered (not just first scenes)
+    expect(new Set(catalog.candidates.slice(0, 2).map((c) => c.assetId))).toEqual(new Set(['asset_a', 'asset_b']))
+    const coveredScenes = new Set(catalog.candidates.map((c) => c.sceneId))
+    expect(coveredScenes.has('sc_0001')).toBe(true)
+    expect(coveredScenes.has('sc_0003')).toBe(true)
+    expect(coveredScenes.has('sc_0004')).toBe(true)
+  })
+
+  it('validates Auto Edit format before planning and enforces candidate-constrained retries & rejections', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'reelx-p1-auto-'))
+    try {
+      const { project, understanding, curve } = makeFixture()
+      // Verify format schemas reject unknown format IDs & injected keys
+      const allowed = ['workout_montage', 'gym_vlog', 'custom']
+      const fmtSchema = buildAutoFormatSelectionOutputSchema(allowed)
+      const fmtJsonSchema = buildAutoFormatSelectionJsonSchema(allowed)
+      expect((fmtJsonSchema.properties as Record<string, any>).selectedFormatId.enum).toEqual(allowed)
+      expect(fmtSchema.safeParse({ selectedFormatId: 'unknown_fmt', rationale: 'nope' }).success).toBe(false)
+      expect(fmtSchema.safeParse({ selectedFormatId: 'custom', rationale: 'ok', extra: 1 }).success).toBe(false)
+
+      // Auto Edit candidate schema rejects unknown IDs, model-supplied assetId/timestamps, and string params
+      const cat = buildPlanningCandidateCatalog({
+        project,
+        understanding,
+        formatProfile: DEFAULT_CONTENT_FORMAT_REGISTRY.get('workout_montage')!,
+        activityCurvesByAssetId: { gym_shoulder_press: curve, gym_lateral_raises: curve },
+        diversifyTemporally: true
+      })
+      const autoCandSchema = buildAutoCandidateSelectionOutputSchema(cat)
+      const baseAuto = {
+        planTitle: 'Auto Montage',
+        creativeConcept: 'Action edit',
+        intendedAudience: 'Gym',
+        emotionalTone: 'Energetic',
+        openingHook: 'Press peak',
+        pacingStrategy: 'Fast cuts',
+        audioStrategy: 'music_first' as const,
+        rationale: 'Balanced multi-asset edit.',
+        confidence: 0.9,
+        warnings: []
+      }
+      expect(
+        autoCandSchema.safeParse({
+          ...baseAuto,
+          selections: [{ candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'ok', recommendedEffects: [], assetId: 'gym_shoulder_press' }]
+        }).success
+      ).toBe(false)
+      expect(
+        autoCandSchema.safeParse({
+          ...baseAuto,
+          selections: [{ candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'ok', recommendedEffects: [], sourceStartUs: 0 }]
+        }).success
+      ).toBe(false)
+
+      const makeAutoService = (responder: (req: Parameters<AiProvider['generateText']>[0], callIdx: number) => string, und: ProjectFootageUnderstanding) => {
+        let calls = 0
+        const recorded: Array<Parameters<AiProvider['generateText']>[0]> = []
+        const stubProvider: AiProvider = {
+          id: 'ollama',
+          checkHealth: async () => ({ provider: 'ollama', ok: true, configured: true, endpoint: null, version: null, latencyMs: 1, availableModels: [], selectedModelAvailable: true, error: null, checkedAt: new Date().toISOString() }),
+          listModels: async () => [],
+          generateText: async (req) => {
+            recorded.push(req)
+            const text = responder(req, calls++)
+            return {
+              provider: 'ollama',
+              model: 'qwen3:4b',
+              text,
+              finishReason: 'stop',
+              usage: null,
+              elapsedMs: 1,
+              fallbackUsed: false,
+              fallbackFrom: null,
+              fallbackReason: null
+            }
+          }
+        }
+        const sub = path.join(tempDir, `run_${Math.random().toString(36).slice(2, 8)}`)
+        const settingsStore = new AiSettingsStore(path.join(sub, 'settings.json'))
+        const credStore = new AiCredentialStore(path.join(sub, 'creds.json'), {
+          isEncryptionAvailable: () => true,
+          encryptString: (s: string) => Buffer.from(s),
+          decryptString: (b: Buffer) => b.toString('utf8')
+        })
+        const aiProviderService = new AiProviderService({
+          settingsStore,
+          credentialStore: credStore,
+          groqProvider: stubProvider,
+          ollamaProvider: stubProvider
+        })
+        const fakeQueue = {
+          getAssetIntelligenceOverview: async (_pid: string, assetId: string) => ({
+            audio: { status: 'not_started', job: null },
+            visual: { status: 'completed', job: { result: { activityCurve: curve } } },
+            scenes: { status: 'not_started', job: null },
+            assetId
+          })
+        } as any
+        const fakeFu = {
+          buildProjectUnderstanding: async () => und,
+          getProjectUnderstanding: async () => und
+        } as any
+        const service = new CreativePlanService({
+          aiProviderService,
+          analysisJobQueue: fakeQueue,
+          footageUnderstandingService: fakeFu,
+          store: new CreativePlanStore(path.join(sub, 'plans.json')),
+          maxCorrectionRetries: 2
+        })
+        return { service, recorded }
+      }
+
+      // 1. Format invalid on attempt 1 -> retries -> valid workout_montage -> Step 2 rejects bad assetId/dup/unknown -> succeeds on retry
+      const { service: s1, recorded: r1 } = makeAutoService((req, _idx) => {
+        const isFmt = (req.systemPrompt ?? '').includes('Step 1: Format Selection')
+        if (isFmt) {
+          const fmtAttempt = r1.filter((x) => (x.systemPrompt ?? '').includes('Step 1: Format Selection')).length
+          if (fmtAttempt === 1) return JSON.stringify({ selectedFormatId: 'made_up_format', rationale: 'Invalid' })
+          return JSON.stringify({ selectedFormatId: 'workout_montage', rationale: 'Strong workout actions.' })
+        }
+        const planAttempt = r1.filter((x) => (x.systemPrompt ?? '').includes('Candidate-Constrained Auto Edit')).length
+        if (planAttempt === 1) {
+          // Model tries to inject assetId and unknown candidateId
+          return JSON.stringify({
+            ...baseAuto,
+            selections: [{ candidateId: 'C999', role: 'hook', playbackRate: 1, rationale: 'bad', recommendedEffects: [], assetId: 'hacked' }]
+          })
+        }
+        if (planAttempt === 2) {
+          // Duplicate candidateId
+          return JSON.stringify({
+            ...baseAuto,
+            selections: [
+              { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'first', recommendedEffects: [] },
+              { candidateId: 'C1', role: 'ending', playbackRate: 1, rationale: 'dup', recommendedEffects: [] }
+            ]
+          })
+        }
+        return JSON.stringify({
+          ...baseAuto,
+          selections: [
+            { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'Opening press', recommendedEffects: [] },
+            { candidateId: 'C2', role: 'ending', playbackRate: 1, rationale: 'Closing lateral raises', recommendedEffects: [] }
+          ]
+        })
+      }, understanding)
+
+      const autoPlan = await s1.generateAutoPlan({ project, provider: 'ollama', model: 'qwen3:4b' })
+      expect(autoPlan.mode).toBe('auto')
+      expect(autoPlan.selectedFormatId).toBe('workout_montage')
+      expect(autoPlan.selectedDirectionId).toBeNull()
+      expect(autoPlan.shotSelections.map((s) => s.shotId)).toEqual(['sh_0001', 'sh_0002'])
+      expect(new Set(autoPlan.assetIds)).toEqual(new Set(['gym_shoulder_press', 'gym_lateral_raises']))
+      expect(autoPlan.shotSelections[0]?.momentId).toBeTruthy()
+      expect(r1.length).toBe(5) // 2 format calls + 3 candidate calls
+
+      // 2. Bounded retry exhaustion when model keeps sending bad effect params
+      const { service: s2, recorded: r2 } = makeAutoService((req) => {
+        if ((req.systemPrompt ?? '').includes('Step 1: Format Selection')) {
+          return JSON.stringify({ selectedFormatId: 'workout_montage', rationale: 'Valid' })
+        }
+        return JSON.stringify({
+          ...baseAuto,
+          selections: [
+            {
+              candidateId: 'C1',
+              role: 'hook',
+              playbackRate: 1,
+              rationale: 'bad fx',
+              recommendedEffects: [
+                { toolId: 'transition.fade', params: { kind: 'fade', durationUs: 400_000, audioCrossfade: 1 }, rationale: 'bad' }
+              ]
+            }
+          ]
+        })
+      }, understanding)
+      await expect(s2.generateAutoPlan({ project, provider: 'ollama', model: 'qwen3:4b' })).rejects.toThrow(
+        /failed validation after 3 attempt/i
+      )
+      expect(r2.length).toBe(4) // 1 format call + 3 bounded candidate attempts
+
+      // 3. Non-gym footage excludes fitness formats from Step 1 JSON schema enum
+      const nonGymUnd: ProjectFootageUnderstanding = { ...understanding, gymContentDetected: false }
+      const { service: s3, recorded: r3 } = makeAutoService((req) => {
+        if ((req.systemPrompt ?? '').includes('Step 1: Format Selection')) {
+          return JSON.stringify({ selectedFormatId: 'custom', rationale: 'Non-gym footage.' })
+        }
+        return JSON.stringify({
+          ...baseAuto,
+          selections: [
+            { candidateId: 'C1', role: 'hook', playbackRate: 1, rationale: 'Open', recommendedEffects: [] },
+            { candidateId: 'C2', role: 'ending', playbackRate: 1, rationale: 'Close', recommendedEffects: [] }
+          ]
+        })
+      }, nonGymUnd)
+      const nonGymPlan = await s3.generateAutoPlan({ project, provider: 'ollama', model: 'qwen3:4b' })
+      expect(nonGymPlan.selectedFormatId).toBe('custom')
+      const fmtEnum = ((r3[0]!.jsonSchema as Record<string, any>).properties.selectedFormatId.enum) as string[]
+      expect(fmtEnum).toContain('custom')
+      expect(fmtEnum).not.toContain('workout_montage')
+      expect(fmtEnum).not.toContain('gym_vlog')
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true })
     }
   })
 })

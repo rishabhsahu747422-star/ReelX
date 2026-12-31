@@ -100,6 +100,8 @@ export function buildPlanningCandidateCatalog(params: {
   silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
   maxCandidates?: number
   maxMomentsPerScene?: number
+  /** When true, spread seeded candidates across temporal buckets and round-robin across assets (used by Auto Edit). */
+  diversifyTemporally?: boolean
 }): PlanningCandidateCatalog {
   const maxCandidates = Math.max(2, Math.min(20, params.maxCandidates ?? 14))
   const assetMap = new Map(params.project.assets.map((a) => [a.id, a]))
@@ -109,6 +111,7 @@ export function buildPlanningCandidateCatalog(params: {
   const validRows: Array<{
     moment: EditorialMomentCandidate
     assetFileName: string
+    assetDurationUs: number
     shotType: string
     contextCategories: string[]
     description: string
@@ -151,6 +154,7 @@ export function buildPlanningCandidateCatalog(params: {
       validRows.push({
         moment: m,
         assetFileName: assetUnd.assetFileName,
+        assetDurationUs: authDurationUs,
         shotType: seg?.shotType ?? 'unknown',
         contextCategories: seg?.contextCategories ?? [],
         description: (seg?.description ?? 'Observed clip segment').replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -169,8 +173,24 @@ export function buildPlanningCandidateCatalog(params: {
     picked.push(row)
   }
 
+  const pacing = params.formatProfile.preferredPacing
+  const minEligibleUs = Math.max(250_000, Math.round(pacing.minShotUs * 0.5))
+  const maxEligibleUs = Math.round(pacing.maxShotUs * 1.35)
+
+  let rowsForSelection = validRows
+  if (params.diversifyTemporally) {
+    // Only offer pacing-eligible candidates at 1.0x speed so the model is never trapped
+    // picking an uncut segment that materializePlanFromCandidates() guarantees to reject.
+    const pacingEligible = validRows.filter(
+      (r) => r.moment.durationUs >= minEligibleUs && r.moment.durationUs <= maxEligibleUs
+    )
+    if (pacingEligible.length > 0) {
+      rowsForSelection = pacingEligible
+    }
+  }
+
   const byAsset = new Map<string, typeof validRows>()
-  for (const r of validRows) {
+  for (const r of rowsForSelection) {
     const list = byAsset.get(r.moment.assetId) ?? []
     list.push(r)
     byAsset.set(r.moment.assetId, list)
@@ -179,24 +199,82 @@ export function buildPlanningCandidateCatalog(params: {
     list.sort((a, b) => b.moment.score - a.moment.score || a.moment.startUs - b.moment.startUs)
   }
 
-  // 1. Seed preferred assets from the selected direction
-  for (const [assetId, list] of byAsset.entries()) {
-    if (!preferredAssets.has(assetId)) continue
-    for (const r of list.slice(0, 3)) addRow(r)
+  if (params.diversifyTemporally) {
+    // Partition each asset into temporal buckets (head / mid / tail) and round-robin across
+    // assets so Auto Edit candidates cover different assets and different parts of the footage.
+    const assetIds = Array.from(byAsset.keys()).sort()
+    const bucketQueues = new Map<string, typeof validRows>()
+    const bucketCount = Math.max(3, Math.min(6, Math.ceil(maxCandidates / Math.max(1, assetIds.length))))
+
+    for (const assetId of assetIds) {
+      const list = byAsset.get(assetId)!
+      const dur = Math.max(1, ...list.map((r) => Math.max(r.assetDurationUs, r.moment.endUs)))
+      const buckets = new Map<number, typeof validRows>()
+      for (const r of list) {
+        const mid = (r.moment.startUs + r.moment.endUs) / 2
+        const bIdx = Math.min(bucketCount - 1, Math.max(0, Math.floor((mid / dur) * bucketCount)))
+        const bList = buckets.get(bIdx) ?? []
+        bList.push(r)
+        buckets.set(bIdx, bList)
+      }
+      // Within each bucket sort best-first; interleave one best per distinct bucket across duration.
+      const ordered: typeof validRows = []
+      const bucketIndices = Array.from(buckets.keys()).sort((a, b) => a - b)
+      for (const bIdx of bucketIndices) {
+        buckets.get(bIdx)!.sort((a, b) => b.moment.score - a.moment.score || a.moment.startUs - b.moment.startUs)
+      }
+      let round = 0
+      let added = true
+      while (added) {
+        added = false
+        for (const bIdx of bucketIndices) {
+          const item = buckets.get(bIdx)?.[round]
+          if (item) {
+            ordered.push(item)
+            added = true
+          }
+        }
+        round += 1
+      }
+      bucketQueues.set(assetId, ordered)
+    }
+
+    // Round-robin across assets so every asset gets represented across distinct time buckets.
+    let assetRound = 0
+    let progressed = true
+    while (progressed && picked.length < maxCandidates) {
+      progressed = false
+      for (const assetId of assetIds) {
+        const item = bucketQueues.get(assetId)?.[assetRound]
+        if (item) {
+          addRow(item)
+          progressed = true
+          if (picked.length >= maxCandidates) break
+        }
+      }
+      assetRound += 1
+    }
+  } else {
+    // Stage 2 behavior (unchanged):
+    // 1. Seed preferred assets from the selected direction
+    for (const [assetId, list] of byAsset.entries()) {
+      if (!preferredAssets.has(assetId)) continue
+      for (const r of list.slice(0, 3)) addRow(r)
+    }
+    // 2. Seed non-preferred assets so creative alternatives still remain available
+    for (const [assetId, list] of byAsset.entries()) {
+      if (preferredAssets.has(assetId)) continue
+      for (const r of list.slice(0, 2)) addRow(r)
+    }
+    // 3. Fill remaining capacity by score
+    const remaining = [...validRows].sort(
+      (a, b) =>
+        Number(b.preferred) - Number(a.preferred) ||
+        b.moment.score - a.moment.score ||
+        a.moment.startUs - b.moment.startUs
+    )
+    for (const r of remaining) addRow(r)
   }
-  // 2. Seed non-preferred assets so creative alternatives still remain available
-  for (const [assetId, list] of byAsset.entries()) {
-    if (preferredAssets.has(assetId)) continue
-    for (const r of list.slice(0, 2)) addRow(r)
-  }
-  // 3. Fill remaining capacity by score
-  const remaining = [...validRows].sort(
-    (a, b) =>
-      Number(b.preferred) - Number(a.preferred) ||
-      b.moment.score - a.moment.score ||
-      a.moment.startUs - b.moment.startUs
-  )
-  for (const r of remaining) addRow(r)
 
   const candidates: PlanningCandidate[] = picked.map((row, idx) => {
     const m = row.moment
@@ -276,6 +354,92 @@ export function buildCandidateSelectionOutputSchema(catalog: PlanningCandidateCa
 }
 
 export type CandidateSelectionOutput = z.infer<ReturnType<typeof buildCandidateSelectionOutputSchema>>
+
+/**
+ * Request-specific strict Zod schema for Auto Edit Step 1 (format selection before catalog planning).
+ * Restricts `selectedFormatId` to only the registry formats eligible for the analyzed footage.
+ */
+export function buildAutoFormatSelectionOutputSchema(allowedFormatIds: readonly string[]) {
+  if (allowedFormatIds.length === 0) {
+    throw new Error('Cannot build Auto Edit format selection schema with no eligible formats.')
+  }
+  const FormatIdEnum = z.enum(allowedFormatIds as [string, ...string[]])
+  return z
+    .object({
+      selectedFormatId: FormatIdEnum,
+      rationale: SafeText(400)
+    })
+    .strict()
+}
+
+export function buildAutoFormatSelectionJsonSchema(
+  allowedFormatIds: readonly string[]
+): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['selectedFormatId', 'rationale'],
+    properties: {
+      selectedFormatId: { type: 'string', enum: [...allowedFormatIds] },
+      rationale: { type: 'string' }
+    }
+  }
+}
+
+/**
+ * Request-specific strict Zod schema for Auto Edit Step 2 (candidate-constrained selection).
+ * Matches Stage 2 strictness: ONLY allowed `candidateId` values, NO `assetId`, `sceneId`,
+ * `momentId`, `shotId`, or timestamps. Optional capability arrays allow honest unsupported-feature
+ * warnings without weakening validation.
+ */
+export function buildAutoCandidateSelectionOutputSchema(catalog: PlanningCandidateCatalog) {
+  const ids = catalog.candidates.map((c) => c.candidateId)
+  if (ids.length === 0) {
+    throw new Error('Cannot build candidate selection schema for an empty catalog.')
+  }
+  const CandidateIdEnum = z.enum(ids as [string, ...string[]])
+
+  return z
+    .object({
+      planTitle: SafeText(160),
+      creativeConcept: SafeText(600),
+      intendedAudience: SafeText(200),
+      emotionalTone: SafeText(120),
+      openingHook: SafeText(300),
+      pacingStrategy: SafeText(400),
+      audioStrategy: z.enum(['music_first', 'speech_first', 'ambient']),
+      rationale: SafeText(600),
+      confidence: z.number().min(0).max(1),
+      selections: z
+        .array(
+          z
+            .object({
+              candidateId: CandidateIdEnum,
+              role: z.enum(CANONICAL_STORY_ROLES),
+              playbackRate: z.number().finite().min(SAFE_MIN_PLAYBACK_RATE).max(SAFE_MAX_PLAYBACK_RATE),
+              rationale: SafeText(300),
+              recommendedEffects: z.array(CandidateEffectSchema).max(4),
+              requestedCapabilities: z.array(SafeText(120)).max(6).default([])
+            })
+            .strict()
+        )
+        .min(1)
+        .max(12),
+      requestedUnsupportedCapabilities: z.array(SafeText(160)).max(8).default([]),
+      warnings: z.array(SafeText(300)).max(15)
+    })
+    .strict()
+}
+
+export type AutoCandidateSelectionOutput = z.infer<
+  ReturnType<typeof buildAutoCandidateSelectionOutputSchema>
+>
+
+export function buildAutoCandidateSelectionJsonSchema(
+  catalog: PlanningCandidateCatalog
+): Record<string, unknown> {
+  return buildCandidateSelectionJsonSchema(catalog)
+}
 
 /**
  * Request-specific JSON Schema for Ollama/Groq structured output.
@@ -382,7 +546,14 @@ export interface MaterializePlanError {
  * and cross-scene/asset violations — NEVER fabricates or silently overrides candidate timestamps.
  */
 export function materializePlanFromCandidates(params: {
-  selection: CandidateSelectionOutput
+  selection: Omit<CandidateSelectionOutput, 'selections'> & {
+    requestedUnsupportedCapabilities?: string[]
+    selections: Array<
+      CandidateSelectionOutput['selections'][number] & {
+        requestedCapabilities?: string[]
+      }
+    >
+  }
   catalog: PlanningCandidateCatalog
   project: Pick<Project, 'assets'>
   understanding: ProjectFootageUnderstanding
@@ -443,7 +614,7 @@ export function materializePlanFromCandidates(params: {
       rationale: sel.rationale,
       evidenceRefs: [cand.candidateId, ...(cand.momentId ? [cand.momentId] : [])],
       recommendedEffects: effects,
-      requestedCapabilities: [],
+      requestedCapabilities: [...(sel.requestedCapabilities ?? [])],
       confidence: selection.confidence,
       momentId: cand.momentId,
       originalSceneStartUs: cand.originalSceneStartUs,
@@ -479,7 +650,7 @@ export function materializePlanFromCandidates(params: {
     confidence: selection.confidence,
     shotSelections,
     textSuggestions: [],
-    requestedUnsupportedCapabilities: [],
+    requestedUnsupportedCapabilities: [...(selection.requestedUnsupportedCapabilities ?? [])],
     warnings: sanitizedWarnings
   }
 
