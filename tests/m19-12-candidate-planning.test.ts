@@ -1066,3 +1066,58 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
     ])
   })
 })
+
+describe('Phase 2A fix: catalog pruning and code-generated warnings', () => {
+  const build = () => {
+    const { project, understanding } = makeFixture()
+    const catalog = buildPlanningCandidateCatalog({
+      project,
+      understanding,
+      formatProfile: DEFAULT_CONTENT_FORMAT_REGISTRY.get('gym_vlog')!,
+      diversifyTemporally: true
+    })
+    return { project, understanding, catalog }
+  }
+
+  it('never offers overlapping candidates, and one slice per exercise scene when assets allow variety', () => {
+    const { catalog } = build()
+    const list = catalog.candidates
+    for (const a of list) {
+      for (const b of list) {
+        if (a === b || a.assetId !== b.assetId) continue
+        expect(Math.min(a.sourceEndUs, b.sourceEndUs)).toBeLessThanOrEqual(Math.max(a.sourceStartUs, b.sourceStartUs))
+      }
+    }
+    expect(list.map((c) => c.assetId).sort()).toEqual(['gym_lateral_raises', 'gym_shoulder_press'])
+  })
+
+  it('does not show model-written warnings and reports unused files from the selection itself', () => {
+    const { project, understanding, catalog } = build()
+    const only = catalog.candidates[0]!
+    const other = catalog.candidates[1]!
+    const res = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'T',
+        creativeConcept: 'C',
+        intendedAudience: 'A',
+        emotionalTone: 'E',
+        openingHook: 'H',
+        pacingStrategy: 'P',
+        audioStrategy: 'ambient',
+        rationale: 'R',
+        confidence: 0.8,
+        selections: [
+          { candidateId: only.candidateId, role: 'hook', playbackRate: 1, rationale: 'r', recommendedEffects: [] }
+        ],
+        warnings: ['All selected candidates are non-RISK flagged', 'C11 and C3 share similar speech content']
+      },
+      catalog,
+      project,
+      understanding
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.warnings.join(' ')).not.toMatch(/RISK|C11/)
+    expect(res.aiPlanOutput.warnings).toEqual([`No shot was used from "${other.assetFileName}".`])
+  })
+})

@@ -6,7 +6,6 @@ import {
   SAFE_MAX_PLAYBACK_RATE,
   SAFE_MIN_PLAYBACK_RATE,
   containsForbiddenCommandPattern,
-  detectIncludedAssetExclusionContradiction,
   estimateCreativePlanDurationUs,
   validateCreativeEditPlanSemantics,
   type AiCreativePlanOutput,
@@ -428,6 +427,32 @@ export function buildPlanningCandidateCatalog(params: {
       rowsForSelection = pacingEligible
     }
   }
+
+  // Never offer two candidates whose source ranges overlap: the model cannot pick an invalid pair.
+  // Clean, higher-scoring candidates win.
+  const ranked = [...rowsForSelection].sort(
+    (a, b) =>
+      Number(a.walkAwayOrBlurRisk) - Number(b.walkAwayOrBlurRisk) ||
+      b.effectiveScore - a.effectiveScore ||
+      a.moment.startUs - b.moment.startUs
+  )
+  // With two or more clean exercise assets, offer one slice per exercise scene to favour variety.
+  const oneSlicePerScene =
+    EXERCISE_FORMATS_REQUIRING_MAJORITY.has(params.formatProfile.id) &&
+    new Set(ranked.filter((r) => r.isExercise && !r.walkAwayOrBlurRisk).map((r) => r.moment.assetId))
+      .size >= 2
+  const kept: typeof validRows = []
+  for (const row of ranked) {
+    const clashes = kept.some((k) => {
+      if (k.moment.assetId !== row.moment.assetId) return false
+      if (oneSlicePerScene && row.isExercise && k.isExercise && k.moment.sceneId === row.moment.sceneId) {
+        return true
+      }
+      return Math.min(k.moment.endUs, row.moment.endUs) > Math.max(k.moment.startUs, row.moment.startUs)
+    })
+    if (!clashes) kept.push(row)
+  }
+  rowsForSelection = kept
 
   const byAsset = new Map<string, typeof validRows>()
   for (const r of rowsForSelection) {
@@ -961,14 +986,17 @@ export function materializePlanFromCandidates(params: {
     return { ok: false, errors: Array.from(new Set(errors)) }
   }
 
-  // Generate honest exclusion notes strictly from the materialized final selection (never contradicting included assets!).
-  // Rule 5: Strip echoed internal prompt/schema instructions from user-facing warnings.
+  // Rule 5: model-written warnings are never shown; they can echo prompt rules or internal IDs.
+  // User-facing notes are derived only from what was actually selected.
   const includedAssetIds = new Set(shotSelections.map((s) => s.assetId))
-  const sanitizedWarnings: string[] = sanitizeUserFacingWarnings(
-    selection.warnings.filter(
-      (w) => detectIncludedAssetExclusionContradiction(w, includedAssetIds) === null
-    )
+  const unusedFiles = new Map(
+    catalog.candidates
+      .filter((c) => !includedAssetIds.has(c.assetId))
+      .map((c) => [c.assetId, c.assetFileName])
   )
+  const codeWarnings = Array.from(unusedFiles.values())
+    .slice(0, 15)
+    .map((fileName) => `No shot was used from "${fileName}".`)
 
   const aiPlanOutput: AiCreativePlanOutput = {
     selectedFormatId: catalog.formatProfile.id,
@@ -984,7 +1012,7 @@ export function materializePlanFromCandidates(params: {
     shotSelections,
     textSuggestions: [],
     requestedUnsupportedCapabilities: [...(selection.requestedUnsupportedCapabilities ?? [])],
-    warnings: sanitizedWarnings
+    warnings: codeWarnings
   }
 
   // Run the FULL authoritative M19.9 / M19.10 / M19.11 semantic validator unchanged!
