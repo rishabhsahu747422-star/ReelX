@@ -4,7 +4,7 @@ type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'planned' | 'vio
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'bg-white/[0.055] text-[#c3cbd8] border-white/[0.08]',
-  accent: 'bg-[#5b7fff]/14 text-[#a9bfff] border-[#5b7fff]/28',
+  accent: 'bg-[#C4F135]/14 text-[#D9FA7A] border-[#C4F135]/28',
   success: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/24',
   warning: 'bg-amber-500/12 text-amber-300 border-amber-500/24',
   planned: 'bg-white/[0.035] text-[#838da0] border-white/[0.07]',

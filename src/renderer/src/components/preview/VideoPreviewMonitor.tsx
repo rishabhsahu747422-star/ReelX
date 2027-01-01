@@ -547,8 +547,8 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
 
             {isLoadingStream && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50">
-                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#101319]/90 px-3 py-2 text-[12px] text-[#dce2ec]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#6384f5]" />
+                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#17181C]/90 px-3 py-2 text-[12px] text-[#dce2ec]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#C4F135]" />
                   Opening stream…
                 </div>
               </div>
@@ -586,7 +586,7 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
       </div>
 
       {/* Preview Seek Bar (Preview scrubbing only — full editing timeline is M5) */}
-      <div className="shrink-0 border-t border-white/[0.06] bg-[#0e1117] px-3 pt-2 pb-1">
+      <div className="shrink-0 border-t border-white/[0.06] bg-[#17181C] px-3 pt-2 pb-1">
         <div
           ref={seekBarRef}
           role="slider"
@@ -607,13 +607,13 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
             <div
               ref={seekFillRef}
               style={{ width: '0%' }}
-              className="h-full bg-[#6384f5] transition-none"
+              className="h-full bg-[#C4F135] transition-none"
             />
           </div>
           <div
             ref={seekThumbRef}
             style={{ left: '0%' }}
-            className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#6384f5] shadow transition-transform group-hover:scale-110"
+            className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#C4F135] shadow transition-transform group-hover:scale-110"
           />
         </div>
       </div>
@@ -659,7 +659,7 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
             disabled={!hasInteractiveVideo}
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause video' : 'Play video'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1a202c] text-[#f4f6fa] hover:border-[#6384f5]/50 hover:bg-[#232b3b] disabled:opacity-35 disabled:hover:border-white/[0.1] disabled:hover:bg-[#1a202c]"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1a202c] text-[#f4f6fa] hover:border-[#C4F135]/50 hover:bg-[#232b3b] disabled:opacity-35 disabled:hover:border-white/[0.1] disabled:hover:bg-[#1a202c]"
           >
             {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
           </button>
@@ -684,7 +684,7 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
             value={playbackSpeed}
             disabled={!hasInteractiveVideo}
             onChange={(event) => setPlaybackSpeed(Number(event.target.value) as PlaybackSpeed)}
-            className="h-7 rounded-md border border-white/[0.09] bg-[#0b0d11] px-1.5 font-mono text-[11px] text-[#dce2ec] focus:border-[#6384f5] focus:outline-none disabled:opacity-35"
+            className="h-7 rounded-md border border-white/[0.09] bg-[#111214] px-1.5 font-mono text-[11px] text-[#dce2ec] focus:border-[#C4F135] focus:outline-none disabled:opacity-35"
           >
             {PLAYBACK_SPEEDS.map((speed) => (
               <option key={speed} value={speed}>
@@ -721,7 +721,7 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
                 setVolume(next)
                 if (next > 0 && isMuted) setIsMuted(false)
               }}
-              className="h-1 w-16 cursor-pointer accent-[#6384f5] disabled:opacity-35"
+              className="h-1 w-16 cursor-pointer accent-[#C4F135] disabled:opacity-35"
             />
           </div>
 
@@ -732,7 +732,7 @@ export function VideoPreviewMonitor({ asset, isMissing }: VideoPreviewMonitorPro
             aria-label="Toggle keyboard shortcuts help"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
               showShortcuts
-                ? 'bg-[#6384f5]/20 text-[#9fb3ff]'
+                ? 'bg-[#C4F135]/20 text-[#D9FA7A]'
                 : 'text-[#8c96a7] hover:bg-white/[0.06] hover:text-white'
             }`}
           >

@@ -35,6 +35,7 @@ import { Button } from '../components/ui/Button'
 
 interface EditorShellViewProps {
   onBackHome: () => void
+  onOutputStudio: () => void
   onSave: () => void
   onSaveAs: () => void
   onNewProject: () => void
@@ -50,6 +51,7 @@ type ResizeTarget = 'left' | 'right' | 'timeline'
  */
 export function EditorShellView({
   onBackHome,
+  onOutputStudio,
   onSave,
   onSaveAs,
   onNewProject,
@@ -146,20 +148,21 @@ export function EditorShellView({
   const previewAsset = selectedClipAsset ?? selectedMediaAsset
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#080a0e]">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#111214]">
       {/* Studio Sub-Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.065] bg-[#0e1117] px-2.5">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.065] bg-[#17181C] px-2.5">
         {/* Left: Home & Project Identity */}
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onBackHome} title="Return to Home">
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Home</span>
           </Button>
+          <Button variant="ghost" size="sm" disabled={!totalClipCount} onClick={onOutputStudio}>Output Studio</Button>
           <span className="h-4 w-px bg-white/[0.08]" aria-hidden="true" />
           {activeProject ? (
             <div className="flex min-w-0 items-center gap-2">
               <span
-                className="max-w-[200px] truncate text-[12.5px] font-medium text-[#f1f4f9]"
+                className="max-w-[200px] truncate text-[12.5px] font-medium text-[#F4F5F6]"
                 title={activeFilePath ?? activeProject.name}
               >
                 {activeProject.name}
@@ -173,13 +176,13 @@ export function EditorShellView({
                 </Badge>
               )}
               {notice && !isDirty && (
-                <span className="hidden 2xl:inline max-w-[260px] truncate text-[11px] text-[#7c879b]">
+                <span className="hidden 2xl:inline max-w-[260px] truncate text-[11px] text-[#787E8A]">
                   {notice}
                 </span>
               )}
             </div>
           ) : (
-            <span className="truncate text-[12px] text-[#7c879b]">No active project</span>
+            <span className="truncate text-[12px] text-[#787E8A]">No active project</span>
           )}
         </div>
 
@@ -191,7 +194,7 @@ export function EditorShellView({
             onClick={() => timelineActions.undo()}
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[#98a3b5] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#A3A8B3] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -201,7 +204,7 @@ export function EditorShellView({
             onClick={() => timelineActions.redo()}
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[#98a3b5] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#A3A8B3] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
@@ -214,9 +217,9 @@ export function EditorShellView({
             onClick={() => setAnalysisModal({ open: true, initialTab: 'creative' })}
             disabled={!activeProject}
             title="Run Auto Edit or Creative Edit workflow"
-            className="border-[#5b7fff]/30 bg-[#5b7fff]/12 text-[#c8d6ff] hover:border-[#5b7fff]/55 hover:bg-[#5b7fff]/22"
+            className="border-[#C4F135]/30 bg-[#C4F135]/12 text-[#D9FA7A] hover:border-[#C4F135]/55 hover:bg-[#C4F135]/22"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#8aa4ff]" />
+            <Sparkles className="h-3.5 w-3.5 text-[#C4F135]" />
             <span>AI Edit</span>
           </Button>
           <Button
@@ -314,7 +317,7 @@ export function EditorShellView({
         {/* Left Panel: Media Bin */}
         <div
           style={{ width: `${leftWidth}px` }}
-          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#10131a] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
+          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#17181C] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
         >
           <MediaBinPanel
             onImportMedia={onImportMedia}
@@ -331,8 +334,8 @@ export function EditorShellView({
           onPointerMove={(e) => moveResize('left', e)}
           onPointerUp={endResize}
           onPointerCancel={endResize}
-          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
-            resizing === 'left' ? 'bg-[#5b7fff]/75' : ''
+          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#C4F135]/45 ${
+            resizing === 'left' ? 'bg-[#C4F135]/75' : ''
           }`}
         />
 
@@ -343,15 +346,15 @@ export function EditorShellView({
         >
           {/* Minimal Source / Timeline Switch */}
           <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0d1016] px-3">
-            <div className="inline-flex items-center rounded-md border border-white/[0.07] bg-[#080a0e] p-0.5">
+            <div className="inline-flex items-center rounded-md border border-white/[0.07] bg-[#111214] p-0.5">
               <button
                 type="button"
                 onClick={() => setPreviewMode('timeline')}
                 aria-pressed={previewMode === 'timeline'}
                 className={`rounded-[4px] px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   previewMode === 'timeline'
-                    ? 'bg-[#5b7fff]/22 text-[#f1f4f9]'
-                    : 'text-[#7c879b] hover:text-[#dce3ef]'
+                    ? 'bg-[#C4F135]/22 text-[#F4F5F6]'
+                    : 'text-[#787E8A] hover:text-[#dce3ef]'
                 }`}
               >
                 Program
@@ -362,8 +365,8 @@ export function EditorShellView({
                 aria-pressed={previewMode === 'source'}
                 className={`rounded-[4px] px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   previewMode === 'source'
-                    ? 'bg-[#5b7fff]/22 text-[#f1f4f9]'
-                    : 'text-[#7c879b] hover:text-[#dce3ef]'
+                    ? 'bg-[#C4F135]/22 text-[#F4F5F6]'
+                    : 'text-[#787E8A] hover:text-[#dce3ef]'
                 }`}
               >
                 Source
@@ -395,8 +398,8 @@ export function EditorShellView({
           onPointerMove={(e) => moveResize('right', e)}
           onPointerUp={endResize}
           onPointerCancel={endResize}
-          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
-            resizing === 'right' ? 'bg-[#5b7fff]/75' : ''
+          className={`mx-[2px] w-[4px] shrink-0 cursor-col-resize rounded-full bg-transparent transition-colors hover:bg-[#C4F135]/45 ${
+            resizing === 'right' ? 'bg-[#C4F135]/75' : ''
           }`}
         />
 
@@ -404,11 +407,11 @@ export function EditorShellView({
         <section
           aria-label="Inspector"
           style={{ width: `${rightWidth}px` }}
-          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#10131a] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
+          className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#17181C] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
         >
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#7c879b]" />
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#787E8A]" />
               Inspector
             </div>
             <Badge tone={selectedClipLocation || selectedMediaAsset || activeProject ? 'accent' : 'planned'}>
@@ -463,10 +466,10 @@ export function EditorShellView({
             <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3.5">
               {/* Project Section */}
               <div className="space-y-2">
-                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#787E8A]">
                   Project
                 </h3>
-                <label className="block space-y-1 text-[11px] text-[#98a3b5]">
+                <label className="block space-y-1 text-[11px] text-[#A3A8B3]">
                   <span>Name</span>
                   <input
                     id="inspector-project-name"
@@ -474,18 +477,18 @@ export function EditorShellView({
                     value={activeProject.name}
                     maxLength={100}
                     onChange={(event) => updateProjectName(event.target.value)}
-                    className="h-8 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2.5 text-[12px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2.5 text-[12px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                   />
                 </label>
               </div>
 
               {/* Video Settings Section */}
               <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
-                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#787E8A]">
                   Video Settings
                 </h3>
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                  <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                     <span>Width</span>
                     <input
                       type="number"
@@ -497,10 +500,10 @@ export function EditorShellView({
                         const width = Math.max(16, Math.min(7680, Number(event.target.value) || 16))
                         updateProjectSettings({ ...activeProject.settings, width })
                       }}
-                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                     />
                   </label>
-                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                  <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                     <span>Height</span>
                     <input
                       type="number"
@@ -512,10 +515,10 @@ export function EditorShellView({
                         const height = Math.max(16, Math.min(4320, Number(event.target.value) || 16))
                         updateProjectSettings({ ...activeProject.settings, height })
                       }}
-                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                     />
                   </label>
-                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                  <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                     <span>FPS Num</span>
                     <input
                       type="number"
@@ -526,10 +529,10 @@ export function EditorShellView({
                         const fpsNumerator = Math.max(1, Number(event.target.value) || 1)
                         updateProjectSettings({ ...activeProject.settings, fpsNumerator })
                       }}
-                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                     />
                   </label>
-                  <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+                  <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                     <span>FPS Den</span>
                     <input
                       type="number"
@@ -540,12 +543,12 @@ export function EditorShellView({
                         const fpsDenominator = Math.max(1, Number(event.target.value) || 1)
                         updateProjectSettings({ ...activeProject.settings, fpsDenominator })
                       }}
-                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                      className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                     />
                   </label>
                 </div>
 
-                <label className="block space-y-1 text-[10.5px] text-[#8d98ab]">
+                <label className="block space-y-1 text-[10.5px] text-[#A3A8B3]">
                   <span>Audio Sample Rate</span>
                   <select
                     value={activeProject.settings.audioSampleRate}
@@ -555,7 +558,7 @@ export function EditorShellView({
                         audioSampleRate: Number(event.target.value)
                       })
                     }
-                    className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                    className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                   >
                     {ALLOWED_AUDIO_SAMPLE_RATES.map((rate) => (
                       <option key={rate} value={rate}>
@@ -568,7 +571,7 @@ export function EditorShellView({
 
               {/* Project Info Section */}
               <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
-                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#787E8A]">
                   Info
                 </h3>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
@@ -600,12 +603,12 @@ export function EditorShellView({
               {/* Effects Discoverability Callout */}
               <div className="mt-auto space-y-1.5 rounded-lg border border-white/[0.07] bg-[#141821] p-2.5 text-[11px]">
                 <div className="flex items-center gap-1.5 font-medium text-[#dce3ef]">
-                  <Sliders className="h-3.5 w-3.5 text-[#8aa4ff]" />
+                  <Sliders className="h-3.5 w-3.5 text-[#C4F135]" />
                   {selectedClipIds.length > 1
                     ? `${selectedClipIds.length} clips selected`
                     : 'Clip Effects'}
                 </div>
-                <p className="text-[10.5px] text-[#7c879b]">
+                <p className="text-[10.5px] text-[#787E8A]">
                   Select a single clip on the timeline to adjust Color, Opacity, Gain, or Fade.
                 </p>
               </div>
@@ -632,8 +635,8 @@ export function EditorShellView({
           onPointerMove={(e) => moveResize('timeline', e)}
           onPointerUp={endResize}
           onPointerCancel={endResize}
-          className={`my-[2px] h-[4px] shrink-0 cursor-row-resize rounded-full bg-transparent transition-colors hover:bg-[#5b7fff]/45 ${
-            resizing === 'timeline' ? 'bg-[#5b7fff]/75' : ''
+          className={`my-[2px] h-[4px] shrink-0 cursor-row-resize rounded-full bg-transparent transition-colors hover:bg-[#C4F135]/45 ${
+            resizing === 'timeline' ? 'bg-[#C4F135]/75' : ''
           }`}
         />
 

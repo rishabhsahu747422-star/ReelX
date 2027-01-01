@@ -5,11 +5,11 @@ type ButtonSize = 'xs' | 'sm' | 'md'
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#5b7fff] text-white border-[#7c9aff]/40 shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#7393ff] disabled:bg-[#1e2432] disabled:text-[#5d677a] disabled:border-white/[0.05] disabled:shadow-none',
+    'bg-[#C4F135] text-[#0D0E10] border-[#D2F75B]/40 shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#D2F75B] disabled:bg-[#1e2432] disabled:text-[#5d677a] disabled:border-white/[0.05] disabled:shadow-none',
   secondary:
-    'bg-[#151a24] text-[#e7ecf5] border-white/[0.1] hover:bg-[#1d2432] hover:border-white/[0.16] disabled:bg-[#11141c] disabled:text-[#555e70] disabled:border-white/[0.04]',
+    'bg-[#1E2025] text-[#e7ecf5] border-white/[0.1] hover:bg-[#1d2432] hover:border-white/[0.16] disabled:bg-[#11141c] disabled:text-[#555e70] disabled:border-white/[0.04]',
   ghost:
-    'bg-transparent text-[#98a3b5] border-transparent hover:bg-white/[0.065] hover:text-[#f1f4f9] disabled:text-[#495264] disabled:hover:bg-transparent',
+    'bg-transparent text-[#A3A8B3] border-transparent hover:bg-white/[0.065] hover:text-[#F4F5F6] disabled:text-[#495264] disabled:hover:bg-transparent',
   danger:
     'bg-red-500/12 text-red-300 border-red-500/25 hover:bg-red-500/20 hover:border-red-400/40 hover:text-red-200 disabled:opacity-40'
 }
@@ -37,7 +37,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap border font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b7fff]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0a0c10] disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap border font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C4F135]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0a0c10] disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...props}
     >
       {children}

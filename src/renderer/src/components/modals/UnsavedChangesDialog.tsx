@@ -29,7 +29,7 @@ export function UnsavedChangesDialog({
       aria-modal="true"
       aria-labelledby="unsaved-dialog-title"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-white/[0.1] bg-[#17181C] shadow-2xl">
         <div className="flex items-start gap-3 p-5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/12 text-amber-300">
             <AlertTriangle className="h-4.5 w-4.5" />

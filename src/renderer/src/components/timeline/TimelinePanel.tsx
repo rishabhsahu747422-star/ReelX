@@ -157,8 +157,8 @@ function clipColorClasses(mediaType: MediaAsset['mediaType'] | undefined, isSele
       : 'border-violet-500/50 bg-violet-500/20 text-violet-100 hover:bg-violet-500/28'
   }
   return isSelected
-    ? 'border-[#8da7ff] bg-[#6384f5]/40 text-white ring-1 ring-[#8da7ff]/60'
-    : 'border-[#6384f5]/55 bg-[#6384f5]/25 text-[#eef1f6] hover:bg-[#6384f5]/32'
+    ? 'border-[#8da7ff] bg-[#C4F135]/40 text-white ring-1 ring-[#8da7ff]/60'
+    : 'border-[#C4F135]/55 bg-[#C4F135]/25 text-[#eef1f6] hover:bg-[#C4F135]/32'
 }
 
 export function TimelinePanel() {
@@ -762,12 +762,12 @@ export function TimelinePanel() {
   return (
     <section
       aria-label="Timeline"
-      className="flex min-h-0 flex-1 flex-col bg-[#0c0f15] select-none"
+      className="flex min-h-0 flex-1 flex-col bg-[#17181C] select-none"
     >
       {/* Timeline Toolbar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.06] bg-[#0e1117] px-2.5">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.06] bg-[#17181C] px-2.5">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="mr-1 font-mono text-[11.5px] font-semibold tabular-nums text-[#f1f4f9]">
+          <span className="mr-1 font-mono text-[11.5px] font-semibold tabular-nums text-[#F4F5F6]">
             {formatTimelineTimecode(playheadUs)}
           </span>
           {isPlaying && (
@@ -793,7 +793,7 @@ export function TimelinePanel() {
             onClick={() => timelineActions.addTrack('video')}
             title="Add video track"
           >
-            <Plus className="h-3 w-3 text-[#8aa4ff]" />
+            <Plus className="h-3 w-3 text-[#C4F135]" />
             Video
           </Button>
           <Button
@@ -812,7 +812,7 @@ export function TimelinePanel() {
             value={editPlacementMode}
             onChange={(event) => setEditPlacementMode(event.target.value as EditPlacementMode)}
             title="Placement mode: Normal, Insert (ripple forward), or Overwrite"
-            className="h-6 rounded-[5px] border border-white/[0.09] bg-[#080a0e] px-1.5 text-[10.5px] text-[#dce3ef] focus:border-[#5b7fff] focus:outline-none"
+            className="h-6 rounded-[5px] border border-white/[0.09] bg-[#111214] px-1.5 text-[10.5px] text-[#dce3ef] focus:border-[#C4F135] focus:outline-none"
           >
             <option value="normal">Normal</option>
             <option value="insert">Insert</option>
@@ -911,8 +911,8 @@ export function TimelinePanel() {
             aria-pressed={snapEnabled}
             className={`inline-flex h-6 items-center gap-1 rounded-[5px] border px-2 text-[10.5px] font-medium transition-colors ${
               snapEnabled
-                ? 'border-[#5b7fff]/45 bg-[#5b7fff]/16 text-[#b8cbff]'
-                : 'border-white/[0.08] bg-transparent text-[#7c879b] hover:text-[#dce3ef]'
+                ? 'border-[#C4F135]/45 bg-[#C4F135]/16 text-[#b8cbff]'
+                : 'border-white/[0.08] bg-transparent text-[#787E8A] hover:text-[#dce3ef]'
             }`}
           >
             <Magnet className="h-3 w-3" />
@@ -927,7 +927,7 @@ export function TimelinePanel() {
             disabled={pxPerSecond <= MIN_PX_PER_SECOND}
             aria-label="Zoom out timeline"
             title="Zoom out (-)"
-            className="flex h-6 w-6 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -948,7 +948,7 @@ export function TimelinePanel() {
             disabled={pxPerSecond >= MAX_PX_PER_SECOND}
             aria-label="Zoom in timeline"
             title="Zoom in (+)"
-            className="flex h-6 w-6 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -958,7 +958,7 @@ export function TimelinePanel() {
             disabled={!hasSelection}
             title="Fit selected clips"
             aria-label="Fit selected clips to timeline"
-            className="flex h-6 w-6 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.07] hover:text-white disabled:opacity-30"
           >
             <Focus className="h-3 w-3" />
           </button>
@@ -967,7 +967,7 @@ export function TimelinePanel() {
             onClick={handleFitZoom}
             title="Fit entire timeline"
             aria-label="Fit timeline to content"
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-[#8d98ab] hover:bg-white/[0.07] hover:text-white"
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-[#A3A8B3] hover:bg-white/[0.07] hover:text-white"
           >
             <Maximize2 className="h-3 w-3" />
             Fit
@@ -1025,7 +1025,7 @@ export function TimelinePanel() {
               >
                 <span>Tracks ({tracks.length})</span>
                 {selectedClipIds.length > 1 && (
-                  <span className="font-mono text-[9.5px] text-[#9fb3ff]">
+                  <span className="font-mono text-[9.5px] text-[#D9FA7A]">
                     {selectedClipIds.length} sel
                   </span>
                 )}
@@ -1098,7 +1098,7 @@ export function TimelinePanel() {
                       onContextMenu={(event) => openTrackContextMenu(event, track)}
                       style={{ width: `${TRACK_HEADER_WIDTH}px` }}
                       className={`sticky left-0 z-10 flex shrink-0 items-center justify-between gap-1 border-r border-white/[0.08] px-2 transition-colors ${
-                        isSelectedTrack ? 'bg-[#171d29]' : 'bg-[#101319] hover:bg-[#131720]'
+                        isSelectedTrack ? 'bg-[#171d29]' : 'bg-[#17181C] hover:bg-[#131720]'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -1108,7 +1108,7 @@ export function TimelinePanel() {
                             isLocked
                               ? 'bg-amber-400/70'
                               : track.type === 'video'
-                                ? 'bg-[#6384f5]/80'
+                                ? 'bg-[#C4F135]/80'
                                 : 'bg-emerald-400/80'
                           }`}
                         />
@@ -1136,7 +1136,7 @@ export function TimelinePanel() {
                                 setEditingTrackId(null)
                               }
                             }}
-                            className="h-6 w-20 rounded border border-[#6384f5] bg-[#0b0d11] px-1 text-[11px] text-white focus:outline-none"
+                            className="h-6 w-20 rounded border border-[#C4F135] bg-[#111214] px-1 text-[11px] text-white focus:outline-none"
                           />
                         ) : (
                           <span
@@ -1295,7 +1295,7 @@ export function TimelinePanel() {
                       className={`relative h-full shrink-0 transition-colors ${
                         isDropTarget
                           ? dropHoverCompatible
-                            ? 'bg-[#6384f5]/[0.16] ring-1 ring-inset ring-[#6384f5]/50'
+                            ? 'bg-[#C4F135]/[0.16] ring-1 ring-inset ring-[#C4F135]/50'
                             : 'bg-red-500/[0.14] ring-1 ring-inset ring-red-400/50'
                           : isLocked
                             ? 'bg-[#090b10] opacity-75'

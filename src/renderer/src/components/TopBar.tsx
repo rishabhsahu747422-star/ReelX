@@ -4,13 +4,14 @@ import { APP_INFO } from '@shared/constants'
 import { ROUTE_METADATA, type AppRoute } from '@shared/routes'
 import { useProjectStore } from '../store/projectStore'
 import { bridge } from '../lib/bridge'
-import { Badge } from './ui/Badge'
 
 interface TopBarProps {
   activeRoute: AppRoute
+  navigationLocked?: boolean
+  onSelectRoute: (route: AppRoute) => void
 }
 
-export function TopBar({ activeRoute }: TopBarProps) {
+export function TopBar({ activeRoute, onSelectRoute, navigationLocked }: TopBarProps) {
   const [isMaximized, setIsMaximized] = useState(false)
   const activeProject = useProjectStore((state) => state.activeProject)
   const isDirty = useProjectStore((state) => state.isDirty)
@@ -32,27 +33,25 @@ export function TopBar({ activeRoute }: TopBarProps) {
   }, [])
 
   return (
-    <header className="app-drag-region flex h-9 shrink-0 items-center justify-between border-b border-white/[0.065] bg-[#0c0f15] pl-3 select-none">
+    <header className="app-drag-region flex h-10 shrink-0 items-center justify-between border-b border-white/[0.065] bg-[#17181C] pl-3 select-none">
       {/* Left: Brand & current view context */}
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex items-center gap-2">
-          <div className="flex h-5.5 w-5.5 items-center justify-center rounded-[6px] bg-gradient-to-br from-[#6a8aff] to-[#415cd1] shadow-sm shadow-[#5b7fff]/30">
-            <Film className="h-3 w-3 text-white" strokeWidth={2.4} />
+          <div className="flex h-5.5 w-5.5 items-center justify-center rounded-[6px] bg-[#C4F135]">
+            <Film className="h-3 w-3 text-[#0D0E10]" strokeWidth={2.4} />
           </div>
-          <span className="text-[12.5px] font-semibold tracking-tight text-[#f1f4f9]">
+          <span className="text-[12.5px] font-semibold tracking-tight text-[#F4F5F6]">
             {APP_INFO.name}
           </span>
         </div>
 
         <span className="h-3.5 w-px bg-white/[0.08]" aria-hidden="true" />
 
-        <span className="truncate text-[11.5px] text-[#8d98ab]">
-          {ROUTE_METADATA[activeRoute].label}
-        </span>
+        {(activeRoute === 'workflow' || activeRoute === 'studio' || activeRoute === 'editor') && <span className="truncate text-[11.5px] text-[#A3A8B3]">{ROUTE_METADATA[activeRoute].label}</span>}
 
-        <Badge tone="accent" className="hidden sm:inline-flex">
-          {APP_INFO.phase} · {APP_INFO.currentMilestone}
-        </Badge>
+        <nav className="app-no-drag flex gap-1" aria-label="Main navigation">
+          {(['home', 'library', 'settings'] as const).map(route => <button key={route} type="button" disabled={navigationLocked} aria-current={activeRoute===route?'page':undefined} className={'studio-nav '+(activeRoute===route?'active':'')} onClick={()=>onSelectRoute(route)}>{ROUTE_METADATA[route].label}</button>)}
+        </nav>
       </div>
 
       {/* Center: Live active project indicator */}
@@ -83,7 +82,7 @@ export function TopBar({ activeRoute }: TopBarProps) {
           onClick={() => void bridge.minimizeWindow()}
           aria-label="Minimize window"
           title="Minimize"
-          className="flex h-full w-11 items-center justify-center text-[#98a2b3] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#6384f5]"
+          className="flex h-full w-11 items-center justify-center text-[#98a2b3] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#C4F135]"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
@@ -92,7 +91,7 @@ export function TopBar({ activeRoute }: TopBarProps) {
           onClick={() => void bridge.toggleMaximizeWindow()}
           aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
           title={isMaximized ? 'Restore' : 'Maximize'}
-          className="flex h-full w-11 items-center justify-center text-[#98a2b3] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#6384f5]"
+          className="flex h-full w-11 items-center justify-center text-[#98a2b3] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#C4F135]"
         >
           {isMaximized ? (
             <Copy className="h-3 w-3 -scale-x-100" />
@@ -102,6 +101,7 @@ export function TopBar({ activeRoute }: TopBarProps) {
         </button>
         <button
           type="button"
+          disabled={navigationLocked}
           onClick={() => void bridge.closeWindow()}
           aria-label="Close window"
           title="Close"

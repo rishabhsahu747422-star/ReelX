@@ -394,20 +394,20 @@ export function AnalysisDialog({
       aria-modal="true"
       aria-labelledby="analysis-dialog-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#10131a] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#17181C] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <Activity className="h-4.5 w-4.5 text-[#6384f5]" />
+            <Activity className="h-4.5 w-4.5 text-[#C4F135]" />
             <div>
-              <h2 id="analysis-dialog-title" className="text-[14.5px] font-semibold text-[#f1f4f9]">
+              <h2 id="analysis-dialog-title" className="text-[14.5px] font-semibold text-[#F4F5F6]">
                 {activeTab === 'creative'
                   ? 'AI Auto Edit & Creative Edit'
                   : activeTab === 'plan'
                     ? 'AI Edit Plan (Legacy Single-Asset)'
                     : 'Media Analysis'}
               </h2>
-              <p className="text-[11px] text-[#7c879b]">
+              <p className="text-[11px] text-[#787E8A]">
                 {activeTab === 'creative'
                   ? 'Analyze footage sequentially, generate Auto or Creative edits, apply atomically, and render separately.'
                   : activeTab === 'plan'
@@ -418,14 +418,14 @@ export function AnalysisDialog({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <div className="inline-flex shrink-0 items-center rounded-md border border-white/[0.08] bg-[#080a0e] p-0.5 text-[11px]">
+            <div className="inline-flex shrink-0 items-center rounded-md border border-white/[0.08] bg-[#111214] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setActiveTab('overview')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'overview'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Overview
@@ -435,8 +435,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('scenes')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'scenes'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Scenes
@@ -446,8 +446,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('transcript')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'transcript'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Transcript
@@ -457,8 +457,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('audio')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'audio'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Audio
@@ -468,8 +468,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('creative')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'creative'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Auto / Creative
@@ -479,8 +479,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('plan')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'plan'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Edit Plan
@@ -490,8 +490,8 @@ export function AnalysisDialog({
                 onClick={() => setActiveTab('system')}
                 className={`whitespace-nowrap rounded px-2.5 py-1 font-medium transition-colors ${
                   activeTab === 'system'
-                    ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                    : 'text-[#8d98ab] hover:text-white'
+                    ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                    : 'text-[#A3A8B3] hover:text-white'
                 }`}
               >
                 Worker ({jobs.length})
@@ -574,7 +574,7 @@ export function AnalysisDialog({
               <div className="space-y-3 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#eef1f6]">
-                    <Scissors className="h-4 w-4 text-[#6384f5]" />
+                    <Scissors className="h-4 w-4 text-[#C4F135]" />
                     Scene Detection Settings
                   </div>
                   <Badge tone={worker ? workerBadgeTone(worker.state) : 'neutral'} className="capitalize">
@@ -595,7 +595,7 @@ export function AnalysisDialog({
                           aria-label="Video asset for scene detection"
                           value={targetAssetId}
                           onChange={(e) => setTargetAssetId(e.target.value)}
-                          className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+                          className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
                         >
                           {videoAssets.map((asset) => (
                             <option key={asset.id} value={asset.id}>
@@ -610,7 +610,7 @@ export function AnalysisDialog({
                         <select
                           value={algorithm}
                           onChange={(e) => setAlgorithm(e.target.value as SceneAlgorithm)}
-                          className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+                          className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
                         >
                           <option value="content">Content (Default)</option>
                           <option value="adaptive">Adaptive (Motion)</option>
@@ -733,7 +733,7 @@ export function AnalysisDialog({
                         type="checkbox"
                         checked={extractKeyframes}
                         onChange={(e) => setExtractKeyframes(e.target.checked)}
-                        className="accent-[#6384f5]"
+                        className="accent-[#C4F135]"
                       />
                       Extract representative non-black JPEG keyframes (cached separately from project JSON)
                     </label>
@@ -742,7 +742,7 @@ export function AnalysisDialog({
 
                 {/* Active Scene Job Real Progress */}
                 {activeSceneJob && (
-                  <div className="space-y-1.5 rounded-md border border-[#6384f5]/30 bg-[#6384f5]/[0.08] p-3">
+                  <div className="space-y-1.5 rounded-md border border-[#C4F135]/30 bg-[#C4F135]/[0.08] p-3">
                     <div className="flex items-center justify-between text-[11.5px]">
                       <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
@@ -755,10 +755,10 @@ export function AnalysisDialog({
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                       <div
                         style={{ width: `${Math.min(100, Math.max(0, activeSceneJob.progress))}%` }}
-                        className="h-full bg-[#6384f5] transition-[width] duration-150"
+                        className="h-full bg-[#C4F135] transition-[width] duration-150"
                       />
                     </div>
-                    <p className="text-[10.5px] text-[#9fb3ff]">
+                    <p className="text-[10.5px] text-[#D9FA7A]">
                       {activeSceneJob.message ?? 'Processing…'}
                     </p>
                   </div>
@@ -804,7 +804,7 @@ export function AnalysisDialog({
                           onClick={() =>
                             handleJumpToScene(latestCompletedSceneJob.assetId, scene.startUs)
                           }
-                          className="group flex flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#0c0e13] text-left transition-colors hover:border-[#6384f5]/50 hover:bg-[#121620]"
+                          className="group flex flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#0c0e13] text-left transition-colors hover:border-[#C4F135]/50 hover:bg-[#121620]"
                         >
                           <div className="relative aspect-video w-full overflow-hidden bg-[#06070a]">
                             {dataUrl ? (
@@ -832,7 +832,7 @@ export function AnalysisDialog({
                               {formatTimelineTimecode(scene.startUs)} →{' '}
                               {formatTimelineTimecode(scene.endUs)}
                             </span>
-                            <span className="text-[#7c8698] group-hover:text-[#9fb3ff]">
+                            <span className="text-[#7c8698] group-hover:text-[#D9FA7A]">
                               Seek
                             </span>
                           </div>
@@ -866,7 +866,7 @@ export function AnalysisDialog({
                 <div className="space-y-2.5 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12px] font-semibold text-[#eef1f6]">
-                      <Cpu className="h-4 w-4 text-[#6384f5]" />
+                      <Cpu className="h-4 w-4 text-[#C4F135]" />
                       Python Worker
                     </div>
                     <Badge tone={worker ? workerBadgeTone(worker.state) : 'neutral'} className="capitalize">
@@ -940,7 +940,7 @@ export function AnalysisDialog({
                 <div className="space-y-2.5 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12px] font-semibold text-[#eef1f6]">
-                      <Database className="h-4 w-4 text-[#6384f5]" />
+                      <Database className="h-4 w-4 text-[#C4F135]" />
                       Analysis Cache
                     </div>
                     <span className="font-mono text-[10.5px] text-[#98a2b3]">
@@ -1040,7 +1040,7 @@ export function AnalysisDialog({
                             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                               <div
                                 style={{ width: `${Math.min(100, Math.max(0, job.progress))}%` }}
-                                className="h-full bg-[#6384f5] transition-[width] duration-150"
+                                className="h-full bg-[#C4F135] transition-[width] duration-150"
                               />
                             </div>
                           )}

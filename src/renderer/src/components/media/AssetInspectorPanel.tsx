@@ -61,7 +61,7 @@ export function AssetInspectorPanel({
         <button
           type="button"
           onClick={onBackToProject}
-          className="inline-flex items-center gap-1 text-[11px] text-[#8d98ab] hover:text-[#f1f4f9]"
+          className="inline-flex items-center gap-1 text-[11px] text-[#A3A8B3] hover:text-[#F4F5F6]"
         >
           <ArrowLeft className="h-3 w-3" />
           Project
@@ -93,7 +93,7 @@ export function AssetInspectorPanel({
           </div>
         )}
         {(asset.mediaType === 'video' || asset.mediaType === 'audio') && asset.durationUs > 0 && (
-          <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#f1f4f9]">
+          <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F4F5F6]">
             {formatDurationUs(asset.durationUs)}
           </span>
         )}
@@ -114,7 +114,7 @@ export function AssetInspectorPanel({
 
       {/* Name + Primary Action */}
       <div className="space-y-2.5">
-        <h3 className="break-words text-[13px] font-semibold leading-snug text-[#f1f4f9]">
+        <h3 className="break-words text-[13px] font-semibold leading-snug text-[#F4F5F6]">
           {fileName}
         </h3>
         <div className="flex items-center gap-1.5">
@@ -203,7 +203,7 @@ export function AssetInspectorPanel({
       {/* Compatible Editing Tools Callout */}
       <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#141821] p-2.5">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#dce3ef]">
-          <Sliders className="h-3.5 w-3.5 text-[#8aa4ff]" />
+          <Sliders className="h-3.5 w-3.5 text-[#C4F135]" />
           Available Clip Effects
         </div>
         <div className="flex flex-wrap gap-1">
@@ -213,7 +213,7 @@ export function AssetInspectorPanel({
             </Badge>
           ))}
         </div>
-        <p className="text-[10px] text-[#7c879b]">
+        <p className="text-[10px] text-[#787E8A]">
           Add to timeline, then select the clip to adjust.
         </p>
       </div>
@@ -223,14 +223,14 @@ export function AssetInspectorPanel({
         <button
           type="button"
           onClick={() => setDetailsOpen((o) => !o)}
-          className="flex w-full items-center gap-1 py-1 text-[10.5px] font-medium text-[#7c879b] hover:text-[#dce3ef]"
+          className="flex w-full items-center gap-1 py-1 text-[10.5px] font-medium text-[#787E8A] hover:text-[#dce3ef]"
         >
           {detailsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           File Details
         </button>
         {detailsOpen && (
           <div className="mt-1 space-y-1.5 text-[10px]">
-            <p className="break-all font-mono text-[#7c879b]">{asset.path}</p>
+            <p className="break-all font-mono text-[#787E8A]">{asset.path}</p>
             <p className="font-mono text-[#5e687a]">ID: {asset.id}</p>
             {asset.videoCodec && <p className="font-mono text-[#5e687a]">Video: {asset.videoCodec}</p>}
             {asset.audioCodec && <p className="font-mono text-[#5e687a]">Audio: {asset.audioCodec}</p>}
