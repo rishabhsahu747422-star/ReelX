@@ -254,7 +254,9 @@ export class CreativeTimelineDraftService {
       JSON.stringify(recompiled.draft.proposedNextTracks) !==
         JSON.stringify(draft.proposedNextTracks) ||
       JSON.stringify(recompiled.draft.proposedNextClipEffects) !==
-        JSON.stringify(draft.proposedNextClipEffects)
+        JSON.stringify(draft.proposedNextClipEffects) ||
+      JSON.stringify(recompiled.draft.proposedTextOverlays) !==
+        JSON.stringify(draft.proposedTextOverlays)
     ) {
       errors.push('Creative draft failed integrity verification against current project and plan.')
     }

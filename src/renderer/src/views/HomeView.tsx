@@ -373,14 +373,14 @@ export function HomeView({
           </div>
         </section>
 
-        {/* Phase 1 Milestone Strip */}
+        {/* Capability Overview Strip */}
         <section className="space-y-3 border-t border-white/[0.07] pt-6">
           <div className="flex items-center justify-between">
             <h2 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#7c8698]">
-              Implementation Sequence
+              Workspace Capabilities
             </h2>
             <span className="text-[11px] text-[#7c8698]">
-              Next: <span className="text-[#dce2ec]">{APP_INFO.nextMilestone}</span>
+              <span className="text-emerald-300/90">{APP_INFO.phase}</span>
             </span>
           </div>
 

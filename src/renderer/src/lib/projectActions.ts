@@ -151,9 +151,20 @@ export const projectActions = {
     useProjectStore.getState().setSaving(true)
     useProjectStore.getState().setError(null)
     try {
+      // Preserve pre-solo mute state when persisting so saving while soloed never permanently mutes other tracks.
+      const ts = useTimelineStore.getState()
+      const projectToSave =
+        ts.soloTrackIds.length > 0
+          ? {
+              ...activeProject,
+              tracks: activeProject.tracks.map((t) =>
+                t.type === 'audio' ? { ...t, muted: ts.preSoloMutedByTrackId[t.id] ?? false } : t
+              )
+            }
+          : activeProject
       const result = await bridge.project.save({
         filePath: activeFilePath,
-        project: activeProject
+        project: projectToSave
       })
       if (!result.ok) {
         useProjectStore.getState().setError(result.error.message)
@@ -161,34 +172,36 @@ export const projectActions = {
       }
       const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const [fxResult, ovResult] = await Promise.all([
-        bridge.editingTools.saveProjectEffects({
-          projectId: result.data.project.id,
-          clipEffects,
-          validClipIds
-        }),
-        bridge.editingTools.saveProjectTextOverlays({
-          projectId: result.data.project.id,
-          textOverlays
-        })
-      ])
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
+      const ovResult = await bridge.editingTools.saveProjectTextOverlays({
+        projectId: result.data.project.id,
+        textOverlays
+      })
       if (!ovResult.ok) {
         useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
+      useProjectStore.getState().markOverlaysSaved(ovResult.data)
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit'
       })
+      const savedView =
+        ts.soloTrackIds.length > 0 ? { ...result.data.project, tracks: activeProject.tracks } : result.data.project
       useProjectStore
         .getState()
-        .markSaved(result.data.project, result.data.filePath, `Saved at ${timeLabel}`)
+        .markSaved(savedView, result.data.filePath, `Saved at ${timeLabel}`)
+      void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true
     } catch (error) {
@@ -208,9 +221,19 @@ export const projectActions = {
     useProjectStore.getState().setSaving(true)
     useProjectStore.getState().setError(null)
     try {
+      const ts = useTimelineStore.getState()
+      const projectToSave =
+        ts.soloTrackIds.length > 0
+          ? {
+              ...activeProject,
+              tracks: activeProject.tracks.map((t) =>
+                t.type === 'audio' ? { ...t, muted: ts.preSoloMutedByTrackId[t.id] ?? false } : t
+              )
+            }
+          : activeProject
       const result = await bridge.project.saveAs({
         currentFilePath: activeFilePath,
-        project: activeProject
+        project: projectToSave
       })
       if (!result.ok) {
         useProjectStore.getState().setError(result.error.message)
@@ -221,34 +244,36 @@ export const projectActions = {
       }
       const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const [fxResult, ovResult] = await Promise.all([
-        bridge.editingTools.saveProjectEffects({
-          projectId: result.data.project.id,
-          clipEffects,
-          validClipIds
-        }),
-        bridge.editingTools.saveProjectTextOverlays({
-          projectId: result.data.project.id,
-          textOverlays
-        })
-      ])
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
+      const ovResult = await bridge.editingTools.saveProjectTextOverlays({
+        projectId: result.data.project.id,
+        textOverlays
+      })
       if (!ovResult.ok) {
         useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
+      useProjectStore.getState().markOverlaysSaved(ovResult.data)
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit'
       })
+      const savedView =
+        ts.soloTrackIds.length > 0 ? { ...result.data.project, tracks: activeProject.tracks } : result.data.project
       useProjectStore
         .getState()
-        .markSaved(result.data.project, result.data.filePath, `Saved copy at ${timeLabel}`)
+        .markSaved(savedView, result.data.filePath, `Saved copy at ${timeLabel}`)
+      void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true
     } catch (error) {

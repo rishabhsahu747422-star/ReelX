@@ -811,8 +811,11 @@ export function buildProjectFootageUnderstanding(params: {
   const gymFlags = clonedAssets
     .map((a) => a.gymContentDetected)
     .filter((v): v is boolean => v !== null)
+  const gymTrueCount = gymFlags.filter((v) => v).length
+  const gymFalseCount = gymFlags.length - gymTrueCount
+  // Majority rule prevents a single stray false-positive clip from flipping a non-gym project.
   const gymContentDetected: boolean | null =
-    gymFlags.length === 0 ? null : gymFlags.some((v) => v === true)
+    gymFlags.length === 0 ? null : gymTrueCount > 0 && gymTrueCount >= gymFalseCount
 
   const projectSummary = [
     `${clonedAssets.length} asset(s) (${clonedAssets.length - missingAssetIds.length} available)`,

@@ -143,15 +143,23 @@ export function registerMediaHandlers(
   registerValidatedIpcHandler({
     channel: IPC_CHANNELS.media.getThumbnail,
     schema: GetThumbnailRequestSchema,
-    handler: async (_event, payload): Promise<ThumbnailResponse> =>
-      thumbnailService.getThumbnail(payload)
+    handler: async (_event, payload): Promise<ThumbnailResponse> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError('PERMISSION_DENIED', 'Thumbnail access denied for unauthorized media path.')
+      }
+      return thumbnailService.getThumbnail(payload)
+    }
   })
 
   registerValidatedIpcHandler({
     channel: IPC_CHANNELS.media.getFrameThumbnail,
     schema: GetFrameThumbnailRequestSchema,
-    handler: async (_event, payload): Promise<FrameThumbnailResponse> =>
-      thumbnailService.getFrameThumbnail(payload)
+    handler: async (_event, payload): Promise<FrameThumbnailResponse> => {
+      if (!mediaStreamRegistry.isAuthorizedPath(payload.filePath)) {
+        throw new IpcAppError('PERMISSION_DENIED', 'Frame thumbnail access denied for unauthorized media path.')
+      }
+      return thumbnailService.getFrameThumbnail(payload)
+    }
   })
 
   registerValidatedIpcHandler({

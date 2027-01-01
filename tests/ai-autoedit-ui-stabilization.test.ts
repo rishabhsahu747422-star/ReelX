@@ -347,11 +347,12 @@ describe('Critical Stabilization — AI Auto Edit Integration, Rollback & Brandi
     expect(compiled.draft.proposedClips[0]!.timelineStartUs).toBe(0)
   })
 
-  it('reports up-to-date Phase 3 M18.1 branding instead of stale M13/Phase 2', () => {
-    expect(APP_INFO.phase).toBe('Phase 3')
-    expect(APP_INFO.currentMilestone).toBe('M18.1')
+  it('reports up-to-date Release branding instead of stale M13/M18.1/Phase 2 strings', () => {
+    expect(APP_INFO.phase).toBe('Local-First AI Video Editor')
+    expect(APP_INFO.currentMilestone).toBe('Release')
     expect(APP_INFO.currentMilestoneTitle).not.toContain('M13')
-    expect(APP_INFO.currentMilestoneTitle).toContain('Editing Tools')
+    expect(APP_INFO.currentMilestoneTitle).not.toContain('M18.1')
+    expect(APP_INFO.currentMilestoneTitle).toContain('Auto Edit')
   })
 
   it('enforces explicit contiguous placement policy with full-length existing clips, unrelated tracks, out-of-order suggestedOrder, Undo/Redo, and save/reopen', async () => {

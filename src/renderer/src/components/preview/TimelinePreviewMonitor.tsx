@@ -21,9 +21,11 @@ import {
   compilePreviewAudioGain,
   compilePreviewCssFilter,
   compilePreviewOpacity,
-  compilePreviewTransformStyle
+  compilePreviewTransformStyle,
+  getClipCrossfadeTransition,
+  getEffectiveSpeedRampMultiplier
 } from '@shared/effectStack'
-import { evaluateTextOverlayPreviewOpacity } from '@shared/textOverlays'
+import { evaluateTextOverlayPreviewOpacity, resolveSubtitleFont } from '@shared/textOverlays'
 import { getMediaFileName } from '@shared/media'
 import { clampVolume, isEditableElement } from '@shared/preview'
 import { formatTimelineTimecode, getClipTimelineDurationUs } from '@shared/timeline'
@@ -64,6 +66,11 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export function TimelinePreviewMonitor({ project, availability }: TimelinePreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const monitorBoxRef = useRef<HTMLDivElement | null>(null)
+  const [monitorHeightPx, setMonitorHeightPx] = useState(540)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const videoGainNodeRef = useRef<GainNode | null>(null)
+  const audioGainNodesRef = useRef<Map<string, GainNode>>(new Map())
   const timecodeRef = useRef<HTMLSpanElement | null>(null)
   const clockRef = useRef<TimelineClock>(new TimelineClock())
   const streamCacheRef = useRef<PreviewStreamCache>(new PreviewStreamCache())
@@ -94,6 +101,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
 
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
+  const [safeArea, setSafeArea] = useState<'off' | '16:9' | '9:16'>('off')
   const [visualUrl, setVisualUrlState] = useState<string | null>(null)
   const [visualKind, setVisualKindState] = useState<'none' | 'video' | 'image' | 'missing' | 'error'>('none')
   const [visualError, setVisualErrorState] = useState<string | null>(null)
@@ -136,6 +144,66 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   const availabilityRef = useRef(availability)
   const volumeRef = useRef(volume)
   const mutedRef = useRef(isMuted)
+  const applyElementGain = useCallback(
+    (
+      el: HTMLMediaElement,
+      clipId: string,
+      isVideo: boolean,
+      linearGain: number,
+      muted: boolean
+    ): void => {
+      const targetGain = muted ? 0 : Math.max(0, Math.min(4, linearGain))
+      el.muted = muted
+      // Use Web Audio GainNode when gain > 1.0 so boosted audio is genuinely audible in preview.
+      try {
+        if (targetGain > 1.001 && typeof AudioContext !== 'undefined') {
+          let ctx = audioCtxRef.current
+          if (!ctx) {
+            ctx = new AudioContext()
+            audioCtxRef.current = ctx
+          }
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => undefined)
+          }
+          let node = isVideo ? videoGainNodeRef.current : audioGainNodesRef.current.get(clipId)
+          if (!node) {
+            const src = ctx.createMediaElementSource(el)
+            node = ctx.createGain()
+            src.connect(node)
+            node.connect(ctx.destination)
+            if (isVideo) videoGainNodeRef.current = node
+            else audioGainNodesRef.current.set(clipId, node)
+          }
+          node.gain.value = targetGain
+          el.volume = 1
+          return
+        }
+        const existingNode = isVideo ? videoGainNodeRef.current : audioGainNodesRef.current.get(clipId)
+        if (existingNode) {
+          existingNode.gain.value = targetGain
+          el.volume = 1
+          return
+        }
+      } catch {
+        // Fall back gracefully to HTMLMediaElement.volume clamping.
+      }
+      el.volume = Math.min(1, targetGain)
+    },
+    []
+  )
+
+  useEffect(() => {
+    const el = monitorBoxRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height
+      if (h && h > 40) setMonitorHeightPx(h)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // Track audio elements for proper cleanup on unmount.
   const loopEnabledRef = useRef(loopEnabled)
 
   projectRef.current = project
@@ -243,16 +311,25 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             const clipChanged = attachedVideoClipIdRef.current !== visual.clip.id
             attachedVideoClipIdRef.current = visual.clip.id
 
-            el.playbackRate = Math.max(0.1, Math.min(16, visual.clip.playbackRate))
             const visualLocalUs = Math.max(0, evaluation.timelineTimeUs - visual.clip.timelineStartUs)
             const visualDurUs = getClipTimelineDurationUs(visual.clip)
+            const speedMult = getEffectiveSpeedRampMultiplier(
+              clipEffectsRef.current[visual.clip.id],
+              visualLocalUs
+            )
+            el.playbackRate = Math.max(0.1, Math.min(16, visual.clip.playbackRate * speedMult))
             const visualAudioGain = compilePreviewAudioGain(
               clipEffectsRef.current[visual.clip.id],
               visualLocalUs,
               visualDurUs
             )
-            el.volume = mutedRef.current ? 0 : Math.min(1, volumeRef.current * visualAudioGain.clampedGain)
-            el.muted = mutedRef.current
+            applyElementGain(
+              el,
+              visual.clip.id,
+              true,
+              volumeRef.current * visualAudioGain.rawGain,
+              mutedRef.current
+            )
 
             if (el.readyState >= 1) {
               if (
@@ -335,10 +412,13 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             audioLocalUs,
             audioDurUs
           )
-          currentAudioEl.volume = mutedRef.current
-            ? 0
-            : Math.min(1, volumeRef.current * audioGain.clampedGain)
-          currentAudioEl.muted = mutedRef.current
+          applyElementGain(
+            currentAudioEl,
+            entry.clip.id,
+            false,
+            volumeRef.current * audioGain.rawGain,
+            mutedRef.current
+          )
 
           if (currentAudioEl.readyState >= 1) {
             if (shouldResyncMediaElement(currentAudioEl.currentTime, entry.sourceTimeSec, playing)) {
@@ -508,17 +588,10 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
     syncAtTime(playheadUs, clockRef.current.isPlaying())
   }, [playheadUs, project, clipEffects, availability, syncAtTime])
 
-  // Apply live volume/mute changes immediately to video and audio pool.
+  // Re-evaluate gain/mute cleanly when master volume changes so clip gain & fade are never wiped out.
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.volume = isMuted ? 0 : volume
-      videoRef.current.muted = isMuted
-    }
-    for (const audio of audioPoolRef.current.values()) {
-      audio.volume = isMuted ? 0 : volume
-      audio.muted = isMuted
-    }
-  }, [volume, isMuted])
+    syncAtTime(clockRef.current.getTimeUs(), clockRef.current.isPlaying())
+  }, [volume, isMuted, syncAtTime])
 
   // Full cleanup when project changes or monitor unmounts.
   const projectId = project?.id ?? null
@@ -547,6 +620,19 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
       setActiveClipIds([])
     }
   }, [projectId, destroyAllAudio, pauseAllAudio, setActiveClipIds, setIsPlaying, stopRaf])
+
+  // Close Web Audio context cleanly on component unmount.
+  useEffect(() => {
+    return () => {
+      videoGainNodeRef.current = null
+      audioGainNodesRef.current.clear()
+      const ctx = audioCtxRef.current
+      audioCtxRef.current = null
+      if (ctx) {
+        void ctx.close().catch(() => undefined)
+      }
+    }
+  }, [])
 
   const handleTogglePlay = useCallback((): void => {
     if (!projectRef.current || totalDurationUs <= 0) return
@@ -665,8 +751,23 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
       return { filter: undefined, opacity: 1, objectFit: 'contain' as const, transform: undefined }
     }
     const localTimeUs = Math.max(0, playheadUs - visual.clip.timelineStartUs)
+    const clipDurUs = getClipTimelineDurationUs(visual.clip)
     const cssFilter = compilePreviewCssFilter(effects, localTimeUs)
-    const opacity = compilePreviewOpacity(effects, localTimeUs)
+    let opacity = compilePreviewOpacity(effects, localTimeUs)
+    // Preview transition.fade envelope (crossfade, fade_to_black, dip_to_black) near cut edges.
+    const trans = getClipCrossfadeTransition(effects)
+    if (trans && trans.durationUs > 0) {
+      const fadeUs = Math.min(trans.durationUs, Math.floor(clipDurUs / 2))
+      if (fadeUs > 0 && localTimeUs < fadeUs) {
+        opacity *= Math.max(0, Math.min(1, localTimeUs / fadeUs))
+      } else if (
+        fadeUs > 0 &&
+        (trans.kind === 1 || trans.kind === 2) &&
+        localTimeUs > clipDurUs - fadeUs
+      ) {
+        opacity *= Math.max(0, Math.min(1, (clipDurUs - localTimeUs) / fadeUs))
+      }
+    }
     const transformStyle = compilePreviewTransformStyle(effects, localTimeUs)
     return {
       filter: cssFilter || undefined,
@@ -689,7 +790,10 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Monitor Surface */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#050608] p-3">
+      <div
+        ref={monitorBoxRef}
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#050608] p-3"
+      >
         {/* Persistent video element kept mounted in video mode to avoid recreation churn */}
         <video
           ref={videoRef}
@@ -777,8 +881,14 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
                     top: `${(Math.max(0.04, Math.min(0.96, overlay.positionY)) * 100).toFixed(2)}%`,
                     transform: `translate(${translateX}, -50%)`,
                     opacity,
-                    fontFamily: overlay.fontFamily,
-                    fontSize: `${Math.max(12, Math.min(48, Math.round(overlay.fontSize * 0.45)))}px`,
+                    fontFamily: resolveSubtitleFont(overlay.text, overlay.fontFamily),
+                    fontSize: `${Math.max(
+                      10,
+                      Math.round(
+                        overlay.fontSize *
+                          (Math.max(120, monitorHeightPx - 24) / Math.max(1, project?.settings.height ?? 1080))
+                      )
+                    )}px`,
                     color: overlay.colorHex,
                     backgroundColor:
                       overlay.backgroundHex && overlay.backgroundOpacity > 0
@@ -851,6 +961,21 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             <AlertTriangle className="h-5 w-5 text-amber-300" />
             <p className="text-[12.5px] font-medium text-amber-100">Clip unavailable</p>
             <p className="text-[11.5px] text-amber-200/85">{visualError}</p>
+          </div>
+        )}
+
+        {/* Optional Safe-Area Guide Overlay */}
+        {safeArea !== 'off' && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div
+              className={`border border-dashed border-cyan-300/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)] ${
+                safeArea === '9:16' ? 'h-[90%] aspect-[9/16]' : 'w-[86%] aspect-[16/9]'
+              }`}
+            >
+              <span className="m-1 inline-block rounded bg-black/60 px-1 py-0.5 font-mono text-[9px] text-cyan-200">
+                {safeArea} safe
+              </span>
+            </div>
           </div>
         )}
 
@@ -1005,8 +1130,23 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             />
           </div>
 
+          <button
+            type="button"
+            onClick={() =>
+              setSafeArea((prev) => (prev === 'off' ? '9:16' : prev === '9:16' ? '16:9' : 'off'))
+            }
+            title="Toggle safe-area framing guide (Off / 9:16 / 16:9)"
+            className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] transition-colors ${
+              safeArea === 'off'
+                ? 'text-[#6e788a] hover:bg-white/[0.06] hover:text-[#dce2ec]'
+                : 'border border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+            }`}
+          >
+            {safeArea === 'off' ? 'Guides' : safeArea}
+          </button>
+
           <span
-            title="Overlap rule: top-most visible video track (lowest order) wins. Alpha/blend compositing is out of Phase 1 scope. All unmuted audio tracks mix together."
+            title="Overlap rule: top-most visible video track (lowest order) wins. All unmuted audio tracks mix together."
             className="flex h-7 w-7 cursor-help items-center justify-center rounded-md text-[#6e788a] hover:bg-white/[0.06] hover:text-[#dce2ec]"
           >
             <Info className="h-3.5 w-3.5" />

@@ -393,7 +393,9 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                 onDragStart={(event) => {
                   event.dataTransfer.setData(REELX_ASSET_DRAG_MIME, asset.id)
                   event.dataTransfer.effectAllowed = 'copy'
+                  useTimelineStore.getState().setDraggingAssetMediaType(asset.mediaType)
                 }}
+                onDragEnd={() => useTimelineStore.getState().setDraggingAssetMediaType(null)}
                 onClick={() => {
                   useTimelineStore.getState().clearClipSelection()
                   useTimelineStore.getState().setPreviewMode('source')
@@ -483,7 +485,9 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                 onDragStart={(event) => {
                   event.dataTransfer.setData(REELX_ASSET_DRAG_MIME, asset.id)
                   event.dataTransfer.effectAllowed = 'copy'
+                  useTimelineStore.getState().setDraggingAssetMediaType(asset.mediaType)
                 }}
+                onDragEnd={() => useTimelineStore.getState().setDraggingAssetMediaType(null)}
                 onClick={() => {
                   useTimelineStore.getState().clearClipSelection()
                   useTimelineStore.getState().setPreviewMode('source')

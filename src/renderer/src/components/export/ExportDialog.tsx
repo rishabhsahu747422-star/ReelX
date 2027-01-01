@@ -49,6 +49,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
   const [quality, setQuality] = useState<ExportQualityPreset>('balanced')
   const [audioBitrateKbps, setAudioBitrateKbps] = useState<number>(192)
   const [preferNvenc, setPreferNvenc] = useState(true)
+  const [normalizeLoudness, setNormalizeLoudness] = useState(false)
 
   const [capabilities, setCapabilities] = useState<{
     ffmpegAvailable: boolean
@@ -147,7 +148,9 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
 
   const isExporting = activeTaskId !== null
   const encodersReady = Boolean(
-    capabilities?.ffmpegAvailable && capabilities.libx264 && capabilities.aac
+    capabilities?.ffmpegAvailable &&
+      (capabilities.libx264 || capabilities.h264Nvenc) &&
+      capabilities.aac
   )
 
   const handleBrowseOutput = async (): Promise<void> => {
@@ -207,7 +210,8 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
           quality,
           audioSampleRate: project.settings.audioSampleRate,
           audioBitrateKbps,
-          overwriteConfirmed
+          overwriteConfirmed,
+          ...(normalizeLoudness ? { normalizeLoudness: true } : {})
         },
         ...(Object.keys(clipEffects).length > 0 ? { clipEffectsByClipId: clipEffects } : {}),
         ...(textOverlays.length > 0 ? { textOverlays } : {}),
@@ -428,7 +432,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 </span>
               </div>
             </div>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] pt-2">
+            <div className="mt-2 flex flex-col gap-1.5 border-t border-white/[0.05] pt-2">
               <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#cfd6e3]">
                 <input
                   type="checkbox"
@@ -443,6 +447,16 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                     ? ' — falls back to CPU libx264 automatically if unavailable'
                     : ' — not detected on this FFmpeg build'}
                 </span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#cfd6e3]">
+                <input
+                  type="checkbox"
+                  checked={normalizeLoudness}
+                  disabled={isExporting}
+                  onChange={(e) => setNormalizeLoudness(e.target.checked)}
+                  className="accent-[#6384f5]"
+                />
+                <span>Normalize audio loudness (two-pass EBU R128, -14 LUFS)</span>
               </label>
             </div>
             <p className="mt-1 text-[10.5px] text-[#6e788a]">
@@ -516,11 +530,23 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                           : 'Export failed'}
                     </p>
                     {completion.status === 'completed' && (
-                      <p className="break-all font-mono text-[11px] opacity-90">
-                        {completion.outputPath} ·{' '}
-                        {formatFileSize(completion.fileSizeBytes ?? undefined)} ·{' '}
-                        {formatElapsed(completion.elapsedMs)}
-                      </p>
+                      <div className="space-y-1.5">
+                        <p className="break-all font-mono text-[11px] opacity-90">
+                          {completion.outputPath} ·{' '}
+                          {formatFileSize(completion.fileSizeBytes ?? undefined)} ·{' '}
+                          {formatElapsed(completion.elapsedMs)}
+                        </p>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => {
+                            void bridge.export.openOutputFolder({ filePath: completion.outputPath })
+                          }}
+                        >
+                          <FolderOpen className="h-3 w-3" />
+                          Open Output Folder
+                        </Button>
+                      </div>
                     )}
                     {completion.error && <p className="text-[11.5px] opacity-90">{completion.error}</p>}
                   </div>

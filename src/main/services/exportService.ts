@@ -10,18 +10,17 @@ import {
 } from '@shared/editingTools'
 import { findMissingFfmpegFilters } from '@shared/effectStack'
 import {
+  buildAudioOnlyLoudnessArgs,
   buildFfmpegArgs,
   compileRenderPlan,
   computeExportProgressPercent,
   estimateRemainingMs,
-  LOUDNORM_TARGET_I,
-  LOUDNORM_TARGET_LRA,
-  LOUDNORM_TARGET_TP,
   parseFfmpegProgressLine,
   parseLoudnormJson,
   type ExportSettings,
   type MeasuredLoudness,
-  type ParsedFfmpegProgress
+  type ParsedFfmpegProgress,
+  type RenderPlan
 } from '@shared/export'
 import {
   generateAssSubtitleDocument,
@@ -257,35 +256,25 @@ export class ExportService {
   }
 
   private measureMixedAudioLoudness(
-    built: ReturnType<typeof buildFfmpegArgs>,
-    durationUs: number
+    plan: RenderPlan,
+    clipEffectsByClipId: ClipEffectsMap | undefined,
+    availableFilters: EditingFilterCapabilities
   ): Promise<MeasuredLoudness | null> {
     return new Promise((resolve) => {
-      // Build a fast audio-only EBU R128 measurement pass sharing the exact mix graph.
-      const idxFilter = built.args.indexOf('-filter_complex')
-      if (idxFilter === -1 || idxFilter + 1 >= built.args.length) {
+      if (plan.audioSegments.length === 0) {
         resolve(null)
         return
       }
-      const inputArgs = built.args.slice(0, idxFilter)
-      const baseFilter = built.args[idxFilter + 1]!
-      const measureFilter = `${baseFilter};[aout]loudnorm=I=${LOUDNORM_TARGET_I}:TP=${LOUDNORM_TARGET_TP}:LRA=${LOUDNORM_TARGET_LRA}:print_format=json[ameas]`
-      const measureArgs = [
-        ...inputArgs,
-        '-loglevel',
-        'info',
-        '-filter_complex',
-        measureFilter,
-        '-map',
-        '[vout]',
-        '-map',
-        '[ameas]',
-        '-t',
-        (Math.max(1, durationUs) / 1_000_000).toFixed(6),
-        '-f',
-        'null',
-        '-'
-      ]
+      const { args: measureArgs, effectiveDurationUs } = buildAudioOnlyLoudnessArgs(
+        plan,
+        clipEffectsByClipId,
+        availableFilters,
+        availableFilters.xfade !== false
+      )
+      const timeoutMs = Math.max(
+        60_000,
+        Math.min(300_000, Math.round((effectiveDurationUs / 1_000_000) * 2_000))
+      )
 
       let stderr = ''
       let settled = false
@@ -310,7 +299,7 @@ export class ExportService {
       const timer = setTimeout(() => {
         child.kill()
         finish(null)
-      }, 60_000)
+      }, timeoutMs)
 
       child.stderr?.setEncoding('utf8')
       child.stderr?.on('data', (chunk: string) => {
@@ -390,11 +379,12 @@ export class ExportService {
         'FFmpeg was not found on PATH. Install FFmpeg to export video.'
       )
     }
-    const wantsNvenc = Boolean(params.preferNvenc && caps.h264Nvenc)
-    if (!caps.aac || (!caps.libx264 && !wantsNvenc)) {
+    // Use NVENC when requested OR automatically when libx264 is missing on an NVENC-capable host.
+    const wantsNvenc = Boolean(caps.h264Nvenc && (params.preferNvenc || !caps.libx264))
+    if (!caps.aac || (!caps.libx264 && !caps.h264Nvenc)) {
       throw new IpcAppError(
         'TOOL_UNAVAILABLE',
-        `Installed FFmpeg is missing required encoders (${!caps.libx264 && !wantsNvenc ? 'libx264 ' : ''}${!caps.aac ? 'aac' : ''}).`
+        `Installed FFmpeg is missing required encoders (${!caps.libx264 && !caps.h264Nvenc ? 'libx264/h264_nvenc ' : ''}${!caps.aac ? 'aac' : ''}).`
       )
     }
 
@@ -486,14 +476,26 @@ export class ExportService {
     // Optional two-pass EBU R128 loudness normalization: measure actual mix first,
     // skip near-silence (<-60 LUFS), then apply linear normalization safely.
     let measuredLoudness: MeasuredLoudness | null = null
-    if (params.settings.normalizeLoudness && caps.filters.loudnorm) {
-      measuredLoudness = await this.measureMixedAudioLoudness(baseBuilt, baseBuilt.effectiveDurationUs)
-      logger.info('export', 'Measured audio loudness for optional normalization', {
-        taskId,
-        applied: measuredLoudness !== null,
-        inputI: measuredLoudness?.inputI ?? null,
-        inputTp: measuredLoudness?.inputTp ?? null
-      })
+    if (params.settings.normalizeLoudness) {
+      if (caps.filters.loudnorm && plan.audioSegments.length > 0) {
+        measuredLoudness = await this.measureMixedAudioLoudness(plan, effectsSnapshot, caps.filters)
+        if (!measuredLoudness) {
+          logger.warn('export', 'Loudness normalization skipped (silent mix or measurement unavailable)', {
+            taskId
+          })
+        } else {
+          logger.info('export', 'Measured audio loudness for optional normalization', {
+            taskId,
+            applied: true,
+            inputI: measuredLoudness.inputI,
+            inputTp: measuredLoudness.inputTp
+          })
+        }
+      } else if (!caps.filters.loudnorm) {
+        logger.warn('export', 'Loudness normalization requested but FFmpeg loudnorm filter is unavailable', {
+          taskId
+        })
+      }
     }
 
     const initialBuilt = measuredLoudness
@@ -628,6 +630,20 @@ export class ExportService {
           })
           if (verified.mediaType !== 'video' || verified.durationUs <= 0) {
             throw new Error('Rendered output did not contain a valid playable video stream.')
+          }
+          if (verified.width !== plan.outputWidth || verified.height !== plan.outputHeight) {
+            throw new Error(
+              `Rendered resolution ${verified.width}x${verified.height} did not match target ${plan.outputWidth}x${plan.outputHeight}.`
+            )
+          }
+          const durationDriftUs = Math.abs(verified.durationUs - expectedDurationUs)
+          if (expectedDurationUs > 0 && durationDriftUs > Math.max(750_000, Math.round(expectedDurationUs * 0.05))) {
+            throw new Error(
+              `Rendered duration ${(verified.durationUs / 1e6).toFixed(2)}s drifted too far from expected ${(expectedDurationUs / 1e6).toFixed(2)}s.`
+            )
+          }
+          if (plan.audioSegments.length > 0 && !verified.audioCodec) {
+            throw new Error('Rendered output is missing expected audio stream.')
           }
 
           await fs.rename(tempOutputPath, finalOutputPath)

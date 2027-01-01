@@ -174,7 +174,7 @@ export const BUILTIN_CONTENT_FORMATS: readonly ContentFormatProfile[] = [
     },
     preferredToolIds: ['color.basic', 'transform.opacity', 'audio.fade'],
     guidance:
-      'Leave breathing room in shot durations so suggested quote lines remain readable. Note that text overlay rendering is flagged as unsupported until M19.5.'
+      'Leave breathing room in shot durations so suggested quote lines remain readable as UTF-8 text overlays.'
   },
   {
     id: 'workout_montage',

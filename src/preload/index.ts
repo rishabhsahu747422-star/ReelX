@@ -201,6 +201,8 @@ const api: ReelXPreloadApi = {
       ipcRenderer.invoke(IPC_CHANNELS.export.start, payload),
     cancel: (payload: CancelExportRequest): Promise<IpcResult<{ cancelled: boolean }>> =>
       ipcRenderer.invoke(IPC_CHANNELS.export.cancel, payload),
+    openOutputFolder: (payload: { filePath: string }): Promise<IpcResult<{ opened: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.export.openOutputFolder, payload),
     onProgress: (listener: (event: ExportProgressEvent) => void): (() => void) => {
       const handler = (_event: IpcRendererEvent, data: ExportProgressEvent): void => {
         listener(data)
@@ -375,6 +377,7 @@ const api: ReelXPreloadApi = {
       requestId?: string
       project: Project
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }): Promise<IpcResult<CreativeEditPlan>> =>
@@ -400,6 +403,7 @@ const api: ReelXPreloadApi = {
       project: Project
       selectedDirection: CreativeDirectionProposal
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }): Promise<IpcResult<CreativeEditPlan>> =>
@@ -453,6 +457,51 @@ const api: ReelXPreloadApi = {
       ipcRenderer.invoke(IPC_CHANNELS.editingTools.deletePreset, payload),
     getCapabilities: (): Promise<IpcResult<EditingFilterCapabilities>> =>
       ipcRenderer.invoke(IPC_CHANNELS.editingTools.getCapabilities)
+  },
+  autosave: {
+    saveSnapshot: (payload: {
+      project: Project
+      originalFilePath: string | null
+      clipEffects: ClipEffectsMap
+      textOverlays: TextOverlay[]
+    }): Promise<
+      IpcResult<{
+        projectId: string
+        projectName: string
+        originalFilePath: string | null
+        savedAt: string
+        clipCount: number
+        overlayCount: number
+      }>
+    > => ipcRenderer.invoke(IPC_CHANNELS.autosave.saveSnapshot, payload),
+    listSnapshots: (): Promise<
+      IpcResult<
+        Array<{
+          projectId: string
+          projectName: string
+          originalFilePath: string | null
+          savedAt: string
+          clipCount: number
+          overlayCount: number
+        }>
+      >
+    > => ipcRenderer.invoke(IPC_CHANNELS.autosave.listSnapshots),
+    loadSnapshot: (payload: {
+      projectId: string
+    }): Promise<
+      IpcResult<{
+        schemaVersion: 1
+        projectId: string
+        projectName: string
+        originalFilePath: string | null
+        savedAt: string
+        project: Project
+        clipEffects: ClipEffectsMap
+        textOverlays: TextOverlay[]
+      } | null>
+    > => ipcRenderer.invoke(IPC_CHANNELS.autosave.loadSnapshot, payload),
+    discardSnapshot: (payload: { projectId: string }): Promise<IpcResult<{ discarded: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.autosave.discardSnapshot, payload)
   }
 }
 

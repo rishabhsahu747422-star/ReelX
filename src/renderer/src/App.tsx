@@ -29,6 +29,13 @@ export function App() {
   const [isDiagnosticsLoading, setIsDiagnosticsLoading] = useState(true)
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
+  const [recoveryBanner, setRecoveryBanner] = useState<{
+    projectId: string
+    projectName: string
+    savedAt: string
+    clipCount: number
+    overlayCount: number
+  } | null>(null)
 
   const activeProject = useProjectStore((state) => state.activeProject)
   const isDirty = useProjectStore((state) => state.isDirty)
@@ -57,7 +64,54 @@ export function App() {
   useEffect(() => {
     void loadDiagnostics()
     void projectActions.refreshRecent()
+    void bridge.autosave
+      .listSnapshots()
+      .then((res) => {
+        if (res.ok && res.data.length > 0) {
+          setRecoveryBanner(res.data[0]!)
+        }
+      })
+      .catch(() => undefined)
   }, [loadDiagnostics])
+
+  // Non-destructive crash-recovery autosave every 30s when dirty (never overwrites .reelx.json).
+  useEffect(() => {
+    if (!activeProject || !isDirty) return
+    const timer = window.setInterval(() => {
+      const state = useProjectStore.getState()
+      if (!state.activeProject || !state.isDirty) return
+      void bridge.autosave
+        .saveSnapshot({
+          project: state.activeProject,
+          originalFilePath: state.activeFilePath,
+          clipEffects: state.clipEffects,
+          textOverlays: state.textOverlays
+        })
+        .catch(() => undefined)
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [activeProject, isDirty])
+
+  const handleRestoreRecovery = async (): Promise<void> => {
+    if (!recoveryBanner) return
+    const res = await bridge.autosave.loadSnapshot({ projectId: recoveryBanner.projectId })
+    if (res.ok && res.data) {
+      const snap = res.data
+      useProjectStore.getState().setLoadedProject(snap.project, snap.originalFilePath ?? '', 'Recovered unsaved draft')
+      useProjectStore.getState().setLoadedEffects(snap.clipEffects, true)
+      useProjectStore.getState().setTextOverlays(snap.textOverlays)
+      setRecoveryBanner(null)
+      setActiveRoute('editor')
+    } else {
+      setRecoveryBanner(null)
+    }
+  }
+
+  const handleDiscardRecovery = async (): Promise<void> => {
+    if (!recoveryBanner) return
+    await bridge.autosave.discardSnapshot({ projectId: recoveryBanner.projectId }).catch(() => undefined)
+    setRecoveryBanner(null)
+  }
 
   // Keep main-process close guard synchronized with renderer dirty flag.
   useEffect(() => {
@@ -302,6 +356,33 @@ export function App() {
         onClose={() => setIsNewProjectOpen(false)}
         onCreate={handleCreateProject}
       />
+
+      {recoveryBanner && (
+        <div className="fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2 rounded-xl border border-amber-500/40 bg-[#14171f]/95 p-3.5 text-[12px] text-[#eef1f6] shadow-2xl backdrop-blur">
+          <div className="font-medium text-amber-200">Unsaved session recovered</div>
+          <p className="text-[11px] text-[#aeb8c9]">
+            Found autosave for <strong>{recoveryBanner.projectName}</strong> ({recoveryBanner.clipCount} clips,{' '}
+            {recoveryBanner.overlayCount} overlays) from{' '}
+            {new Date(recoveryBanner.savedAt).toLocaleString()}.
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDiscardRecovery()}
+              className="rounded-md px-2.5 py-1 text-[11px] text-[#98a2b3] hover:bg-white/[0.08] hover:text-white"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRestoreRecovery()}
+              className="rounded-md bg-amber-500/90 px-3 py-1 text-[11px] font-medium text-black hover:bg-amber-400"
+            >
+              Restore
+            </button>
+          </div>
+        </div>
+      )}
 
       <UnsavedChangesDialog
         isOpen={pendingAction !== null}

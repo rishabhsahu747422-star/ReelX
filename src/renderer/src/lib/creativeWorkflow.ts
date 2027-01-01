@@ -56,6 +56,7 @@ export interface CreativeWorkflowOptions {
   project: Project
   assetIds: string[]
   customInstructions?: string
+  targetDurationUs?: number | null
   existingClipEffects?: ClipEffectsMap
   targetVideoTrackId?: string
   placementMode?: CreativeDraftPlacementMode
@@ -106,6 +107,7 @@ export interface CreativeWorkflowDeps {
     projectId: string
     assetId: string
     filePath: string
+    durationUs?: number
   }) => Promise<{ ok: true } | { ok: false; error: string }>
   cancelSceneUnderstanding: (requestId: string) => Promise<void>
   buildFootageUnderstanding: (params: {
@@ -118,6 +120,7 @@ export interface CreativeWorkflowDeps {
     requestId: string
     project: Project
     customInstructions?: string
+    targetDurationUs?: number | null
   }) => Promise<{ ok: true; data: CreativeEditPlan } | { ok: false; error: string }>
   proposeDirections: (params: {
     requestId: string
@@ -142,6 +145,7 @@ export interface CreativeWorkflowDeps {
     project: Project
     selectedDirection: CreativeDirectionProposal
     customInstructions?: string
+    targetDurationUs?: number | null
   }) => Promise<{ ok: true; data: CreativeEditPlan } | { ok: false; error: string }>
   cancelCreativePlan: (requestId: string) => Promise<void>
   compileDraft: (params: {
@@ -232,9 +236,21 @@ export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
       return { ok: true, count: res.data.models.length }
     },
     async runSceneUnderstanding(params) {
+      const asset = params.durationUs
+      const durSec = typeof asset === 'number' && asset > 0 ? asset / 1_000_000 : 0
+      const maxWindows =
+        durSec >= 1800
+          ? 36
+          : durSec >= 900
+            ? 28
+            : durSec >= 300
+              ? 20
+              : durSec >= 60
+                ? 14
+                : 8
       const res = await bridge.ai.runSceneUnderstanding({
         ...params,
-        maxWindows: 8,
+        maxWindows,
         framesPerWindow: 2
       })
       if (!res.ok) return { ok: false, error: res.error.message }
@@ -438,7 +454,8 @@ async function runSequentialFootagePreparation(
           requestId: reqId,
           projectId: project.id,
           assetId: asset.id,
-          filePath: asset.path
+          filePath: asset.path,
+          durationUs: asset.durationUs
         })
         signal?.removeEventListener('abort', onAbort)
 
@@ -538,7 +555,8 @@ export async function runAutoEditWorkflow(
   const planRes = await deps.generateAutoPlan({
     requestId: planReqId,
     project: options.project,
-    customInstructions: options.customInstructions
+    customInstructions: options.customInstructions,
+    targetDurationUs: options.targetDurationUs
   })
   options.signal?.removeEventListener('abort', onAbortPlan)
 
@@ -696,6 +714,7 @@ export async function runCreativeDirectionExecutionWorkflow(
     project: Project
     selectedDirection: CreativeDirectionProposal
     customInstructions?: string
+    targetDurationUs?: number | null
     existingClipEffects?: ClipEffectsMap
     targetVideoTrackId?: string
     placementMode?: CreativeDraftPlacementMode
@@ -738,7 +757,8 @@ export async function runCreativeDirectionExecutionWorkflow(
     requestId: reqId,
     project: options.project,
     selectedDirection: options.selectedDirection,
-    customInstructions: options.customInstructions
+    customInstructions: options.customInstructions,
+    targetDurationUs: options.targetDurationUs
   })
   options.signal?.removeEventListener('abort', onAbort)
 

@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { z } from 'zod'
 import type { IpcResult } from '@shared/ipc'
@@ -14,11 +16,17 @@ interface RegisterHandlerOptions<TSchema extends z.ZodTypeAny, TResponse> {
   ) => Promise<TResponse> | TResponse
 }
 
-function getRuntimeSecurityContext(): { isDev: boolean; devServerUrl?: string } {
+function getRuntimeSecurityContext(): {
+  isDev: boolean
+  devServerUrl?: string
+  prodEntryUrl?: string
+} {
   const devServerUrl = process.env['ELECTRON_RENDERER_URL']
+  const prodEntryUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href
   return {
     isDev: Boolean(devServerUrl),
-    devServerUrl
+    devServerUrl,
+    prodEntryUrl
   }
 }
 

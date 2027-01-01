@@ -530,7 +530,7 @@ export function buildFfmpegArgs(
     const clipEffects = seg.clipId ? clipEffectsByClipId?.[seg.clipId] : undefined
     const xfCfg =
       i > 0 && xfadeAllowed && seg.kind !== 'gap' && plan.visualSegments[i - 1]?.kind !== 'gap'
-        ? getClipCrossfadeTransition(clipEffects)
+        ? getClipCrossfadeTransition(clipEffects, { crossfadeOnly: true })
         : null
     const prevDurUs = i > 0 ? plan.visualSegments[i - 1]!.durationUs : 0
     const overlapUs = xfCfg
@@ -675,13 +675,29 @@ export function buildFfmpegArgs(
   )
   audioLabels.push('[abase]')
 
-  // Track cumulative crossfade shift so audio stays synchronized with xfade-shortened visual timeline.
-  const audioShiftByClipId = new Map<string, number>()
+  // Track cumulative crossfade shift per visual segment (`clipId@timelineStartUs`) and as a
+  // timeline-position table so BOTH split video clips and separate audio-track clips stay synced.
+  const audioShiftBySegKey = new Map<string, number>()
+  const visualIndexBySegKey = new Map<string, number>()
+  const shiftTimeline: Array<{ startUs: number; shiftUs: number }> = []
   let cumulativeShiftUs = 0
-  for (let i = 0; i < videoClipIds.length; i += 1) {
+  for (let i = 0; i < plan.visualSegments.length; i += 1) {
+    const vseg = plan.visualSegments[i]!
     cumulativeShiftUs += videoCrossfadesUs[i] ?? 0
-    const cid = videoClipIds[i]
-    if (cid) audioShiftByClipId.set(cid, cumulativeShiftUs)
+    if (vseg.clipId) {
+      const key = `${vseg.clipId}@${vseg.timelineStartUs}`
+      audioShiftBySegKey.set(key, cumulativeShiftUs)
+      visualIndexBySegKey.set(key, i)
+    }
+    shiftTimeline.push({ startUs: vseg.timelineStartUs, shiftUs: cumulativeShiftUs })
+  }
+  const shiftAtTimelineUs = (timelineStartUs: number): number => {
+    let shift = 0
+    for (const pt of shiftTimeline) {
+      if (pt.startUs <= timelineStartUs) shift = pt.shiftUs
+      else break
+    }
+    return shift
   }
 
   for (let i = 0; i < plan.audioSegments.length; i += 1) {
@@ -691,14 +707,18 @@ export function buildFfmpegArgs(
     const rampMul = getEffectiveSpeedRampMultiplier(clipEffects, segOffsetUs + Math.floor(seg.durationUs / 2))
     const rate = Math.max(0.1, Math.min(16, (seg.playbackRate > 0 ? seg.playbackRate : 1) * rampMul))
     const segDurStr = usToSecondsStr(seg.durationUs)
-    const xfadeShiftUs = seg.origin === 'video-embedded' ? (audioShiftByClipId.get(seg.clipId) ?? 0) : 0
+    const segKey = `${seg.clipId}@${seg.timelineStartUs}`
+    const xfadeShiftUs =
+      seg.origin === 'video-embedded'
+        ? (audioShiftBySegKey.get(segKey) ?? shiftAtTimelineUs(seg.timelineStartUs))
+        : shiftAtTimelineUs(seg.timelineStartUs)
     const adjustedStartUs = Math.max(0, seg.timelineStartUs - xfadeShiftUs)
     const delayMs = Math.max(0, Math.round(adjustedStartUs / 1000))
     const aLabel = `a${i}`
 
     let inputIdx: number | undefined
     if (seg.origin === 'video-embedded') {
-      inputIdx = embeddedAudioInputMap.get(`${seg.clipId}@${seg.timelineStartUs}`)
+      inputIdx = embeddedAudioInputMap.get(segKey)
     }
     if (inputIdx === undefined) {
       inputIdx = nextInputIdx++
@@ -716,7 +736,7 @@ export function buildFfmpegArgs(
     })
 
     // Apply matching fade-in/fade-out ramp on embedded audio during crossfade overlap when enabled.
-    const visIdx = videoClipIds.indexOf(seg.clipId)
+    const visIdx = visualIndexBySegKey.get(segKey) ?? -1
     if (
       seg.origin === 'video-embedded' &&
       acrossfadeAllowed &&
@@ -894,4 +914,159 @@ export function estimateRemainingMs(
   const rateUsPerMs = outTimeUs / elapsedMs
   if (!Number.isFinite(rateUsPerMs) || rateUsPerMs <= 0) return null
   return Math.round((totalDurationUs - outTimeUs) / rateUsPerMs)
+}
+
+/**
+ * Builds an audio-only FFmpeg EBU R128 loudness measurement command matching
+ * the render plan's exact audio mix, speed, crossfade timing shifts, and clip audio FX
+ * without decoding or filtering any video streams.
+ */
+export function buildAudioOnlyLoudnessArgs(
+  plan: RenderPlan,
+  clipEffectsByClipId?: Readonly<Record<string, readonly ClipEffectInstance[]>>,
+  availableFilters?: Partial<EditingFilterCapabilities>,
+  xfadeAllowed = true
+): { args: string[]; effectiveDurationUs: number } {
+  const inputArgs: string[] = []
+  const filterParts: string[] = []
+  const audioLabels: string[] = []
+
+  // Compute exact crossfade shift timeline without decoding any video frames.
+  const videoCrossfadesUs: number[] = []
+  const videoCrossfadeAudioFlags: boolean[] = []
+  const audioShiftBySegKey = new Map<string, number>()
+  const visualIndexBySegKey = new Map<string, number>()
+  const shiftTimeline: Array<{ startUs: number; shiftUs: number }> = []
+  let cumulativeShiftUs = 0
+
+  for (let i = 0; i < plan.visualSegments.length; i += 1) {
+    const seg = plan.visualSegments[i]!
+    const clipEffects = seg.clipId ? clipEffectsByClipId?.[seg.clipId] : undefined
+    const xfCfg =
+      i > 0 && xfadeAllowed && seg.kind !== 'gap' && plan.visualSegments[i - 1]?.kind !== 'gap'
+        ? getClipCrossfadeTransition(clipEffects, { crossfadeOnly: true })
+        : null
+    const prevDurUs = i > 0 ? plan.visualSegments[i - 1]!.durationUs : 0
+    const overlapUs = xfCfg
+      ? Math.min(xfCfg.durationUs, Math.floor(prevDurUs / 2), Math.floor(seg.durationUs / 2))
+      : 0
+    const safeOverlapUs = overlapUs >= 20_000 ? overlapUs : 0
+    videoCrossfadesUs.push(safeOverlapUs)
+    videoCrossfadeAudioFlags.push(Boolean(xfCfg?.audioCrossfade))
+    cumulativeShiftUs += safeOverlapUs
+    if (seg.clipId) {
+      const key = `${seg.clipId}@${seg.timelineStartUs}`
+      audioShiftBySegKey.set(key, cumulativeShiftUs)
+      visualIndexBySegKey.set(key, i)
+    }
+    shiftTimeline.push({ startUs: seg.timelineStartUs, shiftUs: cumulativeShiftUs })
+  }
+
+  const effectiveDurationUs = Math.max(1, plan.totalDurationUs - cumulativeShiftUs)
+  const totalDurStr = usToSecondsStr(effectiveDurationUs)
+  const acrossfadeAllowed = !availableFilters || availableFilters.acrossfade !== false
+  const shiftAtTimelineUs = (timelineStartUs: number): number => {
+    let shift = 0
+    for (const pt of shiftTimeline) {
+      if (pt.startUs <= timelineStartUs) shift = pt.shiftUs
+      else break
+    }
+    return shift
+  }
+
+  filterParts.push(
+    `anullsrc=channel_layout=stereo:sample_rate=${plan.audioSampleRate}:d=${totalDurStr}[abase]`
+  )
+  audioLabels.push('[abase]')
+
+  let nextInputIdx = 0
+  for (let i = 0; i < plan.audioSegments.length; i += 1) {
+    const seg = plan.audioSegments[i]!
+    const clipEffects = clipEffectsByClipId?.[seg.clipId]
+    const segOffsetUs = Math.max(0, seg.timelineStartUs - (seg.clipTimelineStartUs ?? seg.timelineStartUs))
+    const rampMul = getEffectiveSpeedRampMultiplier(clipEffects, segOffsetUs + Math.floor(seg.durationUs / 2))
+    const rate = Math.max(0.1, Math.min(16, (seg.playbackRate > 0 ? seg.playbackRate : 1) * rampMul))
+    const segDurStr = usToSecondsStr(seg.durationUs)
+    const segKey = `${seg.clipId}@${seg.timelineStartUs}`
+    const xfadeShiftUs =
+      seg.origin === 'video-embedded'
+        ? (audioShiftBySegKey.get(segKey) ?? shiftAtTimelineUs(seg.timelineStartUs))
+        : shiftAtTimelineUs(seg.timelineStartUs)
+    const delayMs = Math.max(0, Math.round(Math.max(0, seg.timelineStartUs - xfadeShiftUs) / 1000))
+    const inputIdx = nextInputIdx++
+    const sourceSliceDurUs = Math.max(1, seg.sourceEndUs - seg.sourceStartUs)
+    inputArgs.push(
+      '-vn',
+      '-ss',
+      usToSecondsStr(seg.sourceStartUs),
+      '-t',
+      usToSecondsStr(sourceSliceDurUs + 50_000),
+      '-i',
+      seg.filePath
+    )
+
+    const clipTotalDurUs = Math.max(seg.durationUs, seg.clipTotalDurationUs ?? seg.durationUs)
+    const audioFx = compileFfmpegAudioFilters(clipEffects, clipTotalDurUs, {
+      segmentOffsetUs: segOffsetUs,
+      segmentDurationUs: seg.durationUs,
+      availableFilters
+    })
+    const visIdx = visualIndexBySegKey.get(segKey) ?? -1
+    if (
+      seg.origin === 'video-embedded' &&
+      acrossfadeAllowed &&
+      visIdx > 0 &&
+      (videoCrossfadesUs[visIdx] ?? 0) > 0 &&
+      videoCrossfadeAudioFlags[visIdx]
+    ) {
+      audioFx.push(`afade=t=in:st=0:d=${usToSecondsStr(videoCrossfadesUs[visIdx]!)}`)
+    }
+    if (
+      seg.origin === 'video-embedded' &&
+      acrossfadeAllowed &&
+      visIdx >= 0 &&
+      visIdx + 1 < videoCrossfadesUs.length &&
+      (videoCrossfadesUs[visIdx + 1] ?? 0) > 0 &&
+      videoCrossfadeAudioFlags[visIdx + 1]
+    ) {
+      const ovUs = videoCrossfadesUs[visIdx + 1]!
+      audioFx.push(`afade=t=out:st=${usToSecondsStr(Math.max(0, seg.durationUs - ovUs))}:d=${usToSecondsStr(ovUs)}`)
+    }
+
+    const chain = ['asetpts=PTS-STARTPTS', ...buildAtempoChain(rate)]
+    chain.push(`atrim=duration=${segDurStr}`, 'asetpts=PTS-STARTPTS', ...audioFx)
+    chain.push(`aformat=sample_fmts=fltp:sample_rates=${plan.audioSampleRate}:channel_layouts=stereo`)
+    if (delayMs > 0) chain.push(`adelay=${delayMs}:all=1`)
+    filterParts.push(`[${inputIdx}:a]${chain.join(',')}[a${i}]`)
+    audioLabels.push(`[a${i}]`)
+  }
+
+  const loudnormExpr = `loudnorm=I=${LOUDNORM_TARGET_I}:TP=${LOUDNORM_TARGET_TP}:LRA=${LOUDNORM_TARGET_LRA}:print_format=json`
+  if (audioLabels.length === 1) {
+    filterParts.push(`${audioLabels[0]}atrim=duration=${totalDurStr},asetpts=PTS-STARTPTS,${loudnormExpr}[ameas]`)
+  } else {
+    filterParts.push(
+      `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=first:dropout_transition=0:normalize=0,` +
+        `alimiter=limit=0.95,atrim=duration=${totalDurStr},asetpts=PTS-STARTPTS,${loudnormExpr}[ameas]`
+    )
+  }
+
+  return {
+    args: [
+      '-hide_banner',
+      '-loglevel',
+      'info',
+      ...inputArgs,
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[ameas]',
+      '-t',
+      totalDurStr,
+      '-f',
+      'null',
+      '-'
+    ],
+    effectiveDurationUs
+  }
 }

@@ -25,6 +25,7 @@ import { timelineActions } from '../lib/timelineActions'
 import { MediaBinPanel } from '../components/media/MediaBinPanel'
 import { AssetInspectorPanel } from '../components/media/AssetInspectorPanel'
 import { ClipInspectorPanel } from '../components/timeline/ClipInspectorPanel'
+import { TextOverlaysPanel } from '../components/timeline/TextOverlaysPanel'
 import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { VideoPreviewMonitor } from '../components/preview/VideoPreviewMonitor'
 import { TimelinePreviewMonitor } from '../components/preview/TimelinePreviewMonitor'
@@ -79,6 +80,7 @@ export function EditorShellView({
   const clearClipSelection = useTimelineStore((state) => state.clearClipSelection)
 
   const [isExportOpen, setIsExportOpen] = useState(false)
+  const [rightTab, setRightTab] = useState<'inspector' | 'text'>('inspector')
   const [analysisModal, setAnalysisModal] = useState<{
     open: boolean
     initialTab: 'overview' | 'plan' | 'creative'
@@ -406,23 +408,49 @@ export function EditorShellView({
           style={{ width: `${rightWidth}px` }}
           className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#10131a] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
         >
-          <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#7c879b]" />
-              Inspector
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-2.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('inspector')}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.05em] transition-colors ${
+                  rightTab === 'inspector'
+                    ? 'bg-white/[0.08] text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#cfd6e3]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Inspector
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('text')}
+                disabled={!activeProject}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.05em] transition-colors disabled:opacity-40 ${
+                  rightTab === 'text'
+                    ? 'bg-white/[0.08] text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#cfd6e3]'
+                }`}
+              >
+                Text
+              </button>
             </div>
             <Badge tone={selectedClipLocation || selectedMediaAsset || activeProject ? 'accent' : 'planned'}>
-              {selectedClipLocation
-                ? 'Clip'
-                : selectedMediaAsset
-                  ? 'Asset'
-                  : activeProject
-                    ? 'Project'
-                    : 'Empty'}
+              {rightTab === 'text'
+                ? 'Overlays'
+                : selectedClipLocation
+                  ? 'Clip'
+                  : selectedMediaAsset
+                    ? 'Asset'
+                    : activeProject
+                      ? 'Project'
+                      : 'Empty'}
             </Badge>
           </div>
 
-          {selectedClipLocation && activeProject ? (
+          {rightTab === 'text' && activeProject ? (
+            <TextOverlaysPanel project={activeProject} />
+          ) : selectedClipLocation && activeProject ? (
             <ClipInspectorPanel
               clip={selectedClipLocation.clip}
               track={selectedClipLocation.track}

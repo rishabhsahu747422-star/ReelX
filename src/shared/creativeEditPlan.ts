@@ -541,19 +541,17 @@ export function validateCreativeDirections(
     for (let j = i + 1; j < output.directions.length; j += 1) {
       const a = output.directions[i]!
       const b = output.directions[j]!
-      let diffs = 0
-      if (a.formatId !== b.formatId) diffs += 1
-      if (a.audioStrategy !== b.audioStrategy) diffs += 1
-      if (a.pacingStrategy.trim().toLowerCase() !== b.pacingStrategy.trim().toLowerCase()) diffs += 1
-      if (a.openingHook.trim().toLowerCase() !== b.openingHook.trim().toLowerCase()) diffs += 1
-      if ((a.typographyPlan ?? '').trim().toLowerCase() !== (b.typographyPlan ?? '').trim().toLowerCase()) diffs += 1
-      if (a.emotionalTone.trim().toLowerCase() !== b.emotionalTone.trim().toLowerCase()) diffs += 1
+      // Require genuine STRUCTURAL diversity (format, audio strategy, or asset selection) —
+      // rewording prose fields alone (hook/pacing/tone) must NOT pass as distinct directions.
+      let structuralDiffs = 0
+      if (a.formatId !== b.formatId) structuralDiffs += 1
+      if (a.audioStrategy !== b.audioStrategy) structuralDiffs += 1
       const aAssets = [...new Set(a.evidenceAssetIds)].sort().join(',')
       const bAssets = [...new Set(b.evidenceAssetIds)].sort().join(',')
-      if (aAssets !== bAssets) diffs += 1
-      if (diffs < 2) {
+      if (aAssets !== bAssets) structuralDiffs += 1
+      if (structuralDiffs === 0) {
         errors.push(
-          `Directions "${a.directionId}" and "${b.directionId}" are too similar (differ in only ${diffs} creative dimension(s)); vary pacing, hook, audio, tone, typography, or asset selection.`
+          `Directions "${a.directionId}" and "${b.directionId}" are structurally identical (same formatId, audioStrategy, and evidenceAssetIds); rewording prose alone is not distinct.`
         )
       }
     }
@@ -706,7 +704,11 @@ export function validateCreativeEditPlanSemantics(
       if (entry.included) continue
       const explained =
         output.rationale.includes(entry.assetId) ||
-        output.warnings.some((w) => w.includes(entry.assetId))
+        output.warnings.some(
+          (w) =>
+            w.includes(entry.assetId) ||
+            (typeof entry.fileName === 'string' && entry.fileName.length > 0 && w.includes(entry.fileName))
+        )
       if (!explained) {
         warnings.push(
           `Asset "${entry.assetId}" (${entry.fileName ?? entry.assetId}) was excluded from this edit; review if it should be included as an opener or B-roll.`

@@ -724,23 +724,29 @@ export function compilePreviewTransformStyle(
 }
 
 export interface ClipCrossfadeConfig {
+  kind: number
   durationUs: number
   audioCrossfade: boolean
 }
 
 /**
- * Returns crossfade-in config if the clip carries an enabled `transition.fade` with `kind === 0`.
+ * Returns transition config if the clip carries an enabled `transition.fade`
+ * (`kind`: 0 = crossfade, 1 = fade_to_black, 2 = dip_to_black).
  */
 export function getClipCrossfadeTransition(
-  effects: readonly ClipEffectInstance[] | undefined
+  effects: readonly ClipEffectInstance[] | undefined,
+  options?: { crossfadeOnly?: boolean }
 ): ClipCrossfadeConfig | null {
   if (!effects || effects.length === 0) return null
   for (const effect of effects) {
     if (!effect.enabled || effect.toolId !== 'transition.fade') continue
     const kind = Math.round(effect.params['kind'] ?? 0)
     const durationUs = Math.max(0, Math.round(effect.params['durationUs'] ?? 0))
-    if (kind === 0 && durationUs > 0) {
+    if (durationUs <= 0) continue
+    if (options?.crossfadeOnly && kind !== 0) continue
+    if (kind === 0 || kind === 1 || kind === 2) {
       return {
+        kind,
         durationUs,
         audioCrossfade: (effect.params['audioCrossfade'] ?? 1) >= 1
       }

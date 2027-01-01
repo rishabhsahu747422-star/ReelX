@@ -153,6 +153,7 @@ export function CreativeWorkflowPanel({
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([])
   const [targetVideoTrackId, setTargetVideoTrackId] = useState<string>('')
   const [placementMode, setPlacementMode] = useState<CreativeDraftPlacementMode>('append')
+  const [targetDurationSec, setTargetDurationSec] = useState<string>('auto')
   const [customInstructions, setCustomInstructions] = useState('')
   const [followUpInstructions, setFollowUpInstructions] = useState('')
   const [runTranscription, setRunTranscription] = useState(false)
@@ -174,16 +175,25 @@ export function CreativeWorkflowPanel({
   const [applySuccessMsg, setApplySuccessMsg] = useState<string | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
+  const initializedAssetsRef = useRef(false)
 
   useEffect(() => {
-    if (videoAssets.length > 0 && selectedAssetIds.length === 0) {
+    if (videoAssets.length > 0 && !initializedAssetsRef.current) {
+      initializedAssetsRef.current = true
       if (initialAssetId && videoAssets.some((a) => a.id === initialAssetId)) {
-        setSelectedAssetIds(videoAssets.map((a) => a.id))
+        setSelectedAssetIds([initialAssetId])
       } else {
         setSelectedAssetIds(videoAssets.map((a) => a.id))
       }
+    } else if (videoAssets.length > 0) {
+      // Prune removed assets only; never re-select everything after the user clicks Clear.
+      const validIds = new Set(videoAssets.map((a) => a.id))
+      setSelectedAssetIds((prev) => {
+        const next = prev.filter((id) => validIds.has(id))
+        return next.length === prev.length ? prev : next
+      })
     }
-  }, [videoAssets, initialAssetId, selectedAssetIds.length])
+  }, [videoAssets, initialAssetId])
 
   useEffect(() => {
     if (!targetVideoTrackId || !videoTracks.some((t) => t.id === targetVideoTrackId)) {
@@ -245,10 +255,14 @@ export function CreativeWorkflowPanel({
     setActiveDraft(null)
     setActivePlan(null)
 
+    const targetDurationUs =
+      targetDurationSec === 'auto' ? null : Math.round(Number(targetDurationSec) * 1_000_000)
+
     const res = await runAutoEditWorkflow({
       project,
       assetIds: selectedAssetIds,
       customInstructions,
+      targetDurationUs,
       existingClipEffects: useProjectStore.getState().clipEffects,
       targetVideoTrackId: targetVideoTrackId || undefined,
       placementMode,
@@ -327,10 +341,14 @@ export function CreativeWorkflowPanel({
       .filter(Boolean)
       .join('\n')
 
+    const targetDurationUs =
+      targetDurationSec === 'auto' ? null : Math.round(Number(targetDurationSec) * 1_000_000)
+
     const res = await runCreativeDirectionExecutionWorkflow({
       project,
       selectedDirection,
       customInstructions: combinedInstructions,
+      targetDurationUs,
       existingClipEffects: useProjectStore.getState().clipEffects,
       targetVideoTrackId: targetVideoTrackId || undefined,
       placementMode,
@@ -385,8 +403,18 @@ export function CreativeWorkflowPanel({
     await loadSavedPlans()
   }
 
-  const handleApplyDraft = async (): Promise<void> => {
+  const [confirmReplaceApply, setConfirmReplaceApply] = useState(false)
+
+  const handleApplyDraft = async (skipConfirm = false): Promise<void> => {
     if (!activeDraft || draftApplied) return
+    const targetTrack = project?.tracks.find((t) => t.id === activeDraft.targetVideoTrackId)
+    const willModifyExisting =
+      activeDraft.placementMode === 'replace_timeline' && (targetTrack?.clips.length ?? 0) > 0
+    if (willModifyExisting && !skipConfirm) {
+      setConfirmReplaceApply(true)
+      return
+    }
+    setConfirmReplaceApply(false)
     setIsApplying(true)
     setError(null)
     setApplySuccessMsg(null)
@@ -399,8 +427,13 @@ export function CreativeWorkflowPanel({
     }
 
     useTimelineStore.getState().setPreviewMode('timeline')
-    if (activeDraft.proposedClips[0]) {
-      useTimelineStore.getState().setPlayheadUs(activeDraft.proposedClips[0].timelineStartUs)
+    if (activeDraft.proposedClips.length > 0) {
+      const first = activeDraft.proposedClips[0]!
+      const last = activeDraft.proposedClips[activeDraft.proposedClips.length - 1]!
+      useTimelineStore.getState().setPlayheadUs(first.timelineStartUs)
+      useTimelineStore
+        .getState()
+        .requestFocusRange(first.timelineStartUs, last.timelineStartUs + last.durationUs)
     }
     setApplySuccessMsg(
       `Applied "${activeDraft.planTitle}" (${res.executionReport.appliedClipCount} clips, ${res.executionReport.attachedEffectCount} effects, ${res.executionReport.textOverlayCount} text overlays). Undo with Ctrl+Z.`
@@ -510,7 +543,7 @@ export function CreativeWorkflowPanel({
           })}
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <label className="space-y-1 text-[11px] text-[#98a2b3]">
             <span>Target Video Track</span>
             <select
@@ -524,6 +557,21 @@ export function CreativeWorkflowPanel({
                   {t.name} ({t.clips.length} clips)
                 </option>
               ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-[11px] text-[#98a2b3]">
+            <span>Target Length</span>
+            <select
+              value={targetDurationSec}
+              disabled={isRunning}
+              onChange={(e) => setTargetDurationSec(e.target.value)}
+              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2 text-[11.5px] text-[#eef1f6]"
+            >
+              <option value="auto">Auto</option>
+              <option value="15">15s (Short / Reel)</option>
+              <option value="30">30s (Standard)</option>
+              <option value="60">60s (Extended)</option>
+              <option value="90">90s (Full Edit)</option>
             </select>
           </label>
           <label className="space-y-1 text-[11px] text-[#98a2b3]">
@@ -820,6 +868,25 @@ export function CreativeWorkflowPanel({
             <div className="flex items-center gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-100">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>{applySuccessMsg}</span>
+            </div>
+          )}
+
+          {confirmReplaceApply && activeDraft && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+              <span>
+                {activeDraft.placementMode === 'replace_timeline'
+                  ? 'Replace Timeline will overwrite all existing clips and text overlays.'
+                  : 'This will replace existing clips on the target track for the included assets.'}{' '}
+                You can undo with Ctrl+Z.
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button variant="ghost" size="xs" onClick={() => setConfirmReplaceApply(false)}>
+                  Cancel
+                </Button>
+                <Button variant="primary" size="xs" onClick={() => void handleApplyDraft(true)}>
+                  Confirm &amp; Apply
+                </Button>
+              </div>
             </div>
           )}
 

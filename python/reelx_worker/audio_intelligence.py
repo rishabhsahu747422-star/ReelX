@@ -68,11 +68,11 @@ def _to_int_us(seconds: float) -> int:
     return int(round(seconds * 1_000_000.0))
 
 
-def _get_ffmpeg_version() -> str | None:
+def _get_ffmpeg_version(ffmpeg_bin: str = "ffmpeg") -> str | None:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         out = subprocess.check_output(
-            ["ffmpeg", "-version"],
+            [ffmpeg_bin, "-version"],
             stdin=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             shell=False,
@@ -129,6 +129,7 @@ def _analyze_rhythm_numpy(
     silence_ratio: float,
     writer: JsonlWriter,
     cancel_event: threading.Event,
+    ffmpeg_bin: str = "ffmpeg",
 ) -> dict[str, Any]:
     """Bounded-memory FFmpeg PCM -> NumPy RMS energy curve, onsets, BPM & beat grid.
 
@@ -150,7 +151,7 @@ def _analyze_rhythm_numpy(
     read_bytes = frame_bytes * chunk_frames
 
     cmd = [
-        "ffmpeg",
+        ffmpeg_bin,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -208,6 +209,16 @@ def _analyze_rhythm_numpy(
                 rms_values.extend(frame_rms[:remaining].tolist())
         proc.wait(timeout=5.0)
     finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
         if proc.stdout:
             proc.stdout.close()
 
@@ -379,6 +390,8 @@ def run_audio_analysis(
     file_path = args.get("filePath")
     duration_us = int(args.get("durationUs", 0) or 0)
     settings = args.get("settings") if isinstance(args.get("settings"), dict) else {}
+    ffmpeg_bin_raw = args.get("ffmpegPath")
+    ffmpeg_bin = str(ffmpeg_bin_raw).strip() if isinstance(ffmpeg_bin_raw, str) and ffmpeg_bin_raw.strip() else "ffmpeg"
 
     if not isinstance(file_path, str) or not file_path.strip() or "\x00" in file_path:
         raise ValueError("Invalid media file path.")
@@ -403,7 +416,7 @@ def run_audio_analysis(
     filter_chain = ",".join(filter_parts)
 
     cmd = [
-        "ffmpeg",
+        ffmpeg_bin,
         "-hide_banner",
         "-nostats",
         "-i",
@@ -642,6 +655,7 @@ def run_audio_analysis(
                 silence_ratio=min(1.0, max(0.0, silence_ratio)),
                 writer=writer,
                 cancel_event=cancel_event,
+                ffmpeg_bin=ffmpeg_bin,
             )
         except JobCancelledError:
             raise
@@ -652,7 +666,7 @@ def run_audio_analysis(
     result: dict[str, Any] = {
         "analyzerId": "reelx.audio_analysis",
         "analyzerVersion": AUDIO_ANALYSIS_VERSION,
-        "ffmpegVersion": _get_ffmpeg_version(),
+        "ffmpegVersion": _get_ffmpeg_version(ffmpeg_bin),
         "audioStreamIndex": audio_stream_index,
         "durationUs": duration_us,
         "sampleRate": int(sample_rate) if isinstance(sample_rate, int) and sample_rate > 0 else None,

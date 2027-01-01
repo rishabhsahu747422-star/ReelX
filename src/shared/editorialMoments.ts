@@ -290,7 +290,7 @@ function computeCleanSceneBounds(params: {
   }
 }
 
-function buildSpeechMoments(params: {
+export function buildSpeechMoments(params: {
   segment: UnifiedSceneSegment
   cleanStartUs: number
   cleanEndUs: number
@@ -323,12 +323,19 @@ function buildSpeechMoments(params: {
   }
 
   const out: EditorialMomentCandidate[] = []
+  let prevEndUs = cleanStartUs
   for (let i = 0; i < groups.length && out.length < maxMoments; i += 1) {
     const grp = groups[i]!
-    const rawStart = Math.max(segment.startUs, grp[0]!.startUs - SPEECH_LEAD_PAD_US)
-    const rawEnd = Math.min(segment.endUs, grp[grp.length - 1]!.endUs + SPEECH_TAIL_PAD_US)
+    // Clamp speech padding inside anomaly-trimmed [cleanStartUs, cleanEndUs] and prevent adjacent overlap.
+    const nextGrp = groups[i + 1]
+    const rawStart = Math.max(cleanStartUs, prevEndUs, grp[0]!.startUs - SPEECH_LEAD_PAD_US)
+    const maxAllowedEnd = nextGrp
+      ? Math.max(grp[grp.length - 1]!.endUs, Math.min(cleanEndUs, Math.floor((grp[grp.length - 1]!.endUs + nextGrp[0]!.startUs) / 2)))
+      : cleanEndUs
+    const rawEnd = Math.min(maxAllowedEnd, cleanEndUs, grp[grp.length - 1]!.endUs + SPEECH_TAIL_PAD_US)
     const durUs = rawEnd - rawStart
     if (durUs < Math.min(minShotUs, 800_000)) continue
+    prevEndUs = Math.round(rawEnd)
     const text = grp.map((g) => g.text.trim()).join(' ').slice(0, 240)
     const signals = Array.from(new Set([...baseSignals, 'whisper_sentence_boundary']))
     const trimmed = rawStart > segment.startUs + 50_000 || rawEnd < segment.endUs - 50_000

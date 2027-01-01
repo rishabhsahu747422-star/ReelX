@@ -51,49 +51,62 @@ function createEmptyStoreData(): EditingToolsFile {
  */
 export class EditingToolsStore {
   private readonly storePath: string
-  private loaded = false
+  private initPromise: Promise<void> | null = null
+  private opChain: Promise<void> = Promise.resolve()
   private data: EditingToolsFile = createEmptyStoreData()
 
   constructor(storeFilePath: string) {
     this.storePath = normalizeAbsolutePath(storeFilePath)
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
-    try {
-      const content = await fs.readFile(this.storePath, 'utf8')
-      const raw: unknown = JSON.parse(content)
-      const parsed = EditingToolsFileSchema.safeParse(raw)
-      if (!parsed.success) {
-        logger.warn(
-          'editing-tools',
-          'Persisted editing-tools sidecar failed schema validation; recovering with empty store',
-          {
-            issues: parsed.error.issues.slice(0, 5).map((i) => ({
-              path: i.path.join('.'),
-              message: i.message
-            }))
-          }
-        )
-        this.data = createEmptyStoreData()
-        return
-      }
-      this.data = parsed.data
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        logger.warn(
-          'editing-tools',
-          'Unable to read persisted editing-tools sidecar; recovering with empty store'
-        )
-      }
-      this.data = createEmptyStoreData()
-    }
+  private runExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(task, task)
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined
+    )
+    return next
   }
 
-  private async persist(): Promise<void> {
+  private ensureLoaded(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        try {
+          const content = await fs.readFile(this.storePath, 'utf8')
+          const raw: unknown = JSON.parse(content)
+          const parsed = EditingToolsFileSchema.safeParse(raw)
+          if (!parsed.success) {
+            logger.warn(
+              'editing-tools',
+              'Persisted editing-tools sidecar failed schema validation; recovering with empty store',
+              {
+                issues: parsed.error.issues.slice(0, 5).map((i) => ({
+                  path: i.path.join('.'),
+                  message: i.message
+                }))
+              }
+            )
+            this.data = createEmptyStoreData()
+            return
+          }
+          this.data = parsed.data
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            logger.warn(
+              'editing-tools',
+              'Unable to read persisted editing-tools sidecar; recovering with empty store'
+            )
+          }
+          this.data = createEmptyStoreData()
+        }
+      })()
+    }
+    return this.initPromise
+  }
+
+  private async persistSnapshot(snapshot: EditingToolsFile): Promise<void> {
     await fs.mkdir(path.dirname(this.storePath), { recursive: true })
-    await atomicWriteJson(this.storePath, this.data)
+    await atomicWriteJson(this.storePath, snapshot)
   }
 
   async getProjectEffects(projectId: string): Promise<ClipEffectsMap> {
@@ -108,24 +121,28 @@ export class EditingToolsStore {
     clipEffects: ClipEffectsMap
     validClipIds?: readonly string[]
   }): Promise<ClipEffectsMap> {
-    await this.ensureLoaded()
-    const validated = ClipEffectsMapSchema.parse(params.clipEffects)
-    const normalized = params.validClipIds
-      ? pruneClipEffectsMap(validated, new Set(params.validClipIds))
-      : pruneClipEffectsMap(validated, new Set(Object.keys(validated)))
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const validated = ClipEffectsMapSchema.parse(params.clipEffects)
+      const normalized = params.validClipIds
+        ? pruneClipEffectsMap(validated, new Set(params.validClipIds))
+        : pruneClipEffectsMap(validated, new Set(Object.keys(validated)))
 
-    const existingOverlays = this.data.projects[params.projectId]?.textOverlays
-    if (Object.keys(normalized).length === 0 && (!existingOverlays || existingOverlays.length === 0)) {
-      delete this.data.projects[params.projectId]
-    } else {
-      this.data.projects[params.projectId] = {
-        clipEffects: normalized,
-        ...(existingOverlays && existingOverlays.length > 0 ? { textOverlays: existingOverlays } : {})
+      const nextData = structuredClone(this.data) as EditingToolsFile
+      const existingOverlays = nextData.projects[params.projectId]?.textOverlays
+      if (Object.keys(normalized).length === 0 && (!existingOverlays || existingOverlays.length === 0)) {
+        delete nextData.projects[params.projectId]
+      } else {
+        nextData.projects[params.projectId] = {
+          clipEffects: normalized,
+          ...(existingOverlays && existingOverlays.length > 0 ? { textOverlays: existingOverlays } : {})
+        }
       }
-    }
 
-    await this.persist()
-    return structuredClone(normalized) as ClipEffectsMap
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+      return structuredClone(normalized) as ClipEffectsMap
+    })
   }
 
   async getProjectTextOverlays(projectId: string): Promise<TextOverlay[]> {
@@ -139,30 +156,38 @@ export class EditingToolsStore {
     projectId: string
     textOverlays: TextOverlay[]
   }): Promise<TextOverlay[]> {
-    await this.ensureLoaded()
-    const validated = z
-      .array(TextOverlaySchema)
-      .max(MAX_TEXT_OVERLAYS_PER_PROJECT)
-      .parse(params.textOverlays)
-    const existingEffects = this.data.projects[params.projectId]?.clipEffects ?? {}
-    if (validated.length === 0 && Object.keys(existingEffects).length === 0) {
-      delete this.data.projects[params.projectId]
-    } else {
-      this.data.projects[params.projectId] = {
-        clipEffects: existingEffects,
-        ...(validated.length > 0 ? { textOverlays: validated } : {})
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const validated = z
+        .array(TextOverlaySchema)
+        .max(MAX_TEXT_OVERLAYS_PER_PROJECT)
+        .parse(params.textOverlays)
+      const nextData = structuredClone(this.data) as EditingToolsFile
+      const existingEffects = nextData.projects[params.projectId]?.clipEffects ?? {}
+      if (validated.length === 0 && Object.keys(existingEffects).length === 0) {
+        delete nextData.projects[params.projectId]
+      } else {
+        nextData.projects[params.projectId] = {
+          clipEffects: existingEffects,
+          ...(validated.length > 0 ? { textOverlays: validated } : {})
+        }
       }
-    }
-    await this.persist()
-    return structuredClone(validated) as TextOverlay[]
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+      return structuredClone(validated) as TextOverlay[]
+    })
   }
 
   async deleteProjectEffects(projectId: string): Promise<boolean> {
-    await this.ensureLoaded()
-    if (!(projectId in this.data.projects)) return false
-    delete this.data.projects[projectId]
-    await this.persist()
-    return true
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      if (!(projectId in this.data.projects)) return false
+      const nextData = structuredClone(this.data) as EditingToolsFile
+      delete nextData.projects[projectId]
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+      return true
+    })
   }
 
   async listPresets(): Promise<ToolPreset[]> {
@@ -171,20 +196,31 @@ export class EditingToolsStore {
   }
 
   async savePreset(preset: ToolPreset): Promise<ToolPreset> {
-    await this.ensureLoaded()
-    const validated = ToolPresetSchema.parse(preset)
-    const filtered = this.data.presets.filter((p) => p.id !== validated.id)
-    this.data.presets = [validated, ...filtered].slice(0, MAX_TOOL_PRESETS)
-    await this.persist()
-    return structuredClone(validated) as ToolPreset
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const validated = ToolPresetSchema.parse(preset)
+      const nextData = structuredClone(this.data) as EditingToolsFile
+      const filtered = nextData.presets.filter((p) => p.id !== validated.id)
+      nextData.presets = [validated, ...filtered].slice(0, MAX_TOOL_PRESETS)
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+      return structuredClone(validated) as ToolPreset
+    })
   }
 
   async deletePreset(presetId: string): Promise<boolean> {
-    await this.ensureLoaded()
-    const before = this.data.presets.length
-    this.data.presets = this.data.presets.filter((p) => p.id !== presetId)
-    if (this.data.presets.length === before) return false
-    await this.persist()
-    return true
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const before = this.data.presets.length
+      const nextPresets = this.data.presets.filter((p) => p.id !== presetId)
+      if (nextPresets.length === before) return false
+      const nextData: EditingToolsFile = {
+        ...structuredClone(this.data),
+        presets: nextPresets
+      }
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+      return true
+    })
   }
 }

@@ -11,6 +11,7 @@ import {
   type AiCreativePlanOutput,
   type CreativeDirectionProposal,
   type CreativeShotSelection,
+  type CreativeTextSuggestion,
   type CreativeToolRecommendation
 } from './creativeEditPlan'
 import {
@@ -84,6 +85,15 @@ const SafeText = (maxLen: number) =>
     .refine((v) => !containsForbiddenCommandPattern(v), {
       message: 'Text must not contain shell commands, FFmpeg flags, code execution, or filesystem paths.'
     })
+
+export const CandidateTextSuggestionSchema = z
+  .object({
+    selectionIndex: z.number().int().min(0).max(11),
+    kind: z.enum(['quote', 'caption', 'title', 'callout']),
+    text: SafeText(140),
+    rationale: SafeText(200)
+  })
+  .strict()
 
 export const CandidateEffectSchema = z
   .object({
@@ -419,13 +429,11 @@ export function buildPlanningCandidateCatalog(params: {
   if (minFiltered.length > 0) {
     rowsForSelection = minFiltered
   }
-  if (params.diversifyTemporally) {
-    // Auto Edit: also filter out uncut overruns above maxAllowedDurUs so the model is never trapped
-    // picking an unplayable segment that materializePlanFromCandidates() guarantees to reject.
-    const pacingEligible = rowsForSelection.filter((r) => r.moment.durationUs <= maxEligibleUs)
-    if (pacingEligible.length > 0) {
-      rowsForSelection = pacingEligible
-    }
+  // Both Auto Edit and Creative Stage 2: filter out uncut overruns above maxAllowedDurUs so the
+  // model is never trapped picking an unplayable segment that materializePlanFromCandidates() rejects.
+  const pacingEligible = rowsForSelection.filter((r) => r.moment.durationUs <= maxEligibleUs)
+  if (pacingEligible.length > 0) {
+    rowsForSelection = pacingEligible
   }
 
   // Never offer two candidates whose source ranges overlap: the model cannot pick an invalid pair.
@@ -445,7 +453,13 @@ export function buildPlanningCandidateCatalog(params: {
   for (const row of ranked) {
     const clashes = kept.some((k) => {
       if (k.moment.assetId !== row.moment.assetId) return false
-      if (oneSlicePerScene && row.isExercise && k.isExercise && k.moment.sceneId === row.moment.sceneId) {
+      if (
+        oneSlicePerScene &&
+        row.isExercise &&
+        k.isExercise &&
+        k.moment.sceneId !== null &&
+        k.moment.sceneId === row.moment.sceneId
+      ) {
         return true
       }
       return Math.min(k.moment.endUs, row.moment.endUs) > Math.max(k.moment.startUs, row.moment.startUs)
@@ -634,6 +648,7 @@ export function buildCandidateSelectionOutputSchema(catalog: PlanningCandidateCa
         )
         .min(1)
         .max(12),
+      textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
     })
     .strict()
@@ -712,6 +727,7 @@ export function buildAutoCandidateSelectionOutputSchema(catalog: PlanningCandida
         .min(1)
         .max(12),
       requestedUnsupportedCapabilities: z.array(SafeText(160)).max(8).default([]),
+      textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
     })
     .strict()
@@ -724,7 +740,31 @@ export type AutoCandidateSelectionOutput = z.infer<
 export function buildAutoCandidateSelectionJsonSchema(
   catalog: PlanningCandidateCatalog
 ): Record<string, unknown> {
-  return buildCandidateSelectionJsonSchema(catalog)
+  const base = buildCandidateSelectionJsonSchema(catalog)
+  const props = { ...(base.properties as Record<string, unknown>) }
+  const selSchema = { ...(props.selections as Record<string, unknown>) }
+  const selItem = { ...(selSchema.items as Record<string, unknown>) }
+  const selProps = { ...(selItem.properties as Record<string, unknown>) }
+  selProps.requestedCapabilities = { type: 'array', items: { type: 'string' } }
+  selItem.properties = selProps
+  selSchema.items = selItem
+  props.selections = selSchema
+  props.requestedUnsupportedCapabilities = { type: 'array', items: { type: 'string' } }
+  props.textSuggestions = {
+    type: 'array',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['selectionIndex', 'kind', 'text', 'rationale'],
+      properties: {
+        selectionIndex: { type: 'integer' },
+        kind: { type: 'string', enum: ['quote', 'caption', 'title', 'callout'] },
+        text: { type: 'string' },
+        rationale: { type: 'string' }
+      }
+    }
+  }
+  return { ...base, properties: props }
 }
 
 /**
@@ -998,6 +1038,36 @@ export function materializePlanFromCandidates(params: {
     .slice(0, 15)
     .map((fileName) => `No shot was used from "${fileName}".`)
 
+  // Materialize optional grounded textSuggestions anchored to exact compiled shot timeline offsets.
+  const materializedText: CreativeTextSuggestion[] = []
+  const rawText = selection.textSuggestions ?? []
+  if (rawText.length > 0 && shotSelections.length > 0) {
+    const shotTimelineStarts: number[] = []
+    let cursorUs = 0
+    for (const s of shotSelections) {
+      shotTimelineStarts.push(cursorUs)
+      cursorUs += Math.max(1, Math.round((s.sourceEndUs - s.sourceStartUs) / s.playbackRate))
+    }
+    for (let i = 0; i < rawText.length; i += 1) {
+      const ts = rawText[i]!
+      if (ts.selectionIndex < 0 || ts.selectionIndex >= shotSelections.length) continue
+      const targetShot = shotSelections[ts.selectionIndex]!
+      const startUs = shotTimelineStarts[ts.selectionIndex]!
+      const shotDurUs = Math.max(
+        500_000,
+        Math.round((targetShot.sourceEndUs - targetShot.sourceStartUs) / targetShot.playbackRate)
+      )
+      materializedText.push({
+        textId: `txt_${String(i + 1).padStart(4, '0')}`,
+        startUs,
+        endUs: startUs + Math.min(shotDurUs, 4_000_000),
+        kind: ts.kind,
+        text: ts.text,
+        rationale: ts.rationale
+      })
+    }
+  }
+
   const aiPlanOutput: AiCreativePlanOutput = {
     selectedFormatId: catalog.formatProfile.id,
     planTitle: selection.planTitle,
@@ -1010,7 +1080,7 @@ export function materializePlanFromCandidates(params: {
     rationale: selection.rationale,
     confidence: selection.confidence,
     shotSelections,
-    textSuggestions: [],
+    textSuggestions: materializedText,
     requestedUnsupportedCapabilities: [...(selection.requestedUnsupportedCapabilities ?? [])],
     warnings: codeWarnings
   }

@@ -146,13 +146,28 @@ export function generateAssSubtitleDocument(
     const fadeOutMs = Math.max(0, Math.min(3000, Math.round(ov.fadeOutUs / 1000)))
     const fadeTag = fadeInMs > 0 || fadeOutMs > 0 ? `\\fad(${fadeInMs},${fadeOutMs})` : ''
     const borderTag = ov.backgroundHex && ov.backgroundOpacity > 0.02 ? `\\bord6\\3c${backColor}\\4c${backColor}` : '\\bord2\\3c&H00000000'
-    const safeFont = ov.fontFamily.replace(/[^a-zA-Z0-9 _-]/g, '') || 'Arial'
+    const safeFont = resolveSubtitleFont(ov.text, ov.fontFamily)
     const tags = `{\\an${an}\\pos(${x},${y})\\fn${safeFont}\\fs${ov.fontSize}\\c${primary}${borderTag}${fadeTag}}`
     const literalText = sanitizeAssText(ov.text)
     lines.push(`Dialogue: 0,${start},${end},ReelXDefault,,0,0,0,,${tags}${literalText}`)
   }
 
   return lines.join('\n') + '\n'
+}
+
+const DEVANAGARI_RE = /[\u0900-\u097F]/
+
+/**
+ * Selects a safe font family that renders Devanagari (Hindi) and Latin/Hinglish reliably
+ * on Windows without missing glyphs.
+ */
+export function resolveSubtitleFont(text: string, preferredFont: string): string {
+  const safePreferred = preferredFont.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Arial'
+  if (DEVANAGARI_RE.test(text)) {
+    const devanagariCapable = /^(Nirmala UI|Noto Sans Devanagari|Mangal|Aparajita|Kokila|Utsaah)$/i
+    return devanagariCapable.test(safePreferred) ? safePreferred : 'Nirmala UI'
+  }
+  return safePreferred
 }
 
 /**
@@ -163,6 +178,10 @@ export function escapeAssFilterPath(filePath: string): string {
     .replace(/\\/g, '/')
     .replace(/:/g, '\\:')
     .replace(/'/g, "\\'")
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
 }
 
 /**

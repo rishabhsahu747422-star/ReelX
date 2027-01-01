@@ -498,7 +498,13 @@ def run_transcription(
         raise RuntimeError(f"Whisper model '{model_size}' failed validation: {model_err}")
 
     requested_language = str(settings.get("language", "auto"))
-    language_arg = None if requested_language == "auto" else requested_language
+    is_hinglish = requested_language == "hinglish"
+    language_arg = None if requested_language in ("auto", "hinglish") else requested_language
+    initial_prompt = (
+        "This audio mixes Hindi and English (Hinglish). Transcribe naturally using Hindi or Romanized English words as spoken."
+        if is_hinglish
+        else None
+    )
     audio_stream_index = max(0, int(settings.get("audioStreamIndex", 0)))
     requested_device = str(settings.get("device", "auto"))
     requested_compute = str(settings.get("computeType", "auto"))
@@ -581,6 +587,8 @@ def run_transcription(
         all_segments: list[dict[str, Any]] = []
         detected_language: str | None = language_arg
         language_prob: float | None = 1.0 if language_arg else None
+        lang_votes: dict[str, float] = {}
+        lang_prob_samples: dict[str, list[float]] = {}
         warning: str | None = None
 
         for chunk_idx, (chunk_start_sec, chunk_len_sec) in enumerate(chunks):
@@ -625,6 +633,7 @@ def run_transcription(
                     word_timestamps=word_timestamps,
                     vad_filter=vad_filter,
                     beam_size=5,
+                    **(dict(initial_prompt=initial_prompt) if initial_prompt else {}),
                 )
             except Exception as exc:
                 msg = str(exc)
@@ -658,6 +667,7 @@ def run_transcription(
                             word_timestamps=word_timestamps,
                             vad_filter=vad_filter,
                             beam_size=5,
+                            **(dict(initial_prompt=initial_prompt) if initial_prompt else {}),
                         )
                     else:
                         raise RuntimeError(
@@ -666,10 +676,19 @@ def run_transcription(
                 else:
                     raise
 
-            if chunk_idx == 0 and language_arg is None:
-                detected_language = getattr(info, "language", None)
-                prob = getattr(info, "language_probability", None)
-                language_prob = round(float(prob), 4) if isinstance(prob, (int, float)) else None
+            chunk_lang = language_arg or getattr(info, "language", None)
+            chunk_prob = getattr(info, "language_probability", None)
+            if language_arg is None and isinstance(chunk_lang, str) and chunk_lang:
+                weight = max(1.0, chunk_len_sec)
+                lang_votes[chunk_lang] = lang_votes.get(chunk_lang, 0.0) + weight
+                if isinstance(chunk_prob, (int, float)):
+                    lang_prob_samples.setdefault(chunk_lang, []).append(float(chunk_prob))
+                dominant = max(lang_votes.items(), key=lambda kv: kv[1])[0]
+                detected_language = "hinglish" if is_hinglish else dominant
+                probs = lang_prob_samples.get(dominant, [])
+                language_prob = round(sum(probs) / len(probs), 4) if probs else None
+            elif is_hinglish:
+                detected_language = "hinglish"
 
             writer.progress(
                 request_id,
@@ -706,7 +725,7 @@ def run_transcription(
                     "startUs": seg_start_us,
                     "endUs": seg_end_us,
                     "text": text,
-                    "language": detected_language,
+                    "language": "hinglish" if is_hinglish else (chunk_lang or detected_language),
                 }
 
                 if word_timestamps and getattr(seg, "words", None):

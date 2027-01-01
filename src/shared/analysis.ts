@@ -329,7 +329,7 @@ export const AudioStreamInfoSchema = z
 export type AudioStreamInfo = z.infer<typeof AudioStreamInfoSchema>
 
 export const TranscriptionLanguageSchema = z
-  .enum(['auto', 'en', 'hi'])
+  .enum(['auto', 'en', 'hi', 'hinglish'])
   .default('auto')
 export type TranscriptionLanguage = z.infer<typeof TranscriptionLanguageSchema>
 
