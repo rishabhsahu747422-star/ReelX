@@ -300,6 +300,17 @@ export const ModelStatusSchema = z
 
 export type ModelStatus = z.infer<typeof ModelStatusSchema>
 
+/**
+ * Select a locally valid model without downloading weights. Prefer the balanced
+ * default, then the next smaller or larger installed multilingual model.
+ */
+export function chooseInstalledWhisperModel(models: readonly ModelStatus[]): WhisperModelSize | null {
+  const preference: readonly WhisperModelSize[] = ['base', 'small', 'medium', 'tiny']
+  return preference.find((size) => models.some((model) =>
+    model.modelSize === size && model.installed && model.valid && Boolean(model.localPath)
+  )) ?? null
+}
+
 export const ModelDownloadProgressSchema = z
   .object({
     modelSize: WhisperModelSizeSchema,

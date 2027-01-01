@@ -1,3 +1,4 @@
+import { chooseInstalledWhisperModel } from '@shared/analysis'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
@@ -123,6 +124,8 @@ export function TranscriptPanel({
     if (res.ok) {
       setModelsDir(res.data.modelsDir)
       setModels(res.data.models)
+      setModelSize((current) => res.data.models.some((model) => model.modelSize === current && model.installed && model.valid)
+        ? current : chooseInstalledWhisperModel(res.data.models) ?? current)
     }
   }, [])
 

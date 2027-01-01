@@ -14,7 +14,7 @@ import {
   validateSceneBoundaryIntegrity,
   type EditorialMomentCandidate
 } from './editorialMoments'
-import type { AssetFootageUnderstanding } from './footageUnderstanding'
+import { findOverlappingUnifiedSegment, type AssetFootageUnderstanding } from './footageUnderstanding'
 import {
   CREATIVE_EDIT_PLAN_SCHEMA_VERSION,
   MIN_EFFECTIVE_CROSSFADE_US,
@@ -534,9 +534,7 @@ export function compileCreativeEditPlanToDraft(params: {
         : null
     // Strict sceneId lookup when sceneId is specified — NEVER borrow an adjacent scene's segment.
     const matchedSeg = assetUnd
-      ? shot.sceneId !== null
-        ? assetUnd.segments.find((s) => s.sceneId === shot.sceneId)
-        : assetUnd.segments.find((s) => s.endUs > shot.sourceStartUs && s.startUs < shot.sourceEndUs)
+      ? findOverlappingUnifiedSegment(assetUnd.segments, shot.sceneId, shot.sourceStartUs, shot.sourceEndUs)
       : undefined
 
     let effectiveStartUs = shot.sourceStartUs
@@ -556,7 +554,7 @@ export function compileCreativeEditPlanToDraft(params: {
     if (assetUnd && (params.activityCurvesByAssetId?.[shot.assetId] || params.silenceIntervalsByAssetId?.[shot.assetId])) {
       const moments = knownMomentsAll.filter((m) => m.assetId === shot.assetId)
       const sceneMoments = matchedSeg
-        ? moments.filter((m) => m.assetId === shot.assetId && m.sceneId === matchedSeg.sceneId)
+        ? moments.filter((m) => m.assetId === shot.assetId && m.sceneId === matchedSeg.sceneId && m.endUs > matchedSeg.startUs && m.startUs < matchedSeg.endUs)
         : []
       const excludedRegions = sceneMoments.flatMap((m) => m.excludedRegions)
       const adj = adjustIntervalToAvoidAnomalies({

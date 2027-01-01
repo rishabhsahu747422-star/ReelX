@@ -1,4 +1,5 @@
-import type { AnalysisJob, AnalysisType } from '@shared/analysis'
+import { chooseInstalledWhisperModel, type AnalysisJob, type AnalysisType } from '@shared/analysis'
+import { getAdaptiveVisionSampling, RunSceneUnderstandingRequestSchema } from '@shared/sceneUnderstanding'
 import type { ClipEffectsMap } from '@shared/editingTools'
 import type {
   CreativeDirectionProposal,
@@ -31,6 +32,7 @@ export type CreativeWorkflowStage =
   | 'idle'
   | 'scene_detection'
   | 'audio_analysis'
+  | 'visual_analysis'
   | 'transcription'
   | 'scene_understanding'
   | 'footage_understanding'
@@ -101,6 +103,7 @@ export interface CreativeWorkflowDeps {
     assetId: string
     filePath: string
     analysisType: AnalysisType
+    settings?: Record<string, unknown>
     signal?: AbortSignal
   }) => Promise<{ ok: true; fromCache: boolean } | { ok: false; cancelled?: boolean; error: string }>
   listVisionModels: () => Promise<{ ok: true; count: number } | { ok: false; error: string }>
@@ -235,12 +238,23 @@ function waitForAnalysisJobCompletion(
 
 export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
   return {
-    async runAnalysisJob({ projectId, assetId, filePath, analysisType, signal }) {
+    async runAnalysisJob({ projectId, assetId, filePath, analysisType, settings, signal }) {
+      let jobSettings = settings
+      if (signal?.aborted) return { ok: false, cancelled: true, error: 'Analysis cancelled.' }
+      if (analysisType === 'transcription' && !settings?.modelSize) {
+        const models = await bridge.analysis.listModels()
+        if (!models.ok) return { ok: false, error: models.error.message }
+        const modelSize = chooseInstalledWhisperModel(models.data.models)
+        if (!modelSize) return { ok: false, error: 'No valid local Whisper model is installed. Download a multilingual model in Analysis → Transcript, or turn off speech captions for this edit.' }
+        jobSettings = { ...settings, modelSize, language: 'auto', device: 'auto', computeType: 'auto' }
+      }
+      if (signal?.aborted) return { ok: false, cancelled: true, error: 'Analysis cancelled.' }
       const submitRes = await bridge.analysis.submitJob({
         projectId,
         assetId,
         filePath,
-        analysisType
+        analysisType,
+        ...(jobSettings ? { settings: jobSettings } : {})
       })
       if (!submitRes.ok) {
         return { ok: false, error: submitRes.error.message }
@@ -264,26 +278,20 @@ export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
     async listVisionModels() {
       const res = await bridge.ai.listVisionModels({ provider: 'ollama' })
       if (!res.ok) return { ok: false, error: res.error.message }
-      return { ok: true, count: res.data.models.length }
+      return { ok: true, count: res.data.models.filter((model) => model.supportsVision).length }
     },
     async runSceneUnderstanding(params) {
-      const asset = params.durationUs
-      const durSec = typeof asset === 'number' && asset > 0 ? asset / 1_000_000 : 0
-      const maxWindows =
-        durSec >= 1800
-          ? 36
-          : durSec >= 900
-            ? 28
-            : durSec >= 300
-              ? 20
-              : durSec >= 60
-                ? 14
-                : 8
-      const res = await bridge.ai.runSceneUnderstanding({
-        ...params,
-        maxWindows,
-        framesPerWindow: 2
+      const sampling = getAdaptiveVisionSampling(params.durationUs)
+      // durationUs and maxFrames are renderer-only scheduling values, NOT IPC fields.
+      const request = RunSceneUnderstandingRequestSchema.parse({
+        requestId: params.requestId,
+        projectId: params.projectId,
+        assetId: params.assetId,
+        filePath: params.filePath,
+        maxWindows: sampling.maxWindows,
+        framesPerWindow: sampling.framesPerWindow
       })
+      const res = await bridge.ai.runSceneUnderstanding(request)
       if (!res.ok) return { ok: false, error: res.error.message }
       return { ok: true }
     },
@@ -351,7 +359,7 @@ async function runSequentialFootagePreparation(
   const doTranscription = options.runTranscription ?? false
   const doSceneUnderstanding = options.runSceneUnderstanding ?? true
 
-  const perAssetSteps = 2 + (doTranscription ? 1 : 0) + (doSceneUnderstanding ? 1 : 0)
+  const perAssetSteps = 2 + (doTranscription ? 1 : 0) + (doSceneUnderstanding ? 2 : 0)
   const totalStages = selectedAssets.length * perAssetSteps + 1 + extraFinalStages
   let stageIndex = 0
 
@@ -463,44 +471,58 @@ async function runSequentialFootagePreparation(
       }
     }
 
-    // 4. Optional visual scene understanding (VLM — runs alone after worker releases GPU)
+    // 4. Extract real, bounded analysis frames before asking the VLM.
     if (doSceneUnderstanding) {
       stageIndex += 1
-      emit('scene_understanding', `Understanding visual scenes in ${fileName}…`, asset.id, fileName)
-      const cancel4 = checkCancelled('scene_understanding')
-      if (cancel4) return cancel4
+      emit('visual_analysis', `Preparing visual frames for ${fileName}…`, asset.id, fileName)
+      const cancelVisual = checkCancelled('visual_analysis')
+      if (cancelVisual) return cancelVisual
 
       const visionCheck = await deps.listVisionModels()
       if (!visionCheck.ok || visionCheck.count === 0) {
-        warnings.push(
-          `Scene understanding skipped for ${fileName}: no local Ollama vision model available.`
-        )
+        warnings.push(`Scene understanding skipped for ${fileName}: no local Ollama vision model available.`)
+        stageIndex += 1
       } else {
-        const reqId = `suwf_${Date.now().toString(36)}_${stageIndex}`
-        const onAbort = (): void => {
-          void deps.cancelSceneUnderstanding(reqId)
-        }
-        signal?.addEventListener('abort', onAbort, { once: true })
-        const suRes = await deps.runSceneUnderstanding({
-          requestId: reqId,
-          projectId: project.id,
-          assetId: asset.id,
-          filePath: asset.path,
-          durationUs: asset.durationUs
+        const visual = await deps.runAnalysisJob({
+          projectId: project.id, assetId: asset.id, filePath: asset.path,
+          analysisType: 'visual_analysis',
+          settings: {
+            strategy: 'scene_aware',
+            maxFrames: getAdaptiveVisionSampling(asset.durationUs).maxFrames,
+            analysisMaxWidth: 512,
+            extractFrames: true
+          },
+          signal
         })
-        signal?.removeEventListener('abort', onAbort)
-
-        if (signal?.aborted) {
+        if (!visual.ok) {
           return {
-            ok: false,
-            cancelled: true,
-            failedStage: 'scene_understanding',
-            message: 'Scene understanding cancelled by user.',
-            warnings
+            ok: false, cancelled: Boolean(visual.cancelled || signal?.aborted),
+            failedStage: 'visual_analysis', message: visual.error, warnings
           }
         }
+        stageIndex += 1
+        emit('scene_understanding', `Understanding visual scenes in ${fileName}…`, asset.id, fileName)
+        const cancelled = checkCancelled('scene_understanding')
+        if (cancelled) return cancelled
+        const reqId = `suwf_${Date.now().toString(36)}_${stageIndex}`
+        const onAbort = (): void => { void deps.cancelSceneUnderstanding(reqId) }
+        signal?.addEventListener('abort', onAbort, { once: true })
+        let suRes: Awaited<ReturnType<CreativeWorkflowDeps['runSceneUnderstanding']>>
+        try {
+          suRes = await deps.runSceneUnderstanding({
+            requestId: reqId, projectId: project.id, assetId: asset.id,
+            filePath: asset.path, durationUs: asset.durationUs
+          })
+        } finally {
+          signal?.removeEventListener('abort', onAbort)
+        }
+        if (signal?.aborted) {
+          return { ok: false, cancelled: true, failedStage: 'scene_understanding',
+            message: 'Scene understanding cancelled by user.', warnings }
+        }
         if (!suRes.ok) {
-          warnings.push(`Scene understanding warning for ${fileName}: ${suRes.error}`)
+          return { ok: false, cancelled: false, failedStage: 'scene_understanding',
+            message: `Visual understanding failed for ${fileName}: ${suRes.error}`, warnings }
         }
       }
     }

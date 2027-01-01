@@ -106,6 +106,8 @@ export class SceneUnderstandingService {
   private readonly analysisCache: AnalysisCache
   private readonly store: SceneUnderstandingStore
   private readonly activeRequestIds = new Map<string, string>()
+  private readonly runningUnderstandingIds = new Set<string>()
+  private readonly cancelledUnderstandingIds = new Set<string>()
 
   constructor(options: SceneUnderstandingServiceOptions) {
     this.aiProviderService = options.aiProviderService
@@ -216,12 +218,11 @@ export class SceneUnderstandingService {
   }
 
   cancelUnderstanding(requestId: string): boolean {
+    const running = this.runningUnderstandingIds.has(requestId)
+    if (running) this.cancelledUnderstandingIds.add(requestId)
     const activeProviderReqId = this.activeRequestIds.get(requestId)
-    this.activeRequestIds.delete(requestId)
-    if (activeProviderReqId) {
-      return this.aiProviderService.cancelRequest(activeProviderReqId)
-    }
-    return this.aiProviderService.cancelRequest(requestId)
+    if (activeProviderReqId) this.aiProviderService.cancelRequest(activeProviderReqId)
+    return running || this.aiProviderService.cancelRequest(requestId)
   }
 
   async getLatest(params: {
@@ -254,13 +255,30 @@ export class SceneUnderstandingService {
           : null
       }
     } catch {
-      return { result: stored, stale: false, staleReason: null }
+      return { result: stored, stale: true, staleReason: 'Could not verify the underlying media frames.' }
     }
   }
 
   async runUnderstanding(request: RunSceneUnderstandingRequest): Promise<SceneUnderstandingResult> {
-    const startedAt = Date.now()
     const runId = request.requestId ?? `su_${nanoid(10)}`
+    if (this.runningUnderstandingIds.has(runId)) throw new IpcAppError('INVALID_PAYLOAD', 'Visual analysis request is already running.')
+    this.runningUnderstandingIds.add(runId)
+    try {
+      return await this.runUnderstandingInternal(request, runId)
+    } finally {
+      this.activeRequestIds.delete(runId)
+      this.runningUnderstandingIds.delete(runId)
+      this.cancelledUnderstandingIds.delete(runId)
+    }
+  }
+
+  private async runUnderstandingInternal(request: RunSceneUnderstandingRequest, runId: string): Promise<SceneUnderstandingResult> {
+    const startedAt = Date.now()
+    const checkCancelled = (): void => {
+      if (this.cancelledUnderstandingIds.has(runId)) {
+        throw new AiProviderError({ code: 'CANCELLED', provider: 'ollama', message: 'Visual understanding cancelled.', recoverable: false })
+      }
+    }
 
     // 1. Require completed M19.1 dataset (never re-decode 4K footage or fake frames).
     const dataset = await this.analysisJobQueue.buildMediaIntelligenceDataset({
@@ -311,8 +329,31 @@ export class SceneUnderstandingService {
       )
     }
 
+    checkCancelled()
+    // Generation retries should not repeatedly reload the VLM on unchanged footage.
+    // Reuse only a result for the exact current model, analyzer version, frames and window boundaries.
+    const cached = await this.store.getLatest(request.projectId, request.assetId)
+    checkCancelled()
+    if (cached && cached.visualCacheKey === visualCacheKey && cached.frameDirKey === frameDirKey &&
+        cached.promptVersion === SCENE_UNDERSTANDING_PROMPT_VERSION &&
+        cached.provider === selected.provider && cached.model === selected.model &&
+        cached.observations.length === windows.length &&
+        cached.observations.every((obs, i) => {
+          const win = windows[i]!
+          return obs.sceneId === win.sceneId && obs.startUs === win.startUs && obs.endUs === win.endUs &&
+            obs.sourceFrameRefs.length === win.frames.length &&
+            obs.sourceFrameRefs.every((ref, j) => ref.frameId === win.frames[j]?.frameId && ref.timestampUs === win.frames[j]?.timestampUs)
+        })) {
+      logger.info('scene-understanding', 'Reusing matching visual understanding', { assetId: request.assetId, windows: windows.length })
+      return cached
+    }
+
     const warnings: string[] = []
     if (selected.warning) warnings.push(selected.warning)
+    if ((dataset.metadata?.durationUs ?? 0) > 60_000_000) {
+      const observedUs = windows.reduce((sum, window) => sum + window.endUs - window.startUs, 0)
+      warnings.push(`Sampled ${windows.length} visual windows spanning ${(observedUs / 1_000_000).toFixed(1)} seconds of ${((dataset.metadata?.durationUs ?? 0) / 1_000_000).toFixed(1)} seconds. Unsampled footage is not semantically verified.`)
+    }
     if (dataset.visualAnalysisRef.dedupedCount > 0) {
       warnings.push(
         `Skipped ${dataset.visualAnalysisRef.dedupedCount} redundant duplicate frame(s) detected by M19.1.`
@@ -326,6 +367,7 @@ export class SceneUnderstandingService {
 
     try {
       for (let i = 0; i < windows.length; i += 1) {
+        checkCancelled()
         const win = windows[i]!
         const isLast = i === windows.length - 1
         const facts = evaluateObservedFacts(win.frames)
@@ -353,9 +395,10 @@ export class SceneUnderstandingService {
           endUs: win.endUs,
           frameTimestampsUs: frameRefs.map((r) => r.timestampUs),
           observedFactsSummary: factsSummary,
-          previousSummary
+          previousSummary: i > 0 && win.startUs - windows[i - 1]!.endUs <= 15_000_000 ? previousSummary : null
         })
 
+        checkCancelled()
         const providerReqId = `${runId}_w${i}`
         this.activeRequestIds.set(runId, providerReqId)
 
@@ -380,6 +423,7 @@ export class SceneUnderstandingService {
           allowFallback: false
         })
 
+        checkCancelled()
         const parsed = parseStructuredAiResponse(aiRes.text, AiWindowUnderstandingOutputSchema)
         if (!parsed.ok) {
           throw new AiProviderError({
@@ -492,6 +536,7 @@ export class SceneUnderstandingService {
       observations
     })
 
+    checkCancelled()
     const saved = await this.store.save(result)
     logger.info('scene-understanding', 'Completed M19.2 visual scene understanding', {
       understandingId: saved.understandingId,

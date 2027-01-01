@@ -524,6 +524,20 @@ export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): E
   const maxPerScene = Math.max(1, Math.min(MAX_EDITORIAL_MOMENTS_PER_SCENE, inputs.maxMomentsPerScene ?? 2))
   const candidates: EditorialMomentCandidate[] = []
 
+  const numSegmentsByScene = new Map<string, number>()
+  for (const segment of inputs.understanding.segments) {
+    if (segment.sceneId) numSegmentsByScene.set(segment.sceneId, (numSegmentsByScene.get(segment.sceneId) ?? 0) + 1)
+  }
+  const withSourceProvenance = (segment: UnifiedSceneSegment, moments: EditorialMomentCandidate[]): EditorialMomentCandidate[] => {
+    const scene = inputs.understanding.sceneBoundaries.find((s) => s.sceneId === segment.sceneId)
+    const splitScene = Boolean(segment.sceneId && (numSegmentsByScene.get(segment.sceneId) ?? 0) > 1)
+    return moments.map((moment) => ({
+      ...moment,
+      momentId: splitScene ? `${moment.momentId}_${segment.segmentId}` : moment.momentId,
+      originalSceneStartUs: scene?.startUs ?? moment.originalSceneStartUs,
+      originalSceneEndUs: scene?.endUs ?? moment.originalSceneEndUs
+    }))
+  }
   for (const segment of inputs.understanding.segments) {
     if (!inputs.understanding.sourceAvailable) continue
     const clean = computeCleanSceneBounds({
@@ -545,7 +559,7 @@ export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): E
         maxMoments: maxPerScene
       })
       if (spMoments.length > 0) {
-        candidates.push(...spMoments)
+        candidates.push(...withSourceProvenance(segment, spMoments))
         continue
       }
     }
@@ -560,7 +574,7 @@ export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): E
       formatProfile: inputs.formatProfile,
       maxMoments: maxPerScene
     })
-    candidates.push(...actionMoments)
+    candidates.push(...withSourceProvenance(segment, actionMoments))
   }
 
   return candidates

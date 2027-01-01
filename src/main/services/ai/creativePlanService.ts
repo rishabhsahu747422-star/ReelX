@@ -836,6 +836,7 @@ export class CreativePlanService {
 
           const materialized = materializePlanFromCandidates({
             selection: parsed.data,
+            repairStoryRoles: true,
             catalog,
             project: params.project,
             understanding: ctx.understanding,
@@ -1129,6 +1130,7 @@ export class CreativePlanService {
 
           const materialized = materializePlanFromCandidates({
             selection: parsed.data,
+            repairStoryRoles: true,
             catalog,
             project: params.project,
             understanding: ctx.understanding,

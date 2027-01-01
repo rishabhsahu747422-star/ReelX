@@ -9,6 +9,8 @@ import {
   computeShotTimings,
   estimateCreativePlanDurationUs,
   validateCreativeEditPlanSemantics,
+  validateStoryRoleOrdering,
+  type CanonicalStoryRole,
   type AiCreativePlanOutput,
   type CreativeDirectionProposal,
   type CreativeShotSelection,
@@ -20,7 +22,7 @@ import {
   validateSceneBoundaryIntegrity,
   type EditorialMomentCandidate
 } from './editorialMoments'
-import type { ProjectFootageUnderstanding } from './footageUnderstanding'
+import { findOverlappingUnifiedSegment, type ProjectFootageUnderstanding } from './footageUnderstanding'
 import type { Project } from './project'
 import { MAX_EDIT_CANDIDATES, MAX_EDIT_SELECTIONS } from './editorialBudget'
 
@@ -363,9 +365,7 @@ export function buildPlanningCandidateCatalog(params: {
       })
       if (!check.valid) continue
       // Only expose pacing-eligible candidates inside Stage 2 catalog (skip extreme uncut overruns if trimmed moments exist).
-      const seg = m.sceneId !== null
-        ? assetUnd.segments.find((s) => s.sceneId === m.sceneId)
-        : assetUnd.segments.find((s) => s.endUs > m.startUs && s.startUs < m.endUs)
+      const seg = findOverlappingUnifiedSegment(assetUnd.segments, m.sceneId, m.startUs, m.endUs)
       const description = (seg?.description ?? 'Observed clip segment').replace(/\s+/g, ' ').trim().slice(0, 120)
       const contextCategories = seg?.contextCategories ?? []
       const shotType = seg?.shotType ?? 'unknown'
@@ -878,6 +878,43 @@ export interface MaterializePlanError {
 }
 
 /**
+ * Small models sometimes put 'ending' halfway through an otherwise usable edit,
+ * or repeat 'hook'. Normalize only the story-role metadata, using the minimum
+ * number of label changes among forward sequences. Never change candidate IDs,
+ * source ranges, order, playback rates, effects or suggested text.
+ */
+export function normalizeCandidateStoryRoles(
+  roles: readonly CanonicalStoryRole[],
+  formatId: string
+): CanonicalStoryRole[] {
+  const asShots = (values: readonly CanonicalStoryRole[]) =>
+    values.map((role, i) => ({ shotId: `selection_${i + 1}`, role }))
+  if (validateStoryRoleOrdering(asShots(roles), formatId).errors.length === 0) return [...roles]
+  const n = roles.length
+  type State = { cost: number; roles: CanonicalStoryRole[] }
+  let states = new Map<number, State>([[-1, { cost: 0, roles: [] }]])
+  for (let i = 0; i < n; i += 1) {
+    const next = new Map<number, State>()
+    for (const [previous, state] of states) {
+      for (let index = Math.max(0, previous); index < CANONICAL_STORY_ROLES.length; index += 1) {
+        const role = CANONICAL_STORY_ROLES[index]!
+        if (i > 0 && role === 'hook') continue
+        if (i < n - 1 && role === 'ending') continue
+        if (n > 1 && i === 0 && role !== 'hook') continue
+        if (n > 1 && i === n - 1 && role !== 'ending') continue
+        const changed = roles[i] !== role
+        // Label changes dominate. Distance breaks ties without pushing main shots into early setup.
+        const cost = state.cost + (changed ? 10 + Math.abs(index - CANONICAL_STORY_ROLES.indexOf(roles[i]!)) : 0)
+        if (!next.has(index) || cost < next.get(index)!.cost) next.set(index, { cost, roles: [...state.roles, role] })
+      }
+    }
+    states = next
+  }
+  const best = [...states.values()].sort((a, b) => a.cost - b.cost)[0]?.roles
+  return best && validateStoryRoleOrdering(asShots(best), formatId).errors.length === 0 ? best : [...roles]
+}
+
+/**
  * Deterministically materializes an authoritative `AiCreativePlanOutput` from candidate selections.
  * Rejects unknown/duplicate candidate IDs, pacing violations, invalid effects, role order errors,
  * and cross-scene/asset violations — NEVER fabricates or silently overrides candidate timestamps.
@@ -894,10 +931,21 @@ export function materializePlanFromCandidates(params: {
   catalog: PlanningCandidateCatalog
   project: Pick<Project, 'assets'>
   understanding: ProjectFootageUnderstanding
+  repairStoryRoles?: boolean
   activityCurvesByAssetId?: Readonly<Record<string, VisualActivityCurve | null | undefined>>
   silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
 }): MaterializePlanResult | MaterializePlanError {
-  const { selection, catalog, project, understanding } = params
+  const { catalog, project, understanding } = params
+  const rawSelection = params.selection
+  const correctedRoles = params.repairStoryRoles
+    ? normalizeCandidateStoryRoles(rawSelection.selections.map((sel) => sel.role), catalog.formatProfile.id)
+    : rawSelection.selections.map((sel) => sel.role)
+  const roleCorrections = correctedRoles.flatMap((role, i) =>
+    role === rawSelection.selections[i]!.role ? [] : [`#${i + 1}: ${rawSelection.selections[i]!.role} → ${role}`])
+  const selection = {
+    ...rawSelection,
+    selections: rawSelection.selections.map((sel, i) => ({ ...sel, role: correctedRoles[i]! }))
+  }
   const errors: string[] = []
   const seenCandidateIds = new Set<string>()
   const shotSelections: CreativeShotSelection[] = []
@@ -944,7 +992,7 @@ export function materializePlanFromCandidates(params: {
 
     // Rule 3: Never allow a motion-blurred or walk-away-risk candidate as hook or ending
     // when at least one clean candidate exists in the catalog.
-    if (hasCleanCandidate && cand.walkAwayOrBlurRisk && (sel.role === 'hook' || sel.role === 'ending')) {
+    if (hasCleanCandidate && cand.walkAwayOrBlurRisk && (sel.role === 'hook' || sel.role === 'ending' || (params.repairStoryRoles && (i === 0 || i === selection.selections.length - 1)))) {
       errors.push(
         `Candidate "${cand.candidateId}" has blur/walk-away risk (${cand.qualityRiskNote ?? 'high motion or sharpness drop'}) and cannot be used as "${sel.role}". Pick a clean candidate from [${cleanCandidateIds.slice(0, 8).join(', ')}].`
       )
@@ -1046,6 +1094,10 @@ export function materializePlanFromCandidates(params: {
   const codeWarnings = Array.from(unusedFiles.values())
     .slice(0, 15)
     .map((fileName) => `No shot was used from "${fileName}".`)
+
+  if (roleCorrections.length > 0) {
+    codeWarnings.push(`Normalized story labels (${roleCorrections.slice(0, 8).join(', ')}${roleCorrections.length > 8 ? ` and ${roleCorrections.length - 8} more` : ''}). Original AI-selected shots, order, timing and effects were preserved.`)
+  }
 
   // Materialize optional grounded textSuggestions anchored to exact compiled shot timeline offsets.
   const materializedText: CreativeTextSuggestion[] = []

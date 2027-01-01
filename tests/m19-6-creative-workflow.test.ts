@@ -1,3 +1,6 @@
+import { RunSceneUnderstandingRequestSchema } from '@shared/sceneUnderstanding'
+import { SubmitAnalysisJobRequestSchema } from '@shared/schemas'
+import { WHISPER_MODEL_CATALOG, chooseInstalledWhisperModel, type ModelStatus } from '@shared/analysis'
 import { spawnSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -285,6 +288,40 @@ beforeEach(() => {
 })
 
 describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
+  it('sends only schema-authorized vision IPC fields for 48-minute footage, and chooses installed medium Whisper', async () => {
+    const model = (size: ModelStatus['modelSize'], installed: boolean): ModelStatus => ({
+      ...WHISPER_MODEL_CATALOG[size], installed, valid: installed,
+      localPath: installed ? 'models/medium' : null, diskSizeBytes: installed ? 100 : null,
+      validationError: null
+    })
+    const models = [model('base', false), model('medium', true)]
+    expect(chooseInstalledWhisperModel(models)).toBe('medium')
+    const submitJob = vi.fn(async (raw: unknown) => {
+      const parsed = SubmitAnalysisJobRequestSchema.parse(raw)
+      expect(parsed.settings).toMatchObject({ modelSize: 'medium', language: 'auto', device: 'auto' })
+      return { ok: true, data: { job: { jobId: 'tx', status: 'completed', fromCache: true } } }
+    })
+    const runSceneUnderstanding = vi.fn(async (raw: unknown) => {
+      const req = RunSceneUnderstandingRequestSchema.parse(raw)
+      expect(req.maxWindows).toBe(36)
+      expect(req.framesPerWindow).toBe(2)
+      expect(raw).not.toHaveProperty('durationUs')
+      return { ok: true, data: {} }
+    })
+    vi.stubGlobal('window', { reelx: {
+      analysis: { listModels: async () => ({ ok: true, data: { models } }), submitJob },
+      ai: { runSceneUnderstanding }
+    } })
+    try {
+      const deps = createDefaultCreativeWorkflowDeps()
+      const fields = { projectId: 'gym_project', assetId: 'gym_asset', filePath: 'gym.mp4' }
+      expect(await deps.runAnalysisJob({ ...fields, analysisType: 'transcription' })).toEqual({ ok: true, fromCache: true })
+      expect(await deps.runSceneUnderstanding({ ...fields, requestId: 'gym_request', durationUs: 48 * 60 * 1_000_000 })).toEqual({ ok: true })
+      expect(runSceneUnderstanding).toHaveBeenCalledOnce()
+      expect(submitJob).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('reconciles a worker job completed before the progress subscription', async () => {
     const unsubscribe = vi.fn()
     vi.stubGlobal('window', { reelx: { analysis: {
@@ -376,6 +413,7 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
 
     expect(res.ok).toBe(true)
     expect(maxConcurrent).toBe(1) // ZERO overlapping heavy stages!
+    expect(order.indexOf('end:visual_analysis:vid_1')).toBeLessThan(order.indexOf('start:vlm:vid_1'))
     expect(order.indexOf('end:vlm:vid_1')).toBeLessThan(order.indexOf('start:scene_detection:vid_2'))
     expect(order.indexOf('end:fu')).toBeLessThan(order.indexOf('start:auto_plan'))
     expect(order.indexOf('end:auto_plan')).toBeLessThan(order.indexOf('start:compile'))

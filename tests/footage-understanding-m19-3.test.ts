@@ -232,6 +232,8 @@ describe('M19.3 Unified Gym Footage Understanding', () => {
     const clusters = mergeOverlappingObservations([obsA, obsBConflict, obsPosing])
     expect(clusters.length).toBe(2)
     expect(clusters[0]?.observations.length).toBe(2)
+    expect(mergeOverlappingObservations([obsA, { ...obsA, observationId: 'obs_late',
+      startUs: 90_000_000, endUs: 100_000_000 }])).toHaveLength(2)
 
     const fakeDs: MediaIntelligenceDataset = {
       schemaVersion: 1,

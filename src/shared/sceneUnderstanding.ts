@@ -14,7 +14,7 @@ import type { SceneBoundaryRef, VisualFrameSample } from './analysis'
  */
 
 export const SCENE_UNDERSTANDING_SCHEMA_VERSION = 1 as const
-export const SCENE_UNDERSTANDING_PROMPT_VERSION = '1.0.0' as const
+export const SCENE_UNDERSTANDING_PROMPT_VERSION = '1.1.0' as const
 export const UNCERTAINTY_CONFIDENCE_THRESHOLD = 0.6 as const
 export const MAX_FRAMES_PER_WINDOW = 3 as const
 export const MAX_UNDERSTANDING_WINDOWS = 40 as const
@@ -256,6 +256,14 @@ export const RunSceneUnderstandingRequestSchema = z
   .strict()
 export type RunSceneUnderstandingRequest = z.infer<typeof RunSceneUnderstandingRequestSchema>
 
+/** One bounded sampling plan for both the frame extraction and VLM requests. */
+export function getAdaptiveVisionSampling(durationUs?: number): { maxWindows: number; framesPerWindow: number; maxFrames: number } {
+  const seconds = Math.max(0, (durationUs ?? 0) / 1_000_000)
+  const maxWindows = seconds >= 1800 ? 36 : seconds >= 900 ? 28 : seconds >= 300 ? 20 : seconds >= 60 ? 14 : 8
+  return { maxWindows, framesPerWindow: 2, maxFrames: Math.min(120, Math.max(24, maxWindows * 3)) }
+}
+
+
 export const GetSceneUnderstandingRequestSchema = z
   .object({
     projectId: z.string().min(1).max(128),
@@ -342,6 +350,29 @@ export function buildUnderstandingWindows(params: {
   const sceneMap = new Map(params.sceneBoundaries.map((s) => [s.sceneId, s]))
 
   const groups: UnderstandingWindow[] = []
+  // A scene detector can return one scene for an entire long vlog. Treat widely
+  // separated samples as distinct local observations instead of labeling the
+  // whole source based on two distant images. Keep actual source scene IDs.
+  function appendLocalWindows(list: VisualFrameSample[], scene: SceneBoundaryRef | null): void {
+    const chunks: VisualFrameSample[][] = []
+    for (const frame of list) {
+      const previous = chunks[chunks.length - 1]
+      if (previous && previous.length < perWindow && frame.timestampUs - previous[0]!.timestampUs <= 8_000_000) previous.push(frame)
+      else chunks.push([frame])
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]!
+      const first = chunk[0]!.timestampUs
+      const last = chunk[chunk.length - 1]!.timestampUs
+      const prev = chunks[i - 1]
+      const next = chunks[i + 1]
+      const startUs = Math.max(scene?.startUs ?? 0, first - 5_000_000, prev ? Math.ceil((prev[prev.length - 1]!.timestampUs + first) / 2) : 0)
+      const assetEndUs = scene?.endUs ?? (params.sourceDurationUs > 0 ? params.sourceDurationUs : last + 5_000_000)
+      const endUs = Math.min(assetEndUs, last + 5_000_000, next ? Math.ceil((last + next[0]!.timestampUs) / 2) : assetEndUs)
+      if (endUs > startUs) groups.push({ sceneId: scene?.sceneId ?? null, startUs, endUs, frames: chunk })
+    }
+  }
+
   const hasSceneIds = usable.some((f) => f.sceneId !== null)
 
   if (hasSceneIds) {
@@ -354,42 +385,16 @@ export function buildUnderstandingWindows(params: {
     }
     for (const [key, list] of byScene.entries()) {
       const sc = sceneMap.get(key)
-      const picked =
-        list.length <= perWindow
-          ? list
-          : Array.from({ length: perWindow }, (_, i) =>
-              list[Math.round((i * (list.length - 1)) / Math.max(1, perWindow - 1))]!
-            )
-      const startUs = sc?.startUs ?? picked[0]!.timestampUs
-      const fallbackEnd =
-        params.sourceDurationUs > startUs
-          ? Math.min(params.sourceDurationUs, picked[picked.length - 1]!.timestampUs + 1_000_000)
-          : picked[picked.length - 1]!.timestampUs + 1_000_000
-      const endUs = Math.max(startUs + 1_000, sc?.endUs ?? fallbackEnd)
-      groups.push({
-        sceneId: sc ? sc.sceneId : null,
-        startUs,
-        endUs,
-        frames: picked
-      })
+      if (sc && sc.endUs - sc.startUs <= 20_000_000) {
+        const picked = list.length <= perWindow ? list : Array.from({ length: perWindow }, (_, i) =>
+          list[Math.round((i * (list.length - 1)) / Math.max(1, perWindow - 1))]!)
+        groups.push({ sceneId: sc.sceneId, startUs: sc.startUs, endUs: sc.endUs, frames: picked })
+      } else {
+        appendLocalWindows(list, sc ?? null)
+      }
     }
   } else {
-    for (let i = 0; i < usable.length; i += perWindow) {
-      const chunk = usable.slice(i, i + perWindow)
-      const nextChunkFirst = usable[i + perWindow]
-      const startUs = chunk[0]!.timestampUs
-      const rawEnd = nextChunkFirst
-        ? nextChunkFirst.timestampUs
-        : params.sourceDurationUs > startUs
-          ? params.sourceDurationUs
-          : chunk[chunk.length - 1]!.timestampUs + 1_000_000
-      groups.push({
-        sceneId: null,
-        startUs,
-        endUs: Math.max(startUs + 1_000, rawEnd),
-        frames: chunk
-      })
-    }
+    appendLocalWindows(usable, null)
   }
 
   groups.sort((a, b) => a.startUs - b.startUs || a.endUs - b.endUs)

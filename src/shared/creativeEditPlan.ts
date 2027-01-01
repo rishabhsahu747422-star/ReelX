@@ -1,3 +1,4 @@
+import { findOverlappingUnifiedSegment } from './footageUnderstanding'
 import { z } from 'zod'
 import { AiProviderIdSchema } from './ai'
 import { AudioStrategySchema, DEFAULT_CONTENT_FORMAT_REGISTRY, type ContentFormatRegistry } from './contentFormats'
@@ -786,14 +787,9 @@ export function validateCreativeEditPlanSemantics(
 
       const assetMoments = momentsByAsset.get(shot.assetId) ?? []
       // Strict sceneId match when sceneId is present — NEVER fall back to overlapping adjacent scene.
-      const matchedSeg =
-        shot.sceneId !== null
-          ? (assetUnd.segments.find((s) => s.sceneId === shot.sceneId) ?? null)
-          : (assetUnd.segments.find(
-              (s) => s.endUs > shot.sourceStartUs && s.startUs < shot.sourceEndUs
-            ) ?? null)
+      const matchedSeg = findOverlappingUnifiedSegment(assetUnd.segments, shot.sceneId, shot.sourceStartUs, shot.sourceEndUs) ?? null
       const sceneMoments = matchedSeg
-        ? assetMoments.filter((m) => m.assetId === shot.assetId && m.sceneId === matchedSeg.sceneId)
+        ? assetMoments.filter((m) => m.assetId === shot.assetId && m.sceneId === matchedSeg.sceneId && m.endUs > matchedSeg.startUs && m.startUs < matchedSeg.endUs)
         : []
       const excludedRegions = sceneMoments.flatMap((m) => m.excludedRegions)
       const hasTrimmedAlternative = sceneMoments.some(
