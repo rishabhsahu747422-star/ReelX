@@ -175,6 +175,23 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
     })
     expect(catalog.candidates.length).toBeGreaterThanOrEqual(2)
 
+    const expanded = buildPlanningCandidateCatalog({
+      project, understanding, formatProfile,
+      activityCurvesByAssetId: { gym_shoulder_press: curve, gym_lateral_raises: curve },
+      maxMomentsPerScene: 8, maxCandidates: 36, allowRepeatedSceneSlices: true
+    })
+    expect(expanded.candidates.length).toBeGreaterThan(catalog.candidates.length)
+    for (const old of catalog.allEditorialMoments) {
+      expect(expanded.allEditorialMoments).toContainEqual(old)
+    }
+    for (const candidate of expanded.candidates) {
+      for (const other of expanded.candidates) {
+        if (candidate.candidateId === other.candidateId || candidate.assetId !== other.assetId) continue
+        expect(Math.min(candidate.sourceEndUs, other.sourceEndUs) - Math.max(candidate.sourceStartUs, other.sourceStartUs)).toBeLessThanOrEqual(0)
+      }
+    }
+
+
     const schema = buildCandidateSelectionOutputSchema(catalog)
     const jsonSchema = buildCandidateSelectionJsonSchema(catalog)
     const enumIds = ((jsonSchema.properties as Record<string, any>).selections.items.properties.candidateId.enum) as string[]

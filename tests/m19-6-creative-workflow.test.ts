@@ -312,8 +312,10 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
       cancelSceneUnderstanding: async () => undefined,
       buildFootageUnderstanding: () =>
         track('fu', async () => ({ ok: true as const, data: understanding })),
-      generateAutoPlan: () =>
-        track('auto_plan', async () => ({ ok: true as const, data: plan })),
+      generateAutoPlan: ({ assetIds }) => {
+        expect(assetIds).toEqual(['vid_1', 'vid_2'])
+        return track('auto_plan', async () => ({ ok: true as const, data: plan }))
+      },
       proposeDirections: async () => ({
         ok: true,
         data: {
@@ -487,7 +489,8 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
           projectFingerprint: FP
         }
       }),
-      generateExecutionPlan: async ({ selectedDirection, customInstructions }) => {
+      generateExecutionPlan: async ({ selectedDirection, customInstructions, assetIds }) => {
+        expect(assetIds).toEqual(understanding.assets.map((asset) => asset.assetId))
         capturedDirectionId = selectedDirection.directionId
         capturedInstructions = customInstructions ?? ''
         return {

@@ -1,3 +1,4 @@
+import { AUDIO_ANALYSIS_VERSION } from '@shared/analysis'
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -233,7 +234,7 @@ describe('M19.4 Content Format Registry, Audio Rhythm & Creative Planning', () =
     const clickJob = await waitForJob(queue, clickSub.job.jobId)
     expect(clickJob.status).toBe('completed')
     const clickRes = clickJob.result as AudioAnalysisResult
-    expect(clickRes.analyzerVersion).toBe('1.1.0')
+    expect(clickRes.analyzerVersion).toBe(AUDIO_ANALYSIS_VERSION)
     expect(clickRes.rhythm).toBeDefined()
     expect(clickRes.rhythm!.estimatedBpm).not.toBeNull()
     expect(Math.abs(clickRes.rhythm!.estimatedBpm! - 120)).toBeLessThanOrEqual(2)

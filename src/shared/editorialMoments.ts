@@ -22,6 +22,8 @@ import type {
  * - Records explicit evidence signals & excluded regions so every trim decision is inspectable.
  */
 
+export const MAX_EDITORIAL_MOMENTS_PER_SCENE = 8
+
 export const EDITORIAL_MOMENT_KINDS = [
   'speech_utterance',
   'steady_action',
@@ -466,14 +468,24 @@ function selectActiveSubWindows(params: {
   // Pick top non-overlapping moments (up to maxMoments)
   scored.sort((a, b) => b.score - a.score || a.startUs - b.startUs)
   const picked: typeof scored = []
+  // Preserve the first two legacy moment IDs and their exact source ranges.
+  // Any extra candidates are strictly disjoint from the existing ones and
+  // appended in deterministic ranking order so expanding the catalog cannot
+  // renumber persisted moments or make provenance checks ambiguous.
   for (const cand of scored) {
-    if (picked.length >= maxMoments) break
+    if (picked.length >= Math.min(2, maxMoments)) break
     const overlaps = picked.some(
       (p) => Math.min(p.endUs, cand.endUs) - Math.max(p.startUs, cand.startUs) > desiredWindowUs * 0.25
     )
     if (!overlaps) picked.push(cand)
   }
   picked.sort((a, b) => a.startUs - b.startUs)
+  for (const cand of scored) {
+    if (picked.length >= maxMoments) break
+    if (!picked.some((p) => Math.min(p.endUs, cand.endUs) > Math.max(p.startUs, cand.startUs))) {
+      picked.push(cand)
+    }
+  }
 
   const trimNote = excludedRegions.length
     ? `; excluded ${excludedRegions.map((r) => `${fmtSec(r.startUs)}–${fmtSec(r.endUs)} (${r.reason.replace(/_/g, ' ')})`).join(', ')}`
@@ -509,7 +521,7 @@ function selectActiveSubWindows(params: {
 }
 
 export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): EditorialMomentCandidate[] {
-  const maxPerScene = Math.max(1, Math.min(3, inputs.maxMomentsPerScene ?? 2))
+  const maxPerScene = Math.max(1, Math.min(MAX_EDITORIAL_MOMENTS_PER_SCENE, inputs.maxMomentsPerScene ?? 2))
   const candidates: EditorialMomentCandidate[] = []
 
   for (const segment of inputs.understanding.segments) {

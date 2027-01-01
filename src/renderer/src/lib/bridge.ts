@@ -310,6 +310,7 @@ export const bridge = {
     generateAutoCreativePlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       targetDurationUs?: number | null
       provider?: AiProviderId
@@ -319,6 +320,7 @@ export const bridge = {
     proposeCreativeDirections: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       provider?: AiProviderId
       model?: string
@@ -335,6 +337,7 @@ export const bridge = {
     generateCreativeExecutionPlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       selectedDirection: CreativeDirectionProposal
       customInstructions?: string
       targetDurationUs?: number | null

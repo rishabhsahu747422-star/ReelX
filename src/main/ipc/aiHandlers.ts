@@ -383,6 +383,7 @@ export function registerAiHandlers(options: {
       .object({
         requestId: z.string().min(1).max(128).optional(),
         project: ProjectSchema,
+        assetIds: z.array(z.string().min(1).max(128)).min(1).max(500).optional(),
         customInstructions: z.string().max(4000).optional(),
         targetDurationUs: z.number().int().min(5_000_000).max(600_000_000).nullable().optional(),
         provider: AiProviderIdSchema.optional(),
@@ -405,6 +406,7 @@ export function registerAiHandlers(options: {
       .object({
         requestId: z.string().min(1).max(128).optional(),
         project: ProjectSchema,
+        assetIds: z.array(z.string().min(1).max(128)).min(1).max(500).optional(),
         customInstructions: z.string().max(4000).optional(),
         provider: AiProviderIdSchema.optional(),
         model: z.string().trim().max(256).optional()
@@ -436,6 +438,7 @@ export function registerAiHandlers(options: {
       .object({
         requestId: z.string().min(1).max(128).optional(),
         project: ProjectSchema,
+        assetIds: z.array(z.string().min(1).max(128)).min(1).max(500).optional(),
         selectedDirection: CreativeDirectionProposalSchema,
         customInstructions: z.string().max(4000).optional(),
         targetDurationUs: z.number().int().min(5_000_000).max(600_000_000).nullable().optional(),

@@ -8,6 +8,7 @@ import type { SilenceInterval, VisualActivityCurve } from './analysis'
 import {
   adjustIntervalToAvoidAnomalies,
   buildEditorialMomentsForAsset,
+  MAX_EDITORIAL_MOMENTS_PER_SCENE,
   validateMomentProvenance,
   validateSceneBoundaryIntegrity,
   type EditorialMomentCandidate
@@ -384,7 +385,7 @@ export function compileCreativeEditPlanToDraft(params: {
           activityCurve: params.activityCurvesByAssetId?.[aUnd.assetId] ?? null,
           silenceIntervals: params.silenceIntervalsByAssetId?.[aUnd.assetId],
           formatProfile: formatProfileForValidation,
-          maxMomentsPerScene: 2
+          maxMomentsPerScene: MAX_EDITORIAL_MOMENTS_PER_SCENE
         })
       )
     }

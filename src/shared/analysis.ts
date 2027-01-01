@@ -99,7 +99,7 @@ export const DiagnosticsProbeResultSchema = z
   })
   .strict()
 
-export const SCENE_DETECTION_VERSION = '1.0.0' as const
+export const SCENE_DETECTION_VERSION = '1.0.1' as const
 export const KEYFRAME_EXTRACTOR_VERSION = '1.0.0' as const
 
 export const SCENE_ALGORITHMS = ['content', 'adaptive', 'threshold'] as const
@@ -436,7 +436,7 @@ export const KeyframeExtractionResultSchema = z
   })
   .strict()
 
-export const AUDIO_ANALYSIS_VERSION = '1.1.0' as const
+export const AUDIO_ANALYSIS_VERSION = '1.1.1' as const
 
 export const DOMINANT_AUDIO_CLASSES = ['speech', 'music', 'mixed', 'ambient', 'silence'] as const
 export type DominantAudioClass = (typeof DOMINANT_AUDIO_CLASSES)[number]

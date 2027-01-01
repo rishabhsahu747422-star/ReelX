@@ -154,6 +154,11 @@ export function CreativeWorkflowPanel({
   const [targetVideoTrackId, setTargetVideoTrackId] = useState<string>('')
   const [placementMode, setPlacementMode] = useState<CreativeDraftPlacementMode>('append')
   const [targetDurationSec, setTargetDurationSec] = useState<string>('auto')
+  const [customDurationSec, setCustomDurationSec] = useState('30')
+  const numericTargetSec = Number(targetDurationSec === 'custom' ? customDurationSec : targetDurationSec)
+  const targetDurationValid = targetDurationSec === 'auto' ||
+    (Number.isFinite(numericTargetSec) && numericTargetSec >= 5 && numericTargetSec <= 600)
+  const targetDurationUs = targetDurationSec === 'auto' ? null : Math.round(numericTargetSec * 1_000_000)
   const [customInstructions, setCustomInstructions] = useState('')
   const [followUpInstructions, setFollowUpInstructions] = useState('')
   const [runTranscription, setRunTranscription] = useState(false)
@@ -166,6 +171,9 @@ export function CreativeWorkflowPanel({
   const [lastRetryAction, setLastRetryAction] = useState<'auto' | 'directions' | 'execute' | null>(null)
 
   const [understanding, setUnderstanding] = useState<ProjectFootageUnderstanding | null>(null)
+  const matchesPreparedFootage = !!understanding &&
+    understanding.assets.length === selectedAssetIds.length &&
+    understanding.assets.every((asset) => selectedAssetIds.includes(asset.assetId))
   const [directions, setDirections] = useState<CreativeDirectionProposal[]>([])
   const [selectedDirectionId, setSelectedDirectionId] = useState<string>('')
   const [activePlan, setActivePlan] = useState<CreativeEditPlan | null>(null)
@@ -244,7 +252,7 @@ export function CreativeWorkflowPanel({
   }
 
   const handleRunAuto = async (): Promise<void> => {
-    if (!project || selectedAssetIds.length === 0) return
+    if (!project || selectedAssetIds.length === 0 || !targetDurationValid) return
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setIsRunning(true)
@@ -254,9 +262,6 @@ export function CreativeWorkflowPanel({
     setLastRetryAction('auto')
     setActiveDraft(null)
     setActivePlan(null)
-
-    const targetDurationUs =
-      targetDurationSec === 'auto' ? null : Math.round(Number(targetDurationSec) * 1_000_000)
 
     const res = await runAutoEditWorkflow({
       project,
@@ -327,7 +332,7 @@ export function CreativeWorkflowPanel({
   }
 
   const handleExecuteDirection = async (): Promise<void> => {
-    if (!project || !selectedDirection || !understanding) return
+    if (!project || !selectedDirection || !understanding || !matchesPreparedFootage || !targetDurationValid) return
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setIsRunning(true)
@@ -340,9 +345,6 @@ export function CreativeWorkflowPanel({
     const combinedInstructions = [customInstructions.trim(), followUpInstructions.trim()]
       .filter(Boolean)
       .join('\n')
-
-    const targetDurationUs =
-      targetDurationSec === 'auto' ? null : Math.round(Number(targetDurationSec) * 1_000_000)
 
     const res = await runCreativeDirectionExecutionWorkflow({
       project,
@@ -572,7 +574,20 @@ export function CreativeWorkflowPanel({
               <option value="30">30s (Standard)</option>
               <option value="60">60s (Extended)</option>
               <option value="90">90s (Full Edit)</option>
+              <option value="custom">Custom duration</option>
             </select>
+            {targetDurationSec === 'custom' && (
+              <>
+                <input
+                  aria-label="Custom target duration in seconds"
+                  type="number" min={5} max={600} step={1} value={customDurationSec}
+                  onChange={(event) => setCustomDurationSec(event.target.value)}
+                  disabled={isRunning}
+                  className="mt-1 h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2 text-[#eef1f6]"
+                />
+                {!targetDurationValid && <span className="text-red-300">Enter 5–600 seconds.</span>}
+              </>
+            )}
           </label>
           <label className="space-y-1 text-[11px] text-[#98a2b3]">
             <span>Placement Mode</span>
@@ -643,7 +658,7 @@ export function CreativeWorkflowPanel({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={selectedAssetIds.length === 0}
+                disabled={selectedAssetIds.length === 0 || !targetDurationValid}
                 onClick={() => void handleRunAuto()}
               >
                 <Wand2 className="h-3.5 w-3.5" />
@@ -783,10 +798,13 @@ export function CreativeWorkflowPanel({
                 className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[11.5px] text-[#eef1f6]"
               />
             </label>
+            {!matchesPreparedFootage && (
+              <span className="text-[11px] text-amber-300">Footage selection changed. Generate new directions before editing.</span>
+            )}
             <Button
               variant="primary"
               size="sm"
-              disabled={isRunning || !selectedDirection || !understanding}
+              disabled={isRunning || !selectedDirection || !understanding || !matchesPreparedFootage || !targetDurationValid}
               onClick={() => void handleExecuteDirection()}
             >
               <Layers className="h-3.5 w-3.5" />

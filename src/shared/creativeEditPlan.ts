@@ -4,6 +4,7 @@ import { AudioStrategySchema, DEFAULT_CONTENT_FORMAT_REGISTRY, type ContentForma
 import { getEditingToolDescriptor } from './editingTools'
 import {
   buildEditorialMomentsForAsset,
+  MAX_EDITORIAL_MOMENTS_PER_SCENE,
   validateMomentProvenance,
   validateSceneBoundaryIntegrity,
   validateShotMomentSelection,
@@ -743,7 +744,7 @@ export function validateCreativeEditPlanSemantics(
         activityCurve: context.activityCurvesByAssetId?.[a.assetId] ?? null,
         silenceIntervals: context.silenceIntervalsByAssetId?.[a.assetId],
         formatProfile: selectedFormat,
-        maxMomentsPerScene: 2
+        maxMomentsPerScene: MAX_EDITORIAL_MOMENTS_PER_SCENE
       })
       momentsByAsset.set(a.assetId, built)
       allKnownMoments.push(...built)

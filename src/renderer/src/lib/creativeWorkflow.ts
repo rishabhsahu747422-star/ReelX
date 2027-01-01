@@ -119,12 +119,14 @@ export interface CreativeWorkflowDeps {
   generateAutoPlan: (params: {
     requestId: string
     project: Project
+    assetIds?: string[]
     customInstructions?: string
     targetDurationUs?: number | null
   }) => Promise<{ ok: true; data: CreativeEditPlan } | { ok: false; error: string }>
   proposeDirections: (params: {
     requestId: string
     project: Project
+    assetIds?: string[]
     customInstructions?: string
   }) => Promise<
     | {
@@ -143,6 +145,7 @@ export interface CreativeWorkflowDeps {
   generateExecutionPlan: (params: {
     requestId: string
     project: Project
+    assetIds?: string[]
     selectedDirection: CreativeDirectionProposal
     customInstructions?: string
     targetDurationUs?: number | null
@@ -555,6 +558,7 @@ export async function runAutoEditWorkflow(
   const planRes = await deps.generateAutoPlan({
     requestId: planReqId,
     project: options.project,
+    assetIds: options.assetIds,
     customInstructions: options.customInstructions,
     targetDurationUs: options.targetDurationUs
   })
@@ -658,6 +662,7 @@ export async function runCreativeDirectionsWorkflow(
   const dirRes = await deps.proposeDirections({
     requestId: reqId,
     project: options.project,
+    assetIds: options.assetIds,
     customInstructions: options.customInstructions
   })
   options.signal?.removeEventListener('abort', onAbort)
@@ -756,6 +761,7 @@ export async function runCreativeDirectionExecutionWorkflow(
   const planRes = await deps.generateExecutionPlan({
     requestId: reqId,
     project: options.project,
+    assetIds: options.understanding.assets.map((asset) => asset.assetId),
     selectedDirection: options.selectedDirection,
     customInstructions: options.customInstructions,
     targetDurationUs: options.targetDurationUs

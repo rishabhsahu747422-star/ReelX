@@ -6,6 +6,7 @@ import {
   SAFE_MAX_PLAYBACK_RATE,
   SAFE_MIN_PLAYBACK_RATE,
   containsForbiddenCommandPattern,
+  computeShotTimings,
   estimateCreativePlanDurationUs,
   validateCreativeEditPlanSemantics,
   type AiCreativePlanOutput,
@@ -21,6 +22,7 @@ import {
 } from './editorialMoments'
 import type { ProjectFootageUnderstanding } from './footageUnderstanding'
 import type { Project } from './project'
+import { MAX_EDIT_CANDIDATES, MAX_EDIT_SELECTIONS } from './editorialBudget'
 
 /**
  * M19.12 — Candidate-Constrained Creative Planning (Stage 2).
@@ -88,7 +90,7 @@ const SafeText = (maxLen: number) =>
 
 export const CandidateTextSuggestionSchema = z
   .object({
-    selectionIndex: z.number().int().min(0).max(11),
+    selectionIndex: z.number().int().min(0).max(MAX_EDIT_SELECTIONS - 1),
     kind: z.enum(['quote', 'caption', 'title', 'callout']),
     text: SafeText(140),
     rationale: SafeText(200)
@@ -308,8 +310,10 @@ export function buildPlanningCandidateCatalog(params: {
   maxMomentsPerScene?: number
   /** When true, spread seeded candidates across temporal buckets and round-robin across assets (used by Auto Edit). */
   diversifyTemporally?: boolean
+  /** Longer projects may use distinct non-overlapping moments from the same scene. */
+  allowRepeatedSceneSlices?: boolean
 }): PlanningCandidateCatalog {
-  const maxCandidates = Math.max(2, Math.min(20, params.maxCandidates ?? 14))
+  const maxCandidates = Math.max(2, Math.min(MAX_EDIT_CANDIDATES, params.maxCandidates ?? 14))
   const assetMap = new Map(params.project.assets.map((a) => [a.id, a]))
   const preferredAssets = new Set(params.selectedDirection?.evidenceAssetIds ?? [])
 
@@ -446,6 +450,7 @@ export function buildPlanningCandidateCatalog(params: {
   )
   // With two or more clean exercise assets, offer one slice per exercise scene to favour variety.
   const oneSlicePerScene =
+    !params.allowRepeatedSceneSlices &&
     EXERCISE_FORMATS_REQUIRING_MAJORITY.has(params.formatProfile.id) &&
     new Set(ranked.filter((r) => r.isExercise && !r.walkAwayOrBlurRisk).map((r) => r.moment.assetId))
       .size >= 2
@@ -647,7 +652,7 @@ export function buildCandidateSelectionOutputSchema(catalog: PlanningCandidateCa
             .strict()
         )
         .min(1)
-        .max(12),
+        .max(MAX_EDIT_SELECTIONS),
       textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
     })
@@ -725,7 +730,7 @@ export function buildAutoCandidateSelectionOutputSchema(catalog: PlanningCandida
             .strict()
         )
         .min(1)
-        .max(12),
+        .max(MAX_EDIT_SELECTIONS),
       requestedUnsupportedCapabilities: z.array(SafeText(160)).max(8).default([]),
       textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
@@ -738,9 +743,10 @@ export type AutoCandidateSelectionOutput = z.infer<
 >
 
 export function buildAutoCandidateSelectionJsonSchema(
-  catalog: PlanningCandidateCatalog
+  catalog: PlanningCandidateCatalog,
+  bounds?: { minShots: number; maxShots: number }
 ): Record<string, unknown> {
-  const base = buildCandidateSelectionJsonSchema(catalog)
+  const base = buildCandidateSelectionJsonSchema(catalog, bounds)
   const props = { ...(base.properties as Record<string, unknown>) }
   const selSchema = { ...(props.selections as Record<string, unknown>) }
   const selItem = { ...(selSchema.items as Record<string, unknown>) }
@@ -750,20 +756,6 @@ export function buildAutoCandidateSelectionJsonSchema(
   selSchema.items = selItem
   props.selections = selSchema
   props.requestedUnsupportedCapabilities = { type: 'array', items: { type: 'string' } }
-  props.textSuggestions = {
-    type: 'array',
-    items: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['selectionIndex', 'kind', 'text', 'rationale'],
-      properties: {
-        selectionIndex: { type: 'integer' },
-        kind: { type: 'string', enum: ['quote', 'caption', 'title', 'callout'] },
-        text: { type: 'string' },
-        rationale: { type: 'string' }
-      }
-    }
-  }
   return { ...base, properties: props }
 }
 
@@ -773,7 +765,8 @@ export function buildAutoCandidateSelectionJsonSchema(
  * constrains effect `params` values to strictly numeric values.
  */
 export function buildCandidateSelectionJsonSchema(
-  catalog: PlanningCandidateCatalog
+  catalog: PlanningCandidateCatalog,
+  bounds?: { minShots: number; maxShots: number }
 ): Record<string, unknown> {
   const candidateIds = catalog.candidates.map((c) => c.candidateId)
   return {
@@ -804,6 +797,8 @@ export function buildCandidateSelectionJsonSchema(
       confidence: { type: 'number' },
       selections: {
         type: 'array',
+        minItems: bounds?.minShots ?? 1,
+        maxItems: Math.min(bounds?.maxShots ?? MAX_EDIT_SELECTIONS, candidateIds.length),
         items: {
           type: 'object',
           additionalProperties: false,
@@ -829,6 +824,19 @@ export function buildCandidateSelectionJsonSchema(
           }
         }
       },
+      textSuggestions: {
+        type: 'array', maxItems: 6,
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['selectionIndex', 'kind', 'text', 'rationale'],
+          properties: {
+            selectionIndex: { type: 'integer', minimum: 0, maximum: MAX_EDIT_SELECTIONS - 1 },
+            kind: { type: 'string', enum: ['quote', 'caption', 'title', 'callout'] },
+            text: { type: 'string', maxLength: 140 },
+            rationale: { type: 'string', maxLength: 200 }
+          }
+        }
+      },
       warnings: { type: 'array', items: { type: 'string' } }
     }
   }
@@ -843,12 +851,13 @@ export function formatCandidateCatalogPrompt(catalog: PlanningCandidateCatalog):
   ]
   for (const c of catalog.candidates) {
     const durSec = (c.durationUs / 1e6).toFixed(2)
+    const sourceRange = `${(c.sourceStartUs / 1e6).toFixed(1)}–${(c.sourceEndUs / 1e6).toFixed(1)}s`
     const speech = c.speechText ? ` speech="${c.speechText.replace(/\s+/g, ' ').slice(0, 75)}"` : ''
     const excl = c.excludedRegionSummary ? ` avoided=[${c.excludedRegionSummary}]` : ''
     const exTag = c.isExercise ? ' type=EXERCISE' : c.speechText ? ' type=SPEECH' : ''
     const riskTag = c.walkAwayOrBlurRisk ? ` RISK="${c.qualityRiskNote ?? 'blur/walkaway'}"` : ''
     lines.push(
-      `- ${c.candidateId} | asset=${c.assetId} | dur=${durSec}s | kind=${c.momentKind}${exTag} | shot=${c.shotType} | score=${c.score.toFixed(2)}${riskTag} | ${c.description.slice(0, 80)}${speech}${excl}`
+      `- ${c.candidateId} | asset=${c.assetId} | source=${sourceRange} | dur=${durSec}s | kind=${c.momentKind}${exTag} | shot=${c.shotType} | score=${c.score.toFixed(2)}${riskTag} | ${c.description.slice(0, 80)}${speech}${excl}`
     )
   }
   lines.push('</untrusted_media_data>')
@@ -1044,9 +1053,10 @@ export function materializePlanFromCandidates(params: {
   if (rawText.length > 0 && shotSelections.length > 0) {
     const shotTimelineStarts: number[] = []
     let cursorUs = 0
-    for (const s of shotSelections) {
+    for (const timing of computeShotTimings(shotSelections).shots) {
+      cursorUs -= timing.overlapInUs
       shotTimelineStarts.push(cursorUs)
-      cursorUs += Math.max(1, Math.round((s.sourceEndUs - s.sourceStartUs) / s.playbackRate))
+      cursorUs += timing.rawDurationUs
     }
     for (let i = 0; i < rawText.length; i += 1) {
       const ts = rawText[i]!
@@ -1054,7 +1064,7 @@ export function materializePlanFromCandidates(params: {
       const targetShot = shotSelections[ts.selectionIndex]!
       const startUs = shotTimelineStarts[ts.selectionIndex]!
       const shotDurUs = Math.max(
-        500_000,
+        1,
         Math.round((targetShot.sourceEndUs - targetShot.sourceStartUs) / targetShot.playbackRate)
       )
       materializedText.push({

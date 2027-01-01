@@ -12,6 +12,7 @@ import {
 import {
   buildAutoCandidateSelectionOutputSchema,
   buildAutoCandidateSelectionJsonSchema,
+  buildCandidateSelectionJsonSchema,
   buildPlanningCandidateCatalog,
   materializePlanFromCandidates
 } from '@shared/candidatePlanning'
@@ -379,6 +380,29 @@ describe('ReelX Release Hardening Regressions', () => {
     expect(mat.aiPlanOutput.textSuggestions).toHaveLength(1)
     expect(mat.aiPlanOutput.textSuggestions[0]!.text).toBe('Push Day')
     expect(mat.aiPlanOutput.textSuggestions[0]!.startUs).toBe(0)
+
+    // Guided output advertises the same optional grounded-text contract.
+    const guided = buildCandidateSelectionJsonSchema(catalog, { minShots: 2, maxShots: 2 })
+    const properties = guided.properties as Record<string, { minItems?: number; maxItems?: number }>
+    expect(properties.textSuggestions).toBeDefined()
+    expect(properties.selections?.minItems).toBe(2)
+    expect(properties.selections?.maxItems).toBe(2)
+
+    // Text on the second shot must start at the crossfade-adjusted timeline offset.
+    const withCrossfade = {
+      ...parsed,
+      selections: [
+        parsed.selections[0]!,
+        { ...parsed.selections[1]!, recommendedEffects: [{ toolId: 'transition.fade', params: {
+          kind: 0, durationUs: 300_000, audioCrossfade: 1
+        }, rationale: 'Smooth blend' }] }
+      ],
+      textSuggestions: [{ selectionIndex: 1, kind: 'title' as const, text: 'Finish strong', rationale: 'Closing title' }]
+    }
+    const transitioned = materializePlanFromCandidates({ selection: withCrossfade, catalog, project, understanding: und })
+    if (!transitioned.ok) throw new Error(transitioned.errors.join(' | '))
+    expect(transitioned.aiPlanOutput.textSuggestions[0]!.startUs).toBe(c1.durationUs - 300_000)
+
   })
 
   it('supports Devanagari font fallback, ASS escaping, SRT round-trip, and transcript captions', () => {
