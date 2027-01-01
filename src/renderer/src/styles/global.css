@@ -254,5 +254,5 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .rx-workflow .rx-direction-card > div:nth-child(2) { font-size:15px; }
 .rx-workflow .rx-direction-card p { font-size:12px; }
 .rx-export-dialog { background:#141c16; border-color:#3a4b3c; }
-.rx-export-dialog button[class*="bg-[#5b7fff]"]:not(:disabled), .rx-workflow button[class*="bg-[#5b7fff]"]:not(:disabled) { background:var(--rx-accent); border-color:var(--rx-accent); color:#15200f; }
-.rx-export-dialog button[class*="bg-[#5b7fff]"]:not(:disabled):hover, .rx-workflow button[class*="bg-[#5b7fff]"]:not(:disabled):hover { background:#dcff97; }
+.rx-export-dialog button[class*="bg-[#5b7fff]"]:not(:disabled), .rx-workflow button:not(.rx-direction-card)[class*="bg-[#5b7fff]"]:not(:disabled) { background:var(--rx-accent); border-color:var(--rx-accent); color:#15200f; }
+.rx-export-dialog button[class*="bg-[#5b7fff]"]:not(:disabled):hover, .rx-workflow button:not(.rx-direction-card)[class*="bg-[#5b7fff]"]:not(:disabled):hover { background:#dcff97; }
