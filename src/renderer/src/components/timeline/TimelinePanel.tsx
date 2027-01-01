@@ -1222,7 +1222,7 @@ export function TimelinePanel() {
                                 event.stopPropagation()
                                 timelineActions.toggleTrackSolo(track.id)
                               }}
-                              title={isSolo ? 'Disable solo' : 'Solo audio track'}
+                              title={isSolo ? 'Disable solo' : 'Audition audio track (preview only)'}
                               aria-label={isSolo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
                               aria-pressed={isSolo}
                               className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold ${

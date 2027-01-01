@@ -6,6 +6,7 @@ import type {
 } from '@shared/creativeEditPlan'
 import type {
   CreativeDraftPlacementMode,
+  CreativeFinishingOptions,
   CreativeTimelineDraft
 } from '@shared/creativeTimelineDraft'
 import type { ProjectFootageUnderstanding } from '@shared/footageUnderstanding'
@@ -60,6 +61,7 @@ export interface CreativeWorkflowOptions {
   existingClipEffects?: ClipEffectsMap
   targetVideoTrackId?: string
   placementMode?: CreativeDraftPlacementMode
+  finishingOptions?: CreativeFinishingOptions
   runTranscription?: boolean
   runSceneUnderstanding?: boolean
   onProgress?: (progress: CreativeWorkflowProgress) => void
@@ -157,6 +159,7 @@ export interface CreativeWorkflowDeps {
     existingClipEffects?: ClipEffectsMap
     targetVideoTrackId?: string
     placementMode?: CreativeDraftPlacementMode
+    finishingOptions?: CreativeFinishingOptions
   }) => Promise<{ ok: true; data: CreativeTimelineDraft } | { ok: false; error: string }>
 }
 
@@ -616,7 +619,8 @@ export async function runAutoEditWorkflow(
     project: options.project,
     existingClipEffects: options.existingClipEffects,
     targetVideoTrackId: options.targetVideoTrackId,
-    placementMode: options.placementMode ?? 'append'
+    placementMode: options.placementMode ?? 'append',
+    ...(options.finishingOptions ? { finishingOptions: options.finishingOptions } : {})
   })
   if (!draftRes.ok) {
     return {
@@ -749,6 +753,7 @@ export async function runCreativeDirectionExecutionWorkflow(
     existingClipEffects?: ClipEffectsMap
     targetVideoTrackId?: string
     placementMode?: CreativeDraftPlacementMode
+    finishingOptions?: CreativeFinishingOptions
     understanding: ProjectFootageUnderstanding
     onProgress?: (progress: CreativeWorkflowProgress) => void
     signal?: AbortSignal
@@ -829,7 +834,8 @@ export async function runCreativeDirectionExecutionWorkflow(
     project: options.project,
     existingClipEffects: options.existingClipEffects,
     targetVideoTrackId: options.targetVideoTrackId,
-    placementMode: options.placementMode ?? 'append'
+    placementMode: options.placementMode ?? 'append',
+    ...(options.finishingOptions ? { finishingOptions: options.finishingOptions } : {})
   })
   if (!draftRes.ok) {
     return {

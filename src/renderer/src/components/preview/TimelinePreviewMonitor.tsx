@@ -32,6 +32,7 @@ import { formatTimelineTimecode, getClipTimelineDurationUs } from '@shared/timel
 import {
   TimelineClock,
   evaluateTimelineAtTime,
+  projectForAudioSolo,
   getPlayableTimelineDurationUs,
   shouldResyncMediaElement,
   stepTimelineFrameUs,
@@ -64,7 +65,10 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`
 }
 
-export function TimelinePreviewMonitor({ project, availability }: TimelinePreviewMonitorProps) {
+export function TimelinePreviewMonitor({ project: canonicalProject, availability }: TimelinePreviewMonitorProps) {
+  const soloTrackIds = useTimelineStore((state) => state.soloTrackIds)
+  const project = useMemo(() => canonicalProject ? projectForAudioSolo(canonicalProject, soloTrackIds) : null,
+    [canonicalProject, soloTrackIds])
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const monitorBoxRef = useRef<HTMLDivElement | null>(null)
   const [monitorHeightPx, setMonitorHeightPx] = useState(540)
@@ -328,7 +332,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
               visual.clip.id,
               true,
               volumeRef.current * visualAudioGain.rawGain,
-              mutedRef.current
+              mutedRef.current || visual.track.muted
             )
 
             if (el.readyState >= 1) {
@@ -780,12 +784,13 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
   const activeTextOverlays = useMemo(() => {
     if (!textOverlays || textOverlays.length === 0) return []
     return textOverlays
+      .filter((overlay) => !overlay.clipId || overlay.clipId === evaluation?.activeVisual?.clip.id)
       .map((overlay) => ({
         overlay,
         opacity: evaluateTextOverlayPreviewOpacity(overlay, playheadUs)
       }))
       .filter((entry) => entry.opacity > 0.005)
-  }, [textOverlays, playheadUs])
+  }, [textOverlays, playheadUs, evaluation?.activeVisual?.clip.id])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -816,10 +821,13 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
                 localUs,
                 durUs
               )
-              event.currentTarget.volume = mutedRef.current
-                ? 0
-                : Math.min(1, volumeRef.current * fxGain.clampedGain)
-              event.currentTarget.muted = mutedRef.current
+              applyElementGain(
+                event.currentTarget,
+                ev.activeVisual.clip.id,
+                true,
+                volumeRef.current * fxGain.rawGain,
+                mutedRef.current || ev.activeVisual.track.muted
+              )
               try {
                 event.currentTarget.currentTime = ev.activeVisual.sourceTimeSec
               } catch {

@@ -40,6 +40,10 @@ ReelX is a local-first Windows desktop AI video editor built with **Electron**, 
 
 Go to **Settings** for AI provider configuration, Ollama model diagnostics and the local media toolchain. AI Studio doesn't fabricate a plan if the model fails.
 
+**Finishing an edit:** the speech transcription option now also creates editable, clip-bound captions from complete transcript segments in selected shots. Partial sentences without word timing are omitted. Import an audio file you own or are licensed to use and select it in **Background music** to add a real audio track with gain automation, speech-aware ducking and fades. Short audio is not automatically looped. Replace mode replaces the earlier generated AI music bed as well as the selected video track and existing overlays; manually created audio tracks are preserved. Solo is preview-only and never changes the saved/exported mix. Crossfade playback still uses the uncompressed live timeline; caption export timestamps and generated music automation use rendered timing. Live visual preview is not yet frame-identical to FFmpeg for all effects.
+
+If generation fails, select **Copy error details** in AI Studio and share the resulting diagnostic text after reviewing it. This includes the failed stage, error, active workflow options and warnings; it does not include API keys or media content.
+
 ---
 
 ## Prerequisites

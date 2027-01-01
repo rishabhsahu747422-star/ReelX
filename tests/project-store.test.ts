@@ -44,6 +44,27 @@ describe('useProjectStore unsaved-changes and asset state management', () => {
     expect(useProjectStore.getState().notice).toBe('Saved')
   })
 
+  it('keeps unsaved caption changes dirty even after unrelated edits are reverted', () => {
+    const project = buildNewProjectDocument({
+      name: 'Caption project', settings: DEFAULT_PROJECT_SETTINGS,
+      generateId: (() => { let i = 0; return () => `caption_${++i}` })()
+    })
+    const store = useProjectStore.getState()
+    store.setLoadedProject(project, 'captions.reelx.json')
+    store.setTextOverlays([{
+      id: 'caption_1', clipId: null, kind: 'caption', text: 'Hello',
+      startUs: 0, endUs: 1_000_000, fontFamily: 'Arial', fontSize: 42,
+      positionX: 0.5, positionY: 0.8, alignment: 'center', colorHex: '#FFFFFF',
+      backgroundHex: '#000000', backgroundOpacity: 0.4, fadeInUs: 0, fadeOutUs: 0, enabled: true
+    }], false)
+    expect(useProjectStore.getState().isDirty).toBe(true)
+    store.updateProjectName('Changed')
+    store.updateProjectName(project.name)
+    expect(useProjectStore.getState().isDirty).toBe(true)
+    store.markOverlaysSaved(useProjectStore.getState().textOverlays)
+    expect(useProjectStore.getState().isDirty).toBe(false)
+  })
+
   it('prevents duplicate imports and protects referenced assets during removal', () => {
     const project = buildNewProjectDocument({
       name: 'Media Project',

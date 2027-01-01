@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes } from './creativeFinishing'
 import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
   DEFAULT_CONTENT_FORMAT_REGISTRY,
@@ -63,6 +64,12 @@ import { computeProjectRevision } from './timelineDraft'
  */
 
 export const CREATIVE_TIMELINE_DRAFT_SCHEMA_VERSION = 1 as const
+
+export const CreativeFinishingOptionsSchema = z.object({
+  autoCaptions: z.boolean(),
+  musicAssetId: z.string().min(1).max(128).nullable()
+}).strict()
+export type CreativeFinishingOptions = z.infer<typeof CreativeFinishingOptionsSchema>
 
 export const CreativeDraftPlacementModeSchema = z.enum(['append', 'replace_timeline'])
 export type CreativeDraftPlacementMode = z.infer<typeof CreativeDraftPlacementModeSchema>
@@ -153,6 +160,8 @@ export const CreativeDraftExecutionReportSchema = z
     attachedEffectCount: z.number().int().nonnegative(),
     skippedEffectCount: z.number().int().nonnegative(),
     textOverlayCount: z.number().int().nonnegative(),
+    generatedCaptionCount: z.number().int().nonnegative().optional(),
+    musicClipCount: z.number().int().nonnegative().optional(),
     preservedUnrelatedClipCount: z.number().int().nonnegative(),
     totalOutputDurationUs: z.number().int().nonnegative(),
     rawSequenceDurationUs: z.number().int().nonnegative().optional(),
@@ -185,6 +194,7 @@ export const CreativeTimelineDraftSchema = z
     projectFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     targetVideoTrackId: z.string().min(1).max(128),
     placementMode: CreativeDraftPlacementModeSchema,
+    finishingOptions: CreativeFinishingOptionsSchema.optional(),
     proposedClips: z.array(CreativeDraftProposedClipSchema),
     proposedNextTracks: z.array(TrackSchema),
     proposedNextClipEffects: ClipEffectsMapSchema,
@@ -200,7 +210,8 @@ export const CompileCreativeTimelineDraftRequestSchema = z
     project: ProjectSchema,
     existingClipEffects: ClipEffectsMapSchema.optional(),
     targetVideoTrackId: z.string().trim().min(1).max(128).optional(),
-    placementMode: CreativeDraftPlacementModeSchema.default('append')
+    placementMode: CreativeDraftPlacementModeSchema.default('append'),
+    finishingOptions: CreativeFinishingOptionsSchema.optional()
   })
   .strict()
 export type CompileCreativeTimelineDraftRequest = z.infer<
@@ -315,6 +326,7 @@ export function compileCreativeEditPlanToDraft(params: {
   formatRegistry?: ContentFormatRegistry
   targetVideoTrackId?: string
   placementMode?: CreativeDraftPlacementMode
+  finishingOptions?: CreativeFinishingOptions
 }): CompileCreativeDraftResult {
   const { plan, project, currentProjectFingerprint } = params
   const placementMode: CreativeDraftPlacementMode = params.placementMode ?? 'append'
@@ -468,7 +480,10 @@ export function compileCreativeEditPlanToDraft(params: {
   }
 
   // Clone canonical tracks without mutating input project
-  const nextTracks: Track[] = structuredClone(project.tracks) as Track[]
+  const nextTracks: Track[] = structuredClone(project.tracks.filter((track) =>
+    !(params.finishingOptions && placementMode === 'replace_timeline' &&
+      track.type === 'audio' && track.id.startsWith('cmusic_') && track.name === 'AI music bed')
+  )) as Track[]
   const nextTargetTrack = nextTracks.find((t) => t.id === targetTrack.id)!
   let preservedUnrelatedClipCount = 0
 
@@ -918,9 +933,70 @@ export function compileCreativeEditPlanToDraft(params: {
   }
 
   // Convert text suggestions to validated UTF-8 TextOverlay entries anchored to the sequence span
-  const proposedTextOverlays: TextOverlay[] = []
+  const speech = params.finishingOptions
+    ? collectEditSpeech(proposedClips, params.assetUnderstandingsByAssetId ?? {}, nextTargetTrack.muted)
+    : []
+  const allCaptions = params.finishingOptions?.autoCaptions
+    ? createSpeechCaptions(speech, project.settings.width)
+    : []
+  const captions = allCaptions.slice(0, Math.max(0, 200 - plan.textSuggestions.length))
+  if (allCaptions.length > captions.length) sanitizedWarnings.push('Caption limit reached (200 overlays per project); some later speech captions were not added.')
+  if (params.finishingOptions?.autoCaptions && captions.length === 0) {
+    sanitizedWarnings.push('No complete transcribed speech segments in the selected shots; no automatic speech captions were added.')
+  }
+  const proposedTextOverlays: TextOverlay[] = [...captions]
+  let musicClipCount = 0
+  if (params.finishingOptions?.musicAssetId) {
+    const music = project.assets.find((a) => a.id === params.finishingOptions?.musicAssetId)
+    if (!music || music.mediaType !== 'audio') {
+      return { ok: false, code: 'INVALID_PROJECT', errors: ['Choose an imported audio asset for the music bed.'] }
+    }
+    const durationUs = Math.min(rawSequenceDurationUs, music.durationUs,
+      params.authoritativeDurationsByAssetId?.[music.id] ?? music.durationUs)
+    if (durationUs <= 0) {
+      return { ok: false, code: 'INVALID_PROJECT', errors: ['The selected music file has no usable audio duration.'] }
+    }
+    const suffix = deterministicHashHex(`${plan.planId}|${sequenceStartUs}|${music.id}`)
+    let trackId = `cmusic_${suffix}`
+    while (nextTracks.some((track) => track.id === trackId || track.clips.some((clip) => clip.id === `${trackId}_clip`))) trackId += '_'
+    const musicClipId = `${trackId}_clip`
+    nextTracks.push({
+      id: trackId,
+      type: 'audio',
+      name: 'AI music bed',
+      order: Math.max(-1, ...nextTracks.map((track) => track.order)) + 1,
+      hidden: false,
+      muted: false,
+      clips: [{ id: musicClipId, assetId: music.id, timelineStartUs: sequenceStartUs,
+        sourceStartUs: 0, sourceEndUs: durationUs, playbackRate: 1 }]
+    })
+    // FFmpeg crossfades shorten the visual edit. Align the bed's automation to
+    // rendered speech, including its final fade. Preview uses the uncompressed timeline.
+    let shiftUs = 0
+    const shiftByClip = new Map<string, number>()
+    for (const clip of proposedClips) {
+      shiftUs += compiledTransitions.find((tr) => tr.clipId === clip.clipId && tr.kind === 0)?.effectiveDurationUs ?? 0
+      shiftByClip.set(clip.clipId, shiftUs)
+    }
+    const renderedSpeech = speech.map((s) => ({
+      startUs: s.startUs - (shiftByClip.get(s.clipId) ?? 0),
+      endUs: s.endUs - (shiftByClip.get(s.clipId) ?? 0)
+    }))
+    const audibleDurationUs = Math.min(durationUs, totalOutputDurationUs)
+    const gainKeyframes = createMusicGainKeyframes(renderedSpeech, sequenceStartUs, audibleDurationUs)
+    if (durationUs > audibleDurationUs) gainKeyframes.push({timeUs: durationUs, value: 0, interpolation: 'linear'})
+    prunedEffects[musicClipId] = [ClipEffectInstanceSchema.parse({
+      id: `cfx_${suffix}_music_gain`, toolId: 'audio.gain', enabled: true,
+      params: { gainLinear: 0.32 }, keyframes: { gainLinear: gainKeyframes }
+    })]
+    attachedEffectCount += 1
+    musicClipCount = 1
+    if (durationUs < totalOutputDurationUs) sanitizedWarnings.push('Music is shorter than the edit; it fades out naturally and original audio continues. No automatic looping.')
+    if (totalTransitionOverlapUs > 0) sanitizedWarnings.push('Music ducking follows rendered crossfade timing; live playback uses the uncompressed timeline.')
+  }
   for (let i = 0; i < plan.textSuggestions.length; i += 1) {
     const sug = plan.textSuggestions[i]!
+    if (params.finishingOptions?.autoCaptions && sug.kind === 'caption') continue
     const relStart = Math.max(0, Math.min(totalOutputDurationUs - 1, sug.startUs))
     const relEnd = Math.min(totalOutputDurationUs, Math.max(relStart + 100_000, sug.endUs))
     const overlayId = `ctx_${deterministicHashHex(`${plan.planId}|${i}|${sug.textId}`)}`
@@ -951,7 +1027,7 @@ export function compileCreativeEditPlanToDraft(params: {
   }
 
   const projectRevision = computeProjectRevision(project)
-  const draftId = `ctd_${deterministicHashHex(`${plan.planId}|${projectRevision}|${targetTrack.id}|${placementMode}`)}`
+  const draftId = `ctd_${deterministicHashHex(`${plan.planId}|${projectRevision}|${targetTrack.id}|${placementMode}${params.finishingOptions ? '|' + JSON.stringify(params.finishingOptions) : ''}`)}`
 
   const draft: CreativeTimelineDraft = {
     schemaVersion: CREATIVE_TIMELINE_DRAFT_SCHEMA_VERSION,
@@ -964,6 +1040,7 @@ export function compileCreativeEditPlanToDraft(params: {
     projectFingerprint: currentProjectFingerprint,
     targetVideoTrackId: targetTrack.id,
     placementMode,
+    ...(params.finishingOptions ? { finishingOptions: params.finishingOptions } : {}),
     proposedClips,
     proposedNextTracks: nextTracks,
     proposedNextClipEffects: prunedEffects,
@@ -974,6 +1051,7 @@ export function compileCreativeEditPlanToDraft(params: {
       attachedEffectCount,
       skippedEffectCount: skippedEffects.length,
       textOverlayCount: proposedTextOverlays.length,
+      ...(params.finishingOptions ? { generatedCaptionCount: captions.length, musicClipCount } : {}),
       preservedUnrelatedClipCount,
       totalOutputDurationUs,
       rawSequenceDurationUs,

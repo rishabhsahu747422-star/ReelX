@@ -29,7 +29,7 @@ import {
   snapTimeUs,
   swapAdjacentClip
 } from '../src/shared/timeline'
-import { evaluateTimelineAtTime } from '../src/shared/timelinePlayback'
+import { evaluateTimelineAtTime, projectForAudioSolo } from '../src/shared/timelinePlayback'
 import { ProjectService } from '../src/main/services/projectService'
 import { RecentProjectsStore } from '../src/main/services/recentProjectsStore'
 import { timelineActions } from '../src/renderer/src/lib/timelineActions'
@@ -393,17 +393,18 @@ describe('M17 Professional Timeline Editing & Controls', () => {
     const baseProject: Project = { ...makeProject(), id: created.project.id }
     useProjectStore.getState().setLoadedProject(baseProject, created.filePath)
 
-    // Audio Solo mutes trk_a2 (already true) and unmutes trk_a1; toggling trk_a2 solo mutes trk_a1!
+    // Solo is temporary preview-only state; canonical mute flags and dirty state stay unchanged.
     timelineActions.toggleTrackSolo('trk_a2')
     let tracks = useProjectStore.getState().activeProject!.tracks
-    expect(tracks.find((t) => t.id === 'trk_a1')?.muted).toBe(true)
-    expect(tracks.find((t) => t.id === 'trk_a2')?.muted).toBe(false)
-
-    // Un-solo restores exact pre-solo mute state (a1=false, a2=true)
-    timelineActions.toggleTrackSolo('trk_a2')
-    tracks = useProjectStore.getState().activeProject!.tracks
     expect(tracks.find((t) => t.id === 'trk_a1')?.muted).toBe(false)
     expect(tracks.find((t) => t.id === 'trk_a2')?.muted).toBe(true)
+    expect(useProjectStore.getState().isDirty).toBe(false)
+    const preview = projectForAudioSolo(useProjectStore.getState().activeProject!, useTimelineStore.getState().soloTrackIds)
+    expect(preview.tracks.find((t) => t.id === 'trk_a1')?.muted).toBe(true)
+    expect(preview.tracks.find((t) => t.id === 'trk_a2')?.muted).toBe(false)
+    timelineActions.toggleTrackSolo('trk_a2')
+    tracks = useProjectStore.getState().activeProject!.tracks
+    expect(tracks).toEqual(baseProject.tracks)
 
     // Track lock blocks edits via timelineActions
     timelineActions.toggleTrackLocked('trk_v1')

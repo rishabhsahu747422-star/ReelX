@@ -170,7 +170,11 @@ export function CreativeWorkflowPanel({
   const targetDurationUs = targetDurationSec === 'auto' ? null : Math.round(numericTargetSec * 1_000_000)
   const [customInstructions, setCustomInstructions] = useState('')
   const [followUpInstructions, setFollowUpInstructions] = useState('')
+  const [diagnosticCopied, setDiagnosticCopied] = useState(false)
   const [runTranscription, setRunTranscription] = useState(studio)
+  const [musicAssetId, setMusicAssetId] = useState('')
+  const audioAssets = (project?.assets ?? []).filter((a) => a.mediaType === 'audio' && availability[a.id] !== false)
+  const finishingOptions = { autoCaptions: runTranscription, musicAssetId: audioAssets.some((a) => a.id === musicAssetId) ? musicAssetId : null }
   const [autoApply, setAutoApply] = useState(studio)
   const [autoOutputPath, setAutoOutputPath] = useState('')
   const [replaceConfirmed, setReplaceConfirmed] = useState(false)
@@ -214,6 +218,7 @@ export function CreativeWorkflowPanel({
   const busy = isRunning || isApplying || isPickingOutput || isImporting
   const hasExistingEdit = Boolean(project?.tracks.some((track) => track.clips.length > 0) ||
     useProjectStore.getState().textOverlays.length > 0)
+  useEffect(() => setDiagnosticCopied(false), [error])
   const replacementNeedsConsent = placementMode === 'replace_timeline' && hasExistingEdit
   const canGenerate = !busy && selectedAssetIds.length > 0 && targetDurationValid &&
     !!targetVideoTrackId && selectedAssetIds.every((id) => availability[id] !== false) &&
@@ -355,6 +360,7 @@ export function CreativeWorkflowPanel({
         existingClipEffects: useProjectStore.getState().clipEffects,
         targetVideoTrackId: targetVideoTrackId || undefined,
         placementMode,
+        finishingOptions,
         runTranscription,
         runSceneUnderstanding,
         signal: ctrl.signal,
@@ -457,6 +463,7 @@ export function CreativeWorkflowPanel({
         existingClipEffects: useProjectStore.getState().clipEffects,
         targetVideoTrackId: targetVideoTrackId || undefined,
         placementMode,
+        finishingOptions,
         understanding,
         signal: ctrl.signal,
         onProgress: (p) => setProgress(p)
@@ -499,7 +506,8 @@ export function CreativeWorkflowPanel({
       project,
       existingClipEffects: useProjectStore.getState().clipEffects,
       targetVideoTrackId: targetVideoTrackId || undefined,
-      placementMode
+      placementMode,
+      finishingOptions
     })
     if (ctrl.signal.aborted) { setError('Draft compilation cancelled.'); return }
     if (!res.ok) {
@@ -626,6 +634,21 @@ export function CreativeWorkflowPanel({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
             <span>{error}</span>
           </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => {
+            const diagnostic = [
+              'ReelX workflow diagnostics',
+              'Mode: ' + mode,
+              'Stage: ' + (progress?.stage ?? 'not started'),
+              'Error: ' + error,
+              'Selected videos: ' + selectedAssetIds.length,
+              'Vision: ' + (runSceneUnderstanding ? 'enabled' : 'disabled'),
+              'Transcription and captions: ' + (runTranscription ? 'enabled' : 'disabled'),
+              'Music selected: ' + Boolean(finishingOptions.musicAssetId),
+              ...warnings.map((warning) => 'Warning: ' + warning)
+            ].join('\n')
+            void navigator.clipboard.writeText(diagnostic).then(() => setDiagnosticCopied(true)).catch(() => setDiagnosticCopied(false))
+          }}>{diagnosticCopied ? 'Copied' : 'Copy error details'}</Button>
           {!isRunning && lastRetryAction && (
             <Button
               variant="ghost"
@@ -641,6 +664,7 @@ export function CreativeWorkflowPanel({
               Retry
             </Button>
           )}
+          </div>
         </div>
       )}
 
@@ -747,7 +771,7 @@ export function CreativeWorkflowPanel({
                 </Badge>
                 <Badge tone="neutral" className="text-[9.5px]">
                   {activeDraft.executionReport.attachedEffectCount} FX ·{' '}
-                  {activeDraft.executionReport.textOverlayCount} text
+                  {activeDraft.executionReport.textOverlayCount} text · {activeDraft.executionReport.musicClipCount ?? 0} music
                 </Badge>
               </div>
               <p className="mt-1 text-[11px] text-[#98a3b5]">{activePlan.creativeConcept}</p>
@@ -812,7 +836,7 @@ export function CreativeWorkflowPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
               <span>
                 {activeDraft.placementMode === 'replace_timeline'
-                  ? 'Replace will overwrite the target track clips and existing text overlays.'
+                  ? 'Replace will overwrite target track clips and text overlays, and replace the previous AI music bed if finishing is configured.'
                   : 'This will replace existing clips on the target track for the included assets.'}{' '}
                 You can undo with Ctrl+Z.
               </span>
@@ -990,7 +1014,7 @@ export function CreativeWorkflowPanel({
 
         {replacementNeedsConsent && <label className="flex items-center gap-2 text-xs text-amber-200">
           <input type="checkbox" checked={replaceConfirmed} disabled={busy} onChange={(e) => setReplaceConfirmed(e.target.checked)} />
-          Replace the target video track and existing text overlays. Other tracks remain. Undo is available.
+          Replace the target video track, text overlays and previous AI music bed. Other tracks remain. Undo is available.
         </label>}
         <label className="block space-y-1 text-[11px] text-[#98a2b3]">
           <span>Instructions (optional)</span>
@@ -1039,8 +1063,22 @@ export function CreativeWorkflowPanel({
                 onChange={(e) => setRunTranscription(e.target.checked)}
                 className="accent-[#6384f5]"
               />
-              <span>Transcribe speech (Whisper)</span>
+              <span>Transcribe speech and generate editable captions</span>
             </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-2">
+              <span>Background music</span>
+              <select value={finishingOptions.musicAssetId ?? ''} disabled={busy}
+                onChange={(event) => setMusicAssetId(event.target.value)}
+                className="max-w-[220px] rounded border border-white/15 bg-[#151a19] px-2 py-1.5 text-white">
+                <option value="">Original audio only</option>
+                {audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{getMediaFileName(asset.path)}</option>)}
+              </select>
+            </label>
+            {onImportMedia && <Button size="sm" variant="secondary" disabled={busy} onClick={onImportMedia}>Import audio</Button>}
+            {finishingOptions.musicAssetId && <span className="text-white/50">Fades + speech-aware mixing</span>}
           </div>
 
           {!studio && <div className="flex items-center gap-2">
