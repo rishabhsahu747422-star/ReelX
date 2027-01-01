@@ -23,6 +23,7 @@ import { formatFileSize } from '@shared/media'
 import { formatTimelineTimecode, getProjectTimelineDurationUs } from '@shared/timeline'
 import type { ExportCompletedEvent, ExportProgressEvent } from '@shared/schemas'
 import { bridge } from '../../lib/bridge'
+import { makeStudioExportRequest } from '../../lib/studioGeneration'
 import { useProjectStore } from '../../store/projectStore'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -31,6 +32,8 @@ interface ExportDialogProps {
   isOpen: boolean
   project: Project | null
   onClose: () => void
+  autoOutputPath?: string
+  onBusyChange?: (busy: boolean) => void
 }
 
 function formatElapsed(ms: number): string {
@@ -40,7 +43,7 @@ function formatElapsed(ms: number): string {
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
 
-export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
+export function ExportDialog({ isOpen, project, onClose, autoOutputPath, onBusyChange }: ExportDialogProps) {
   const [outputPath, setOutputPath] = useState('')
   const [confirmedOverwritePath, setConfirmedOverwritePath] = useState<string | null>(null)
   const [needsOverwriteConfirm, setNeedsOverwriteConfirm] = useState(false)
@@ -63,9 +66,12 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     (s) => s.textOverlays.filter((o) => o.enabled && o.endUs > o.startUs).length
   )
 
+  const [isStarting, setIsStarting] = useState(false)
+  const startingRef = useRef(false)
+  const earlyProgress = useRef(new Map<string, ExportProgressEvent>())
+  const earlyCompletion = useRef(new Map<string, ExportCompletedEvent>())
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const activeTaskIdRef = useRef<string | null>(null)
-  activeTaskIdRef.current = activeTaskId
   const [progress, setProgress] = useState<ExportProgressEvent | null>(null)
   const [completion, setCompletion] = useState<ExportCompletedEvent | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -93,6 +99,11 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     [project, fpsProfile]
   )
 
+  useEffect(() => {
+    onBusyChange?.(isOpen && (isStarting || activeTaskId !== null || Boolean(autoOutputPath && isCheckingCaps)))
+    return () => onBusyChange?.(false)
+  }, [isOpen, isStarting, activeTaskId, isCheckingCaps, autoOutputPath, onBusyChange])
+
   // Check real FFmpeg encoder support whenever the dialog opens.
   useEffect(() => {
     if (!isOpen) return
@@ -104,27 +115,51 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
       setProgress(null)
       setConfirmedOverwritePath(null)
     }
+    let disposed = false
     setIsCheckingCaps(true)
+    if (autoOutputPath) {
+      setOutputPath(autoOutputPath)
+      setResProfile('project')
+      setFpsProfile('project')
+      setQuality('balanced')
+      setAudioBitrateKbps(192)
+      setPreferNvenc(true)
+      setNormalizeLoudness(true)
+    }
     void bridge.export
       .checkCapabilities()
       .then((res) => {
-        if (res.ok) setCapabilities(res.data)
-        else setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false })
+        if (disposed) return
+        if (res.ok) {
+          setCapabilities(res.data)
+          if (autoOutputPath) void handleStartExport(false, { path: autoOutputPath, caps: res.data })
+        } else {
+          setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false })
+          if (autoOutputPath) setFormError(res.error.message)
+        }
       })
-      .catch(() => setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false }))
-      .finally(() => setIsCheckingCaps(false))
-  }, [isOpen])
+      .catch(() => {
+        if (!disposed) {
+          setCapabilities({ ffmpegAvailable: false, libx264: false, aac: false })
+          if (autoOutputPath) setFormError('Could not check FFmpeg. Your generated edit is still available.')
+        }
+      })
+      .finally(() => { if (!disposed) setIsCheckingCaps(false) })
+    return () => { disposed = true }
+  }, [isOpen, autoOutputPath])
 
   // Subscribe once to real FFmpeg progress & completion events from main process.
   useEffect(() => {
     const unsubProgress = bridge.export.onProgress((event) => {
       const currentTaskId = activeTaskIdRef.current
-      if (currentTaskId && event.taskId !== currentTaskId) return
+      if (!currentTaskId && startingRef.current) earlyProgress.current.set(event.taskId, event)
+      if (currentTaskId !== event.taskId) return
       setProgress(event)
     })
     const unsubCompleted = bridge.export.onCompleted((event) => {
       const currentTaskId = activeTaskIdRef.current
-      if (currentTaskId && event.taskId !== currentTaskId) return
+      if (!currentTaskId && startingRef.current) earlyCompletion.current.set(event.taskId, event)
+      if (currentTaskId !== event.taskId) return
       activeTaskIdRef.current = null
       setActiveTaskId(null)
       setIsCanceling(false)
@@ -144,9 +179,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     }
   }, [])
 
-  if (!isOpen || !project) return null
-
-  const isExporting = activeTaskId !== null
+  const isExporting = activeTaskId !== null || isStarting || Boolean(autoOutputPath && isCheckingCaps)
   const encodersReady = Boolean(
     capabilities?.ffmpegAvailable &&
       (capabilities.libx264 || capabilities.h264Nvenc) &&
@@ -154,6 +187,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
   )
 
   const handleBrowseOutput = async (): Promise<void> => {
+    if (!project || isExporting) return
     setFormError(null)
     setNeedsOverwriteConfirm(false)
     try {
@@ -174,7 +208,11 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     }
   }
 
-  const handleStartExport = async (explicitOverwrite = false): Promise<void> => {
+  const handleStartExport = async (
+    explicitOverwrite = false,
+    automatic?: { path: string; caps: NonNullable<typeof capabilities> }
+  ): Promise<void> => {
+    if (!project || startingRef.current || activeTaskIdRef.current) return
     setFormError(null)
     setNeedsOverwriteConfirm(false)
     setCompletion(null)
@@ -185,21 +223,27 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
       setFormError('Timeline is empty. Add at least one clip before exporting.')
       return
     }
-    const trimmedPath = outputPath.trim()
+    const trimmedPath = (automatic?.path ?? outputPath).trim()
     if (!trimmedPath) {
       setFormError('Choose an output file path (.mp4).')
       return
     }
-    if (!encodersReady) {
-      setFormError('FFmpeg with libx264 and aac encoders is required for MP4 export.')
+    const caps = automatic?.caps ?? capabilities
+    if (!caps?.ffmpegAvailable || !(caps.libx264 || caps.h264Nvenc) || !caps.aac) {
+      setFormError('FFmpeg with H.264 (libx264 or NVENC) and AAC encoders is required for MP4 export.')
       return
     }
 
-    const overwriteConfirmed = explicitOverwrite || confirmedOverwritePath === trimmedPath
+    // Automatic generation never overwrites another file without a fresh explicit confirmation.
+    const overwriteConfirmed = !automatic && (explicitOverwrite || confirmedOverwritePath === trimmedPath)
+    startingRef.current = true
+    setIsStarting(true)
+    earlyProgress.current.clear()
+    earlyCompletion.current.clear()
 
     try {
       const { clipEffects, textOverlays } = useProjectStore.getState()
-      const result = await bridge.export.start({
+      const result = await bridge.export.start(automatic ? makeStudioExportRequest(project, trimmedPath, clipEffects, textOverlays, Boolean(caps.h264Nvenc)) : {
         project,
         settings: {
           outputPath: trimmedPath,
@@ -215,7 +259,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
         },
         ...(Object.keys(clipEffects).length > 0 ? { clipEffectsByClipId: clipEffects } : {}),
         ...(textOverlays.length > 0 ? { textOverlays } : {}),
-        preferNvenc: Boolean(preferNvenc && capabilities?.h264Nvenc)
+        preferNvenc: Boolean(preferNvenc && caps.h264Nvenc)
       })
 
       if (!result.ok) {
@@ -226,9 +270,14 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
         return
       }
 
+      const completed = earlyCompletion.current.get(result.data.taskId)
+      if (completed) {
+        setCompletion(completed)
+        return
+      }
       activeTaskIdRef.current = result.data.taskId
       setActiveTaskId(result.data.taskId)
-      setProgress({
+      setProgress(earlyProgress.current.get(result.data.taskId) ?? {
         taskId: result.data.taskId,
         status: 'running',
         percent: 0,
@@ -240,6 +289,11 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
       })
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Failed to start export.')
+    } finally {
+      startingRef.current = false
+      setIsStarting(false)
+      earlyProgress.current.clear()
+      earlyCompletion.current.clear()
     }
   }
 
@@ -253,6 +307,8 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
     }
   }
 
+  if (!isOpen || !project) return null
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
@@ -260,7 +316,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
       aria-modal="true"
       aria-labelledby="export-dialog-title"
     >
-      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+      <div className="rx-export-dialog flex max-h-[calc(100vh-32px)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div>
@@ -283,7 +339,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
         </div>
 
         {/* Body */}
-        <div className="flex flex-col gap-4 p-5">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
           {/* Encoder capability status */}
           {!isCheckingCaps && capabilities && !encodersReady && (
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[12px] text-amber-200">
@@ -591,10 +647,10 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
               variant="secondary"
               size="sm"
               onClick={() => void handleCancelExport()}
-              disabled={isCanceling}
+              disabled={isCanceling || !activeTaskId}
               className="border-red-500/40 bg-red-500/15 text-red-100 hover:bg-red-500/25"
             >
-              {isCanceling ? 'Cancelling…' : 'Cancel Export'}
+              {!activeTaskId ? 'Preparing export…' : isCanceling ? 'Cancelling…' : 'Cancel Export'}
             </Button>
           ) : (
             <>
@@ -605,7 +661,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 variant="primary"
                 size="sm"
                 onClick={() => void handleStartExport()}
-                disabled={!encodersReady || totalDurationUs <= 0 || isCheckingCaps}
+                disabled={!encodersReady || totalDurationUs <= 0 || isCheckingCaps || !outputPath}
               >
                 <Download className="h-3.5 w-3.5" />
                 Start Export

@@ -15,7 +15,7 @@ ReelX is a local-first Windows desktop AI video editor built with **Electron**, 
 - **Auto Edit & Guided Creative Edit**:
   - Data-driven `ContentFormatRegistry` (`gym_vlog`, `physique_flex`, `motivational_quote`, `workout_montage`, `transformation`, `fitness_educational`, `custom`).
   - Candidate-constrained planning (`candidatePlanning.ts`): models pick ONLY from prevalidated candidate IDs with strict Zod & semantic validation, zero overlapping source intervals, minimum shot durations, motion-blur/walk-away risk down-scoring, >50% exercise-majority enforcement for workout/vlog formats, optional target output duration, and structurally distinct creative directions.
-  - Compiles deterministically into an editable multi-track timeline draft with effects, transitions, and grounded text overlays — never auto-renders without user confirmation.
+  - Compiles deterministically into an editable multi-track timeline draft with effects, transitions, and grounded text overlays. AI Studio applies the validated draft in one undoable step by default; optional automatic export starts after a user selects an MP4 destination. Existing files and replacement of existing edits require explicit confirmation.
 - **Professional Timeline & Editing Tools**:
   - Multi-track drag/drop, multi-select, group move, copy/cut/paste/duplicate, insert/overwrite, ripple/lift delete, frame-accurate stepping, magnetic snapping, zoom/fit, solo/mute/lock/hide, undo/redo.
   - Registered editing tools: `audio.gain` (with Web Audio `GainNode` boost preview), `audio.fade`, `color.basic`, `color.grade`, `transform.opacity`, `transform.crop_fit`, `transition.fade` (crossfade / fade to black / dip to black), and `speed.ramp` — complete with **Keyframe** animation controls and **Preset** save/apply/delete.
@@ -26,6 +26,19 @@ ReelX is a local-first Windows desktop AI video editor built with **Electron**, 
   - Prefers `h264_nvenc` when available with automatic `libx264` CPU fallback; also supports NVENC-only builds.
   - Fast audio-only two-pass EBU R128 loudness normalization (`-14 LUFS` optional toggle).
   - Real progress reporting, cancellation with process-tree cleanup, FFprobe post-export verification (resolution, duration, audio stream), and **Open Output Folder**.
+
+---
+
+## First video in AI Studio
+
+1. Launch ReelX and choose **Create AI video** (or open a saved project). The AI Studio is the default workspace.
+2. Choose the output framing (vertical, landscape, square or portrait), then **Add footage**. Newly imported videos are selected automatically; deselect unwanted or missing clips.
+3. Choose **Automatic**, a target length, and optional instructions. Visual understanding and speech transcription are enabled by default in AI Studio. Click **Generate video** to analyze clips, generate grounded editing decisions, compile and apply the resulting timeline.
+4. For guided control, choose **Guided Creative**, click **Find creative directions**, choose a direction and optionally refine the instructions, then click **Generate selected edit**.
+5. Play the real timeline in the output preview. Select **Edit timeline** for advanced manual adjustments or **Export video** for export settings. To export automatically, select **Auto-export MP4…** before generating; ReelX renders the entire resulting timeline at project settings with balanced H.264 quality and loudness normalization. A conflicting output path still requires overwrite confirmation. Automatic apply can be disabled for draft review.
+6. For an existing edit, choose append or explicitly confirm replacement of the target video track and text overlays. Other tracks remain; undo is available.
+
+Go to **Settings** for AI provider configuration, Ollama model diagnostics and the local media toolchain. AI Studio doesn't fabricate a plan if the model fails.
 
 ---
 

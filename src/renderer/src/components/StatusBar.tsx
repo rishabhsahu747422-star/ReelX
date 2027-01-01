@@ -1,5 +1,4 @@
 import { CheckCircle2, AlertCircle, ShieldCheck, Loader2 } from 'lucide-react'
-import { APP_INFO } from '@shared/constants'
 import type { SystemDiagnostics } from '@shared/schemas'
 
 interface StatusBarProps {
@@ -22,7 +21,7 @@ export function StatusBar({
     <footer className="flex h-6 shrink-0 items-center justify-between border-t border-white/[0.065] bg-[#0a0c10] px-3 text-[10.5px] text-[#7c879b] select-none">
       <div className="flex items-center gap-3 min-w-0">
         <span className="truncate">
-          {APP_INFO.currentMilestone} · {APP_INFO.currentMilestoneTitle}
+          Local AI video editing
         </span>
         <span className="h-3 w-px bg-white/[0.08]" aria-hidden="true" />
         <span className="flex items-center gap-1 text-emerald-400/90">

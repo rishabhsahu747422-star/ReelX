@@ -162,11 +162,14 @@ export interface CreativeWorkflowDeps {
 
 function waitForAnalysisJobCompletion(
   jobId: string,
+  projectId: string,
   signal?: AbortSignal
 ): Promise<{ ok: true; job: AnalysisJob } | { ok: false; cancelled?: boolean; error: string }> {
   return new Promise((resolve) => {
     let settled = false
     let unsub: (() => void) | null = null
+    let timer: ReturnType<typeof setInterval> | null = null
+    let checking = false
 
     const finish = (
       result: { ok: true; job: AnalysisJob } | { ok: false; cancelled?: boolean; error: string }
@@ -174,6 +177,7 @@ function waitForAnalysisJobCompletion(
       if (settled) return
       settled = true
       if (unsub) unsub()
+      if (timer) clearInterval(timer)
       if (signal) signal.removeEventListener('abort', onAbort)
       resolve(result)
     }
@@ -189,7 +193,7 @@ function waitForAnalysisJobCompletion(
     }
     signal?.addEventListener('abort', onAbort, { once: true })
 
-    unsub = bridge.analysis.onJobUpdated((job) => {
+    const acceptJob = (job: AnalysisJob): void => {
       if (job.jobId !== jobId) return
       if (job.status === 'completed') {
         finish({ ok: true, job })
@@ -201,7 +205,28 @@ function waitForAnalysisJobCompletion(
           error: job.error?.message ?? `Analysis job failed (${job.analysisType}).`
         })
       }
-    })
+    }
+    unsub = bridge.analysis.onJobUpdated(acceptJob)
+    if (settled) { unsub(); return }
+    // The worker can finish between submitJob's response and event subscription.
+    // Reconcile immediately, then periodically if an event was lost.
+    const reconcile = async (): Promise<void> => {
+      if (settled || checking) return
+      checking = true
+      try {
+        const res = await bridge.analysis.getStatus({ projectId })
+        if (res.ok) {
+          const job = res.data.jobs.find((entry) => entry.jobId === jobId)
+          if (job) acceptJob(job)
+        }
+      } catch {
+        // Keep the event subscription alive during transient IPC errors.
+      } finally {
+        checking = false
+      }
+    }
+    timer = setInterval(() => void reconcile(), 5000)
+    void reconcile()
   })
 }
 
@@ -227,7 +252,7 @@ export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
       if (job.status === 'failed') {
         return { ok: false, error: job.error?.message ?? 'Analysis job failed.' }
       }
-      const waitRes = await waitForAnalysisJobCompletion(job.jobId, signal)
+      const waitRes = await waitForAnalysisJobCompletion(job.jobId, projectId, signal)
       if (!waitRes.ok) {
         return waitRes
       }
@@ -603,7 +628,8 @@ export async function runAutoEditWorkflow(
     }
   }
 
-  emit('completed', 'Auto Edit draft ready for review and manual apply.')
+  if (options.signal?.aborted) return { ok: false, cancelled: true, failedStage: 'compiling_draft', message: 'Workflow cancelled.', warnings }
+  emit('completed', 'AI edit compiled and validated.')
   return {
     ok: true,
     plan: planRes.data,
@@ -815,13 +841,14 @@ export async function runCreativeDirectionExecutionWorkflow(
     }
   }
 
+  if (options.signal?.aborted) return { ok: false, cancelled: true, failedStage: 'compiling_draft', message: 'Workflow cancelled.', warnings }
   options.onProgress?.({
     stage: 'completed',
     stageIndex: 2,
     totalStages: 2,
     assetId: null,
     assetFileName: null,
-    message: 'Creative Edit draft ready for review and manual apply.',
+    message: 'Creative edit compiled and validated.',
     elapsedMs: Date.now() - startMs,
     warnings
   })

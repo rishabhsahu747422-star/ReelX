@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CreativeDirectionProposal, CreativeEditPlan } from '@shared/creativeEditPlan'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
 import {
@@ -20,11 +20,14 @@ import {
 } from '../src/renderer/src/lib/autoEditActions'
 import {
   runAutoEditWorkflow,
+  createDefaultCreativeWorkflowDeps,
   runCreativeDirectionExecutionWorkflow,
   runCreativeDirectionsWorkflow,
   type CreativeWorkflowDeps
 } from '../src/renderer/src/lib/creativeWorkflow'
 import { useProjectStore } from '../src/renderer/src/store/projectStore'
+import { finalizeStudioEdit, makeStudioExportRequest } from '../src/renderer/src/lib/studioGeneration'
+import { useTimelineStore } from '../src/renderer/src/store/timelineStore'
 
 let tempDir = ''
 let clipAPath = ''
@@ -282,6 +285,22 @@ beforeEach(() => {
 })
 
 describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
+  it('reconciles a worker job completed before the progress subscription', async () => {
+    const unsubscribe = vi.fn()
+    vi.stubGlobal('window', { reelx: { analysis: {
+      submitJob: async () => ({ ok: true, data: { job: { jobId: 'fast-job', status: 'processing' } } }),
+      onJobUpdated: () => unsubscribe,
+      getStatus: async () => ({ ok: true, data: { jobs: [{ jobId: 'fast-job', status: 'completed', fromCache: false }] } })
+    } } })
+    try {
+      const result = await createDefaultCreativeWorkflowDeps().runAnalysisJob({
+        projectId: 'proj', assetId: 'asset', filePath: 'fixture.mp4', analysisType: 'scene_detection'
+      })
+      expect(result).toEqual({ ok: true, fromCache: false })
+      expect(unsubscribe).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('enforces strictly sequential GPU/analysis execution (max concurrency = 1) and compiles real draft', async () => {
     const project = makeProject()
     const understanding = makeUnderstanding(project)
@@ -552,7 +571,64 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
     expect(useProjectStore.getState().textOverlays).toHaveLength(1)
   })
 
-  it('completes Auto Edit -> Atomic Apply -> Sidecar Persist -> Separate Explicit FFmpeg Render (never auto-rendered)', async () => {
+  it('Studio automatically applies a validated edit and requests export only after commit', async () => {
+    const project = makeProject()
+    useProjectStore.getState().setLoadedProject(project, path.join(tempDir, 'studio.reelx.json'))
+    const compiled = compileCreativeEditPlanToDraft({ plan: makePlan(project), project, currentProjectFingerprint: FP })
+    expect(compiled.ok).toBe(true)
+    if (!compiled.ok) return
+    const renderRequests: string[] = []
+    const result = await finalizeStudioEdit(compiled.draft, {
+      outputPath: 'studio.mp4',
+      validation: async () => ({ ok: true, data: { valid: true, errors: [], warnings: [] } }),
+      onRender: (output) => {
+        const current = useProjectStore.getState()
+        expect(current.activeProject?.tracks[0]?.clips).toHaveLength(2)
+        expect(current.textOverlays).toHaveLength(1)
+        expect(useTimelineStore.getState().previewMode).toBe('timeline')
+        const request = makeStudioExportRequest(current.activeProject!, output, current.clipEffects, current.textOverlays, true)
+        expect(request.settings).toMatchObject({ width: 640, height: 360, overwriteConfirmed: false, normalizeLoudness: true })
+        expect(request.clipEffectsByClipId).toEqual(current.clipEffects)
+        expect(request.textOverlays).toEqual(current.textOverlays)
+        expect(request.preferNvenc).toBe(true)
+        renderRequests.push(output)
+      }
+    })
+    expect(result.ok).toBe(true)
+    expect(renderRequests).toEqual(['studio.mp4'])
+    expect(useProjectStore.getState().undoStack).toHaveLength(1)
+    const duplicate = await finalizeStudioEdit(compiled.draft, { outputPath: 'studio.mp4', onRender: (output) => renderRequests.push(output) })
+    expect(duplicate.ok).toBe(false)
+    expect(renderRequests).toHaveLength(1)
+  })
+
+  it('Studio never renders when authoritative validation fails or cancellation arrives before commit', async () => {
+    const project = makeProject()
+    useProjectStore.getState().setLoadedProject(project, path.join(tempDir, 'studio-cancel.reelx.json'))
+    const compiled = compileCreativeEditPlanToDraft({ plan: makePlan(project), project, currentProjectFingerprint: FP })
+    expect(compiled.ok).toBe(true)
+    if (!compiled.ok) return
+    const output: string[] = []
+    const failed = await finalizeStudioEdit(compiled.draft, {
+      outputPath: 'studio.mp4', onRender: (file) => output.push(file),
+      validation: async () => ({ ok: true, data: { valid: false, errors: ['Rejected'], warnings: [] } })
+    })
+    expect(failed.ok).toBe(false)
+    const ctrl = new AbortController()
+    const cancelled = await finalizeStudioEdit(compiled.draft, {
+      signal: ctrl.signal, outputPath: 'studio.mp4', onRender: (file) => output.push(file),
+      validation: async () => {
+        ctrl.abort()
+        return { ok: true, data: { valid: true, errors: [], warnings: [] } }
+      }
+    })
+    expect(cancelled.ok).toBe(false)
+    expect(output).toEqual([])
+    expect(useProjectStore.getState().activeProject?.tracks[0]?.clips).toEqual([])
+    expect(useProjectStore.getState().undoStack).toEqual([])
+  })
+
+  it('completes AI edit -> atomic apply -> sidecar persistence -> real FFmpeg studio export', async () => {
     if (!hasFfmpeg) return
     const project = makeProject()
     useProjectStore.getState().setLoadedProject(project, path.join(tempDir, 'auto.reelx.json'))
@@ -591,27 +667,13 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
     expect(Object.keys(await reloaded.getProjectEffects(editedProject.id))).toHaveLength(2)
     expect(await reloaded.getProjectTextOverlays(editedProject.id)).toHaveLength(1)
 
-    // Separate explicit FFmpeg Render (NVENC preferred with CPU fallback)
+    // The same MP4 request constructed by the automatic studio export path (real FFmpeg).
     const outPath = path.join(tempDir, 'm196_auto_edit_final.mp4')
     const service = new ExportService()
     const renderResult = await new Promise<{ status: string; error: string | null }>((resolve, reject) => {
       void service
         .startExport({
-          project: editedProject,
-          settings: {
-            outputPath: outPath,
-            width: 640,
-            height: 360,
-            fpsNumerator: 30,
-            fpsDenominator: 1,
-            quality: 'fast',
-            audioSampleRate: 48000,
-            audioBitrateKbps: 128,
-            overwriteConfirmed: true
-          },
-          clipEffectsByClipId: clipEffects,
-          textOverlays,
-          preferNvenc: true,
+          ...makeStudioExportRequest(editedProject, outPath, clipEffects, textOverlays, true),
           onProgress: () => undefined,
           onCompleted: (ev) => resolve({ status: ev.status, error: ev.error })
         })
