@@ -1,4 +1,6 @@
 import type { BrowserWindow } from 'electron'
+import type { ReferenceLibrary } from '../services/referenceLibrary'
+import { registerReferenceHandlers } from './referenceHandlers'
 import type { AiProviderService } from '../services/ai/aiProviderService'
 import type { AiEditPlanService } from '../services/ai/editPlanService'
 import type { CreativePlanService } from '../services/ai/creativePlanService'
@@ -27,6 +29,7 @@ import { registerProjectHandlers } from './projectHandlers'
 import { registerWindowHandlers } from './windowHandlers'
 
 export function registerIpcHandlers(options: {
+  referenceLibrary: ReferenceLibrary
   projectService: ProjectService
   thumbnailService: ThumbnailService
   mediaStreamRegistry: MediaStreamRegistry
@@ -47,6 +50,7 @@ export function registerIpcHandlers(options: {
   onForceClose: (win: BrowserWindow) => void
 }): void {
   registerAppHandlers()
+  registerReferenceHandlers(options.referenceLibrary)
   registerWindowHandlers(options.onForceClose)
   registerProjectHandlers(options.projectService)
   registerMediaHandlers(options.thumbnailService, options.mediaStreamRegistry)

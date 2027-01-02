@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { getStudioInstructionMode, permitsSuggestedText, TRANSCRIPT_CAPTION_REQUEST } from './studioModes'
-import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes } from './creativeFinishing'
+import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes, selectSoundAccentCuts } from './creativeFinishing'
 import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
   DEFAULT_CONTENT_FORMAT_REGISTRY,
@@ -68,7 +68,8 @@ export const CREATIVE_TIMELINE_DRAFT_SCHEMA_VERSION = 1 as const
 
 export const CreativeFinishingOptionsSchema = z.object({
   autoCaptions: z.boolean(),
-  musicAssetId: z.string().min(1).max(128).nullable()
+  musicAssetId: z.string().min(1).max(128).nullable(),
+  soundAccentAssetId: z.string().min(1).max(128).nullable().optional()
 }).strict()
 export type CreativeFinishingOptions = z.infer<typeof CreativeFinishingOptionsSchema>
 
@@ -163,6 +164,7 @@ export const CreativeDraftExecutionReportSchema = z
     textOverlayCount: z.number().int().nonnegative(),
     generatedCaptionCount: z.number().int().nonnegative().optional(),
     musicClipCount: z.number().int().nonnegative().optional(),
+    soundAccentClipCount: z.number().int().nonnegative().optional(),
     preservedUnrelatedClipCount: z.number().int().nonnegative(),
     totalOutputDurationUs: z.number().int().nonnegative(),
     rawSequenceDurationUs: z.number().int().nonnegative().optional(),
@@ -483,7 +485,7 @@ export function compileCreativeEditPlanToDraft(params: {
   // Clone canonical tracks without mutating input project
   const nextTracks: Track[] = structuredClone(project.tracks.filter((track) =>
     !(params.finishingOptions && placementMode === 'replace_timeline' &&
-      track.type === 'audio' && track.id.startsWith('cmusic_') && track.name === 'AI music bed')
+      track.type === 'audio' && ((track.id.startsWith('cmusic_') && track.name === 'AI music bed') || (track.id.startsWith('csfx_') && track.name === 'AI sound accents')))
   )) as Track[]
   const nextTargetTrack = nextTracks.find((t) => t.id === targetTrack.id)!
   let preservedUnrelatedClipCount = 0
@@ -993,6 +995,37 @@ export function compileCreativeEditPlanToDraft(params: {
     if (durationUs < totalOutputDurationUs) sanitizedWarnings.push('Music is shorter than the edit; it fades out naturally and original audio continues. No automatic looping.')
     if (totalTransitionOverlapUs > 0) sanitizedWarnings.push('Music ducking follows rendered crossfade timing; live playback uses the uncompressed timeline.')
   }
+  let soundAccentClipCount = 0
+  if (params.finishingOptions?.soundAccentAssetId) {
+    const accent = project.assets.find(a => a.id === params.finishingOptions?.soundAccentAssetId)
+    const durationUs = accent ? Math.min(accent.durationUs, params.authoritativeDurationsByAssetId?.[accent.id] ?? accent.durationUs) : 0
+    if (!accent || accent.mediaType !== 'audio' || durationUs < 80_000 || durationUs > 2_000_000 || accent.id === params.finishingOptions.musicAssetId) {
+      return { ok: false, code: 'INVALID_PROJECT', errors: ['Choose a separate imported sound effect between 0.08 and 2 seconds.'] }
+    }
+    // The current timeline and rendered crossfades use different clocks.
+    // Do not mis-sync accents or place them on unanalyzed speech-first edits.
+    // Only add automatically when safe in BOTH preview and export.
+    const speechFirst = formatProfileForValidation.audioStrategy === 'speech_first' || getStudioInstructionMode(plan.customInstructions) === 'quick'
+    const placements = totalTransitionOverlapUs > 0 || (speechFirst && speech.length === 0)
+      ? [] : selectSoundAccentCuts(proposedClips, speech, durationUs)
+    if (placements.length === 0) sanitizedWarnings.push('No safe hard-cut sound accent positions were available; the selected sound was not added.')
+    else {
+      const suffix = deterministicHashHex(`${plan.planId}|${sequenceStartUs}|${accent.id}|sfx`)
+      let trackId = `csfx_${suffix}`
+      while (nextTracks.some(track => track.id === trackId || track.clips.some(clip => placements.some((_, i) => clip.id === `${trackId}_${i}`)))) trackId += '_'
+      const clips = placements.map((at, i) => {
+        const id = `${trackId}_${i}`
+        prunedEffects[id] = [
+          ClipEffectInstanceSchema.parse({ id: `cfx_${id}_gain`, toolId: 'audio.gain', enabled: true, params: { gainLinear: 0.22 } }),
+          ClipEffectInstanceSchema.parse({ id: `cfx_${id}_fade`, toolId: 'audio.fade', enabled: true, params: { fadeInUs: Math.min(15_000, Math.floor(durationUs / 3)), fadeOutUs: Math.min(70_000, Math.floor(durationUs / 3)) } })
+        ]
+        attachedEffectCount += 2
+        return { id, assetId: accent.id, timelineStartUs: at, sourceStartUs: 0, sourceEndUs: durationUs, playbackRate: 1 }
+      })
+      nextTracks.push({ id: trackId, type: 'audio', name: 'AI sound accents', order: Math.max(-1, ...nextTracks.map(track => track.order)) + 1, hidden: false, muted: false, clips })
+      soundAccentClipCount = clips.length
+    }
+  }
   for (let i = 0; i < plan.textSuggestions.length; i += 1) {
     const sug = plan.textSuggestions[i]!
     if (getStudioInstructionMode(plan.customInstructions) &&
@@ -1092,7 +1125,7 @@ export function compileCreativeEditPlanToDraft(params: {
       attachedEffectCount,
       skippedEffectCount: skippedEffects.length,
       textOverlayCount: proposedTextOverlays.length,
-      ...(params.finishingOptions ? { generatedCaptionCount: captions.length, musicClipCount } : {}),
+      ...(params.finishingOptions ? { generatedCaptionCount: captions.length, musicClipCount, soundAccentClipCount } : {}),
       preservedUnrelatedClipCount,
       totalOutputDurationUs,
       rawSequenceDurationUs,

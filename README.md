@@ -38,6 +38,19 @@ ReelX is a local-first Windows desktop AI video editor built with **Electron**, 
 
 Go to **Settings** for AI providers, Ollama models, project storage and local media toolchain diagnostics.
 
+### Editing intelligence and reference library
+
+The four Home workflows use eight original ReelX editorial recipes, including speech story, workout montage, physique/flex, gym vlog, motivational, transformation, fitness education and general/custom. The recipes guide the same candidate-constrained planner; they do not relax source, timing or story validation. With grading enabled, ReelX supplies a mild editable format-specific color finish if the model omits one, and restrains default AI grades unless the user specifies a look.
+
+1. Open **Settings → Editing intelligence** and click **Create folders**. The Windows default is `E:\ReelX\AI-Knowledge`; use **Change folder** if that drive is unavailable.
+2. Place finished example videos you own or are permitted to use in the matching category subfolders shown in Settings. Start with 3–5 good examples per relevant format (e.g. `speech_story` for talking-head, `physique_flex` for posing, `workout_montage` for workout reels).
+3. Click **Analyze references**. Up to eight videos per category are sampled (first 120 seconds at a sparse scene-change rate); unchanged videos are cached. Missing/changed files are not used until refreshed. The index is stored locally in app data.
+4. In an editing mode, import the **raw** source footage separately. The planner receives only aggregate matching-format cut pacing, never reference frames, speech, audio, file names or paths. The per-run **Reference pacing** toggle disables this guidance when indexed examples exist. Speech-first editing never shortens complete utterances just to match reference pace.
+
+This is retrieval of measured style signals and original skill guidance, not LLM weight training, a video-to-video style clone, a third-party effects library or a full visual quality judge. Scene-change detection is approximate and can mistake sudden motion or lighting changes for cuts. No reference media is inserted into the output. No external effects code, music, or sound assets are bundled with these recipes.
+
+**Sound accents:** Import a separate, permitted sound effect of 0.08–2 seconds, choose it in the workflow's Sound accents selector, and ReelX adds sparse, low-gain clips to an editable AI sound accents track. It avoids detected dialogue and skips accents when crossfade timing or unverified speech makes alignment unsafe. The generated sound track is replaced when regenerating in replace mode. No sounds are invented, downloaded or reused from reference videos.
+
 **Finishing an edit:** the speech transcription option now also creates editable, clip-bound captions from complete transcript segments in selected shots. Partial sentences without word timing are omitted. Import an audio file you own or are licensed to use and select it in **Background music** to add a real audio track with gain automation, speech-aware ducking and fades. Short audio is not automatically looped. Replace mode replaces the earlier generated AI music bed as well as the selected video track and existing overlays; manually created audio tracks are preserved. Solo is preview-only and never changes the saved/exported mix. Crossfade playback still uses the uncompressed live timeline; caption export timestamps and generated music automation use rendered timing. Live visual preview is not yet frame-identical to FFmpeg for all effects.
 
 If generation fails, select **Copy error details** in AI Studio and share the resulting diagnostic text after reviewing it. This includes the failed stage, error, active workflow options and warnings; it does not include API keys or media content.

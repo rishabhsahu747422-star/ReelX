@@ -29,7 +29,7 @@ export function permitsSuggestedText(instructions: string, formatId: string): bo
 
 export function buildModeInstructions(mode: StudioMode, preferences: {
   instructions: string; contentType: string; creativeStyle: string; targetSeconds: string;
-  speech: boolean; captions: boolean; trimSilence: boolean; grading: boolean; energy: string
+  speech: boolean; captions: boolean; trimSilence: boolean; grading: boolean; energy: string; useReferences?: boolean
 }): string {
   const p = preferences
   const parts: string[] = []
@@ -42,6 +42,7 @@ export function buildModeInstructions(mode: StudioMode, preferences: {
   }
   if (mode === 'creative') parts.push('Visual-first ' + p.creativeStyle + ' edit; ' + p.energy + ' pacing. Select visually strong shots and use supported motion and transitions.')
   if (mode === 'prompt') parts.push('Follow the user instructions with supported editing capabilities; report unsupported requests.')
+  if (p.useReferences === false) parts.push('Do not use reference pacing for this edit.')
   if (p.grading) parts.push('Apply appropriate supported color correction or grading.')
   if (p.targetSeconds !== 'auto') parts.push('Aim for ' + p.targetSeconds + ' seconds, subject to valid footage and timeline constraints.')
   if (p.speech) parts.push('Use available speech evidence.')

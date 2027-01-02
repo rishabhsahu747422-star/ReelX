@@ -111,6 +111,7 @@ import type {
  * Future milestones will add export:* and task:* namespaces here.
  */
 export const IPC_CHANNELS = {
+  references: { status: 'references:v1:status', choose: 'references:v1:choose', initialize: 'references:v1:initialize', refresh: 'references:v1:refresh', cancel: 'references:v1:cancel' },
   app: {
     getInfo: 'app:v1:get-info',
     getDiagnostics: 'app:v1:get-diagnostics',
@@ -236,6 +237,13 @@ export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcError 
  * Never expose ipcRenderer, Node.js globals, fs, or shell primitives.
  */
 export interface ReelXPreloadApi {
+  readonly references: {
+    status: () => Promise<IpcResult<import('./editorialKnowledge').ReferenceStatus>>
+    choose: () => Promise<IpcResult<import('./editorialKnowledge').ReferenceStatus | null>>
+    initialize: () => Promise<IpcResult<import('./editorialKnowledge').ReferenceStatus>>
+    refresh: () => Promise<IpcResult<import('./editorialKnowledge').ReferenceStatus>>
+    cancel: () => Promise<IpcResult<boolean>>
+  }
   readonly app: {
     getInfo: () => Promise<IpcResult<AppInfoResponse>>
     getDiagnostics: () => Promise<IpcResult<SystemDiagnostics>>

@@ -112,6 +112,13 @@ function getApi(): Window['reelx'] {
 }
 
 export const bridge = {
+  references: {
+    status: () => getApi().references.status(),
+    choose: () => getApi().references.choose(),
+    initialize: () => getApi().references.initialize(),
+    refresh: () => getApi().references.refresh(),
+    cancel: () => getApi().references.cancel()
+  },
   getAppInfo: (): Promise<IpcResult<AppInfoResponse>> => getApi().app.getInfo(),
   getDiagnostics: (): Promise<IpcResult<SystemDiagnostics>> => getApi().app.getDiagnostics(),
   ping: (nonce: string): Promise<IpcResult<PingResponse>> => getApi().app.ping({ nonce }),

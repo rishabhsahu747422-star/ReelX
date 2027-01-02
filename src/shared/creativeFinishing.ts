@@ -130,3 +130,22 @@ export function createMusicGainKeyframes(
     interpolation: 'linear' as const
   }))
 }
+
+/** Sparse cut accents, never on known dialogue. A user-selected short audio
+ * asset is reused only at editorial reveals or meaningful source changes. */
+export function selectSoundAccentCuts(
+  clips: readonly CreativeDraftProposedClip[],
+  speech: ReadonlyArray<{ startUs: number; endUs: number }>,
+  accentDurationUs: number
+): number[] {
+  const result: number[] = []
+  for (let i = 1; i < clips.length && result.length < 4; i++) {
+    const clip = clips[i]!, prev = clips[i - 1]!
+    const at = clip.timelineStartUs
+    const meaningful = ['peak', 'ending'].includes(clip.role) || clip.assetId !== prev.assetId
+    if (!meaningful || clip.durationUs < accentDurationUs || (result.length && at - result.at(-1)! < 4_000_000)) continue
+    if (speech.some(s => s.startUs < at + accentDurationUs + 150_000 && s.endUs > at - 150_000)) continue
+    result.push(at)
+  }
+  return result
+}

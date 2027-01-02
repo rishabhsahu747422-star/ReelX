@@ -759,7 +759,7 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
         }).success
       ).toBe(false)
 
-      const makeAutoService = (responder: (req: Parameters<AiProvider['generateText']>[0], callIdx: number) => string, und: ProjectFootageUnderstanding) => {
+      const makeAutoService = (responder: (req: Parameters<AiProvider['generateText']>[0], callIdx: number) => string, und: ProjectFootageUnderstanding, refs: import("@shared/editorialKnowledge").ReferenceMetrics[] = []) => {
         let calls = 0
         const recorded: Array<Parameters<AiProvider['generateText']>[0]> = []
         const stubProvider: AiProvider = {
@@ -812,7 +812,8 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
           analysisJobQueue: fakeQueue,
           footageUnderstandingService: fakeFu,
           store: new CreativePlanStore(path.join(sub, 'plans.json')),
-          maxCorrectionRetries: 2
+          maxCorrectionRetries: 2,
+          referenceLibrary: { metrics: async () => refs }
         })
         return { service, recorded }
       }
@@ -944,7 +945,7 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
             playbackRate:1.25,rationale:'Complete spoken thought',recommendedEffects:[]})),
           textSuggestions: [{selectionIndex:0,kind:'title',text:'10-Minute Cardio Routine',rationale:'Generic title'}]
         })
-      }, mixed.understanding)
+      }, mixed.understanding, [{category:'speech_story',durationSec:15,cutCount:9,medianShotSec:1.2,width:1080,height:1920,hasAudio:true}])
       const quickPlan = await quick.generateAutoPlan({project:mixed.project,provider:'ollama',model:'qwen3:4b',
         customInstructions:buildModeInstructions('quick',{instructions:'',contentType:'Vlog',creativeStyle:'Gym & Fitness',
           targetSeconds:'auto',speech:true,captions:true,trimSilence:true,grading:true,energy:'Dynamic'})})
@@ -954,6 +955,24 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       expect(quickPlan.shotSelections.map(s => s.assetId)).toEqual(mixed.project.assets.map(a=>a.id))
       expect(quickPlan.shotSelections.every(s=>s.playbackRate===1)).toBe(true)
       expect(quickPlan.textSuggestions).toEqual([])
+      expect(quickCalls[0]!.systemPrompt).toContain('REELX EDITORIAL SKILL: Talking head / story')
+      expect(quickCalls[0]!.systemPrompt).toContain('median detected shot length 1.20s')
+      expect(quickCalls[0]!.systemPrompt).toContain('Do not shorten complete speech')
+      expect(quickPlan.shotSelections.every(s=>s.recommendedEffects.some(fx=>fx.toolId==='color.basic'))).toBe(true)
+
+      const {service: refService, recorded: refCalls} = makeAutoService(req => {
+        if ((req.systemPrompt ?? '').includes('Step 1: Format Selection')) return JSON.stringify({selectedFormatId:'workout_montage',rationale:'Workout footage'})
+        return JSON.stringify({...baseAuto,selections:[
+          {candidateId:'C1',role:'hook',playbackRate:1,rationale:'Opening press',recommendedEffects:[]},
+          {candidateId:'C2',role:'ending',playbackRate:1,rationale:'Closing exercise',recommendedEffects:[]}
+        ]})
+      }, understanding, [{category:'workout_montage',durationSec:15,cutCount:9,medianShotSec:1.2,width:1080,height:1920,hasAudio:true}])
+      const studio = {instructions:'',contentType:'Vlog',creativeStyle:'Gym & Fitness',targetSeconds:'auto',speech:false,captions:false,trimSilence:true,grading:true,energy:'Dynamic'}
+      const refPlan = await refService.generateAutoPlan({project,provider:'ollama',model:'qwen3:4b',customInstructions:buildModeInstructions('auto',studio)})
+      expect(refCalls.at(-1)!.systemPrompt).toContain('median detected shot length 1.20s')
+      expect(refPlan.shotSelections.every(s=>s.recommendedEffects.some(fx=>fx.toolId==='color.basic'))).toBe(true)
+      await refService.generateAutoPlan({project,provider:'ollama',model:'qwen3:4b',customInstructions:buildModeInstructions('auto',{...studio,useReferences:false})})
+      expect(refCalls.at(-1)!.systemPrompt).not.toContain('median detected shot length')
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true })
     }

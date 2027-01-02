@@ -132,7 +132,7 @@ export class CreativeTimelineDraftService {
 
     const durations = await this.probeAssetDurations(
       request.project,
-      [...plan.shotSelections.map((s) => s.assetId), ...(request.finishingOptions?.musicAssetId ? [request.finishingOptions.musicAssetId] : [])]
+      [...plan.shotSelections.map((s) => s.assetId), ...(request.finishingOptions?.musicAssetId ? [request.finishingOptions.musicAssetId] : []), ...(request.finishingOptions?.soundAccentAssetId ? [request.finishingOptions.soundAccentAssetId] : [])]
     )
 
     const signals = await this.gatherEditorialSignals(
@@ -221,7 +221,7 @@ export class CreativeTimelineDraftService {
     try {
       durations = await this.probeAssetDurations(
         project,
-        [...plan.shotSelections.map((s) => s.assetId), ...(draft.finishingOptions?.musicAssetId ? [draft.finishingOptions.musicAssetId] : [])]
+        [...plan.shotSelections.map((s) => s.assetId), ...(draft.finishingOptions?.musicAssetId ? [draft.finishingOptions.musicAssetId] : []), ...(draft.finishingOptions?.soundAccentAssetId ? [draft.finishingOptions.soundAccentAssetId] : [])]
       )
     } catch (err) {
       errors.push(err instanceof Error ? err.message : 'Unable to probe source media assets.')

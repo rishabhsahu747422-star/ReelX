@@ -107,6 +107,13 @@ import type {
 } from '../shared/schemas'
 
 const api: ReelXPreloadApi = {
+  references: {
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.references.status),
+    choose: () => ipcRenderer.invoke(IPC_CHANNELS.references.choose),
+    initialize: () => ipcRenderer.invoke(IPC_CHANNELS.references.initialize),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.references.refresh),
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.references.cancel)
+  },
   app: {
     getInfo: (): Promise<IpcResult<AppInfoResponse>> =>
       ipcRenderer.invoke(IPC_CHANNELS.app.getInfo),

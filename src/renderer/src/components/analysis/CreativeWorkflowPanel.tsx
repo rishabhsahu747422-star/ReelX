@@ -771,7 +771,7 @@ export function CreativeWorkflowPanel({
                 </Badge>
                 <Badge tone="neutral" className="text-[9.5px]">
                   {activeDraft.executionReport.attachedEffectCount} FX ·{' '}
-                  {activeDraft.executionReport.textOverlayCount} text · {activeDraft.executionReport.musicClipCount ?? 0} music
+                  {activeDraft.executionReport.textOverlayCount} text · {activeDraft.executionReport.musicClipCount ?? 0} music · {activeDraft.executionReport.soundAccentClipCount ?? 0} accents
                 </Badge>
               </div>
               <p className="mt-1 text-[11px] text-[#A3A8B3]">{activePlan.creativeConcept}</p>

@@ -20,6 +20,8 @@ import {
   sanitizeAssText,
   type TextOverlay
 } from '@shared/textOverlays'
+import { finishSkillShots } from '@shared/editorialKnowledge'
+import { buildModeInstructions } from '@shared/studioModes'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
 import { computeProjectRevision } from '@shared/timelineDraft'
 import type { AssetFootageUnderstanding } from '@shared/footageUnderstanding'
@@ -771,6 +773,38 @@ describe('M19.5 — Real FFmpeg Renders & FFprobe Verification', () => {
     expect(meta.audioCodec).toBeTruthy()
     expect(meta.durationUs).toBeGreaterThan(5_800_000)
   }, 30_000)
+
+  it('renders editable user-selected sound accents and skill color finishing on hard cuts', async () => {
+    if (!hasFfmpeg) return
+    const accentPath = path.join(tempDir, 'accent.wav')
+    runFfmpeg(['-f','lavfi','-i','sine=frequency=1300:sample_rate=48000:duration=0.4',accentPath])
+    const accent = {...await analyzeMediaFile(accentPath), id:'asset_accent'}
+    const project = makeFixtureProject([...makeAssets(),accent])
+    const plan = makeCreativePlan({ textSuggestions: [], customInstructions: buildModeInstructions('creative', {
+      instructions:'',contentType:'Vlog',creativeStyle:'Gym & Fitness',targetSeconds:'auto',speech:false,captions:false,trimSilence:true,grading:true,energy:'Dynamic'
+    }) })
+    plan.shotSelections = finishSkillShots(plan.shotSelections.map(shot=>({...shot,recommendedEffects:[]})), 'workout_montage', plan.customInstructions)
+    const request = {plan,project,currentProjectFingerprint:FINGERPRINT_A,finishingOptions:{autoCaptions:false,musicAssetId:null,soundAccentAssetId:accent.id}}
+    const result=compileCreativeEditPlanToDraft(request)
+    if(!result.ok) throw new Error(result.errors.join('; '))
+    const {draft}=result
+    expect(draft.executionReport.soundAccentClipCount).toBe(1)
+    const track=draft.proposedNextTracks.find(t=>t.name==='AI sound accents')!
+    expect(track.clips[0]).toMatchObject({assetId:accent.id,timelineStartUs:draft.proposedClips[1]!.timelineStartUs})
+    expect(draft.proposedNextClipEffects[track.clips[0]!.id]?.map(f=>f.toolId)).toEqual(['audio.gain','audio.fade'])
+    expect(draft.proposedNextClipEffects[draft.proposedClips[0]!.clipId]?.[0]?.toolId).toBe('color.basic')
+    const edited={...project,tracks:draft.proposedNextTracks}
+    expect(compileCreativeEditPlanToDraft({...request,project:edited,placementMode:'replace_timeline'})).toMatchObject({ok:true,draft:{executionReport:{soundAccentClipCount:1}}})
+    const out=path.join(tempDir,'out_skill_accent.mp4')
+    const settings:ExportSettings={outputPath:out,width:640,height:360,fpsNumerator:30,fpsDenominator:1,quality:'fast',audioSampleRate:48000,audioBitrateKbps:128,overwriteConfirmed:true}
+    const rp=compileRenderPlan(edited,settings)
+    if(!rp.ok) throw new Error(rp.message)
+    expect(rp.plan.audioSegments.some(seg=>seg.assetId===accent.id)).toBe(true)
+    const res=await waitExport(new ExportService(),{project:edited,settings,clipEffectsByClipId:draft.proposedNextClipEffects})
+    expect(res.error).toBeNull()
+    expect(res.status).toBe('completed')
+    expect((await analyzeMediaFile(out)).audioCodec).toBeTruthy()
+  },30_000)
 
   it('exports 16:9 landscape clip into real 9:16 portrait (360x640) fill/crop with ZERO black bars', async () => {
     if (!hasFfmpeg) return

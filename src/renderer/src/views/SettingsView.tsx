@@ -16,6 +16,7 @@ import { bridge } from '../lib/bridge'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { AiProviderSettingsSection } from '../components/settings/AiProviderSettingsSection'
+import { ReferenceLibrarySettingsSection } from '../components/settings/ReferenceLibrarySettingsSection'
 import { ProjectStorageSettingsSection } from '../components/settings/ProjectStorageSettingsSection'
 
 interface SettingsViewProps {
@@ -137,6 +138,7 @@ export function SettingsView({
         )}
 
         <ProjectStorageSettingsSection />
+        <ReferenceLibrarySettingsSection />
 
         {/* Media Toolchain */}
         <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#17181C] p-5">

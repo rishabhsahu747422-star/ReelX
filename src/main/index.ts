@@ -6,6 +6,7 @@ import { createMainWindow, forceCloseWindow } from './window'
 import { buildContentSecurityPolicy } from './services/security'
 import { RecentProjectsStore } from './services/recentProjectsStore'
 import { ProjectStorageStore, defaultProjectDirectory } from './services/projectStorageStore'
+import { ReferenceLibrary, defaultReferenceDirectory } from './services/referenceLibrary'
 import { ProjectService } from './services/projectService'
 import { ThumbnailService } from './services/thumbnailService'
 import { EditingToolsStore } from './services/editingToolsStore'
@@ -64,6 +65,7 @@ if (!gotSingleInstanceLock) {
   let analysisJobQueue: AnalysisJobQueue | null = null
   let workerService: WorkerService | null = null
   let aiProviderService: AiProviderService | null = null
+  let referenceLibrary: ReferenceLibrary | null = null
 
   app.on('second-instance', () => {
     if (!primaryWindow || primaryWindow.isDestroyed()) return
@@ -80,6 +82,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('will-quit', () => {
+    referenceLibrary?.cancel()
     aiProviderService?.dispose()
     analysisJobQueue?.dispose()
     workerService?.dispose()
@@ -210,7 +213,9 @@ if (!gotSingleInstanceLock) {
     const creativePlanStore = new CreativePlanStore(
       path.join(app.getPath('userData'), 'creative-edit-plans.json')
     )
+    referenceLibrary = new ReferenceLibrary(app.getPath('userData'), defaultReferenceDirectory(process.platform, app.getPath('documents')))
     const creativePlanService = new CreativePlanService({
+      referenceLibrary,
       aiProviderService,
       analysisJobQueue,
       footageUnderstandingService,
@@ -233,6 +238,7 @@ if (!gotSingleInstanceLock) {
     )
 
     registerIpcHandlers({
+      referenceLibrary,
       projectService,
       thumbnailService,
       mediaStreamRegistry,

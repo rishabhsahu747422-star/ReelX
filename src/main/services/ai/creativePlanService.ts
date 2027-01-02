@@ -34,6 +34,8 @@ import {
 } from '@shared/creativeEditPlan'
 import { buildEditorialBudget, describeEditorialBudget, validateEditorialBudget, MAX_EDIT_CANDIDATES } from '@shared/editorialBudget'
 import { getStudioInstructionMode, permitsSuggestedText } from '@shared/studioModes'
+import { EDITORIAL_SKILLS, makeEditorialBrief, finishSkillShots, reviewSkillShots } from '@shared/editorialKnowledge'
+import type { ReferenceLibrary } from '../referenceLibrary'
 import { materializeWithEditorialRepair } from '@shared/editorialRepair'
 import { getAiDiscoverableToolsSummary } from '@shared/editingTools'
 import {
@@ -63,6 +65,7 @@ export interface CreativePlanServiceOptions {
   store: CreativePlanStore
   formatRegistry?: ContentFormatRegistry
   maxCorrectionRetries?: number
+  referenceLibrary?: Pick<ReferenceLibrary, 'metrics'>
 }
 
 /**
@@ -315,6 +318,7 @@ export class CreativePlanService {
   private readonly store: CreativePlanStore
   private readonly formatRegistry: ContentFormatRegistry
   private readonly maxCorrectionRetries: number
+  private readonly referenceLibrary?: Pick<ReferenceLibrary, 'metrics'>
   private readonly gpuQueue = new SerialInferenceQueue()
   private readonly activeRequestIds = new Map<string, string>()
 
@@ -324,6 +328,7 @@ export class CreativePlanService {
     this.footageUnderstandingService = options.footageUnderstandingService
     this.store = options.store
     this.formatRegistry = options.formatRegistry ?? DEFAULT_CONTENT_FORMAT_REGISTRY
+    this.referenceLibrary = options.referenceLibrary
     this.maxCorrectionRetries = Math.max(0, Math.min(3, options.maxCorrectionRetries ?? MAX_CORRECTION_RETRIES))
   }
 
@@ -475,6 +480,7 @@ export class CreativePlanService {
       'You are ReelX Creative Director. Propose 2 or 3 MEANINGFULLY DIFFERENT creative editing directions grounded strictly in the observed footage facts.',
       'Each proposal MUST differ across multiple dimensions: story structure, opening hook, ending payoff, shot/asset selection, pacing, audio strategy, visual tone, or typography.',
       'Do NOT return near-duplicate plans with renamed titles.',
+      getStudioInstructionMode(params.customInstructions) ? 'Use original ReelX editorial recipes: ' + Object.values(EDITORIAL_SKILLS).map(s => s.label + ': ' + s.rules.split('. ')[0]).join(' | ') : '',
       buildSafetyRulesBlock(this.formatRegistry)
     ].join('\n\n')
 
@@ -504,7 +510,7 @@ export class CreativePlanService {
             messages,
             temperature: attempt === 0 ? 0.5 : 0.1,
             maxTokens: 2048,
-            numCtx: CREATIVE_NUM_CTX,
+            numCtx: getStudioInstructionMode(params.customInstructions) ? 8192 : CREATIVE_NUM_CTX,
             keepAlive: attempt === this.maxCorrectionRetries ? 0 : '30s',
             jsonMode: true,
             jsonSchema: { ...AI_CREATIVE_DIRECTIONS_JSON_SCHEMA },
@@ -757,14 +763,15 @@ export class CreativePlanService {
           )
         }
 
+        const skill = studioMode ? makeEditorialBrief(chosenFormat, params.customInstructions?.split('\n').includes('Do not use reference pacing for this edit.') ? [] : await this.referenceLibrary?.metrics(), params.customInstructions) : null
         const budget = buildEditorialBudget({
           candidates: catalog.candidates, requestedUs: targetDurUs,
-          formatId: chosenFormat.id, targetShotUs: chosenFormat.preferredPacing.targetShotUs
+          formatId: chosenFormat.id, targetShotUs: skill?.targetShotUs ?? chosenFormat.preferredPacing.targetShotUs
         })
         const { minShots: minShotPick, maxShots: maxShotPick } = budget
         const targetNote = ` ${describeEditorialBudget(budget)}`
         const planTokens = Math.max(1280, 500 + 160 * maxShotPick)
-        const planContext = maxShotPick > 12 || catalog.candidates.length > 24 ? 12288 : maxShotPick > 5 || catalog.candidates.length > 10 ? 8192 : CREATIVE_NUM_CTX
+        const planContext = maxShotPick > 12 || catalog.candidates.length > 24 ? 12288 : skill || maxShotPick > 5 || catalog.candidates.length > 10 ? 8192 : CREATIVE_NUM_CTX
 
         const outputSchema = buildAutoCandidateSelectionOutputSchema(catalog)
         const jsonSchema = buildAutoCandidateSelectionJsonSchema(catalog, budget)
@@ -779,6 +786,7 @@ export class CreativePlanService {
           `EDITORIAL DIRECTION: ${chosenFormat.hookStrategy} ${chosenFormat.storytellingStrategy} ${chosenFormat.guidance}`,
           chosenFormat.id === 'speech_story' ? 'Select complete spoken thoughts in chronological source order, without music-first pacing or transitions over words.' : '',
           permitsSuggestedText(params.customInstructions ?? '', chosenFormat.id) ? 'Use text only if explicitly requested or required by the selected format. Do not invent numerical facts.' : 'Set textSuggestions to []. Captions are generated independently from actual transcription; no generic headings or callouts.',
+          skill?.text ?? '',
           'RULES:',
           `1. Pick ${minShotPick} to ${maxShotPick} DISTINCT candidateId values from the catalog below, covering different assets and moments when they strengthen the story. Do NOT repeat a candidateId or pick overlapping ranges.`,
           '2. Do NOT output assetId, sceneId, momentId, shotId, or timestamps — those are materialized automatically.',
@@ -950,7 +958,8 @@ export class CreativePlanService {
             ? ['No complete analyzed speech was available for a speech-led edit. Review the visual selection or add footage with clear dialogue.']
             : chosenFormat.id === 'speech_story' && !catalog.candidates.some(c => c.momentKind === 'speech_utterance')
               ? ['No complete speech fit the analyzed source boundaries; visual moments were used instead.'] : []
-          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings, ...speechWarning]))
+          const finishedShots = finishSkillShots(aiPlanOutput.shotSelections, chosenFormat.id, params.customInstructions ?? '')
+          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings, ...speechWarning, ...reviewSkillShots(finishedShots, params.customInstructions ?? '')]))
           const assetIds = Array.from(new Set(aiPlanOutput.shotSelections.map((s) => s.assetId)))
           const assetFingerprints: Record<string, string> = {}
           for (const a of ctx.understanding.assets) {
@@ -988,7 +997,7 @@ export class CreativePlanService {
             rationale: aiPlanOutput.rationale,
             confidence: aiPlanOutput.confidence,
             estimatedOutputDurationUs,
-            shotSelections: aiPlanOutput.shotSelections,
+            shotSelections: finishedShots,
             textSuggestions: aiPlanOutput.textSuggestions,
             unsupportedCapabilityWarnings,
             warnings,
@@ -1009,6 +1018,8 @@ export class CreativePlanService {
             formatId: saved.selectedFormatId,
             shots: saved.shotSelections.length,
             candidatesAvailable: catalog.candidates.length,
+            referenceCount: skill?.referenceCount ?? 0,
+            editorialTargetShotUs: skill?.targetShotUs ?? null,
             provider: saved.provider,
             model: saved.model,
             fallbackUsed: saved.fallbackUsed
@@ -1090,15 +1101,16 @@ export class CreativePlanService {
       )
     }
 
+    const skill = getStudioInstructionMode(params.customInstructions) ? makeEditorialBrief(formatProfile, params.customInstructions?.split('\n').includes('Do not use reference pacing for this edit.') ? [] : await this.referenceLibrary?.metrics(), params.customInstructions) : null
     const budget = buildEditorialBudget({
       candidates: catalog.candidates, requestedUs: targetDurUs,
-      formatId: formatProfile.id, targetShotUs: formatProfile.preferredPacing.targetShotUs,
+      formatId: formatProfile.id, targetShotUs: skill?.targetShotUs ?? formatProfile.preferredPacing.targetShotUs,
       preferredAssetIds: dir.evidenceAssetIds
     })
     const { minShots: minShotPick, maxShots: maxShotPick } = budget
     const targetNote = ` ${describeEditorialBudget(budget)}`
     const planTokens = Math.max(1280, 500 + 160 * maxShotPick)
-    const planContext = maxShotPick > 12 || catalog.candidates.length > 24 ? 12288 : maxShotPick > 5 || catalog.candidates.length > 10 ? 8192 : CREATIVE_NUM_CTX
+    const planContext = maxShotPick > 12 || catalog.candidates.length > 24 ? 12288 : skill || maxShotPick > 5 || catalog.candidates.length > 10 ? 8192 : CREATIVE_NUM_CTX
 
     const outputSchema = buildCandidateSelectionOutputSchema(catalog)
     const jsonSchema = buildCandidateSelectionJsonSchema(catalog, budget)
@@ -1110,6 +1122,7 @@ export class CreativePlanService {
     const systemPrompt = [
       'You are ReelX Creative Editor (M19.12 Candidate-Constrained Stage 2).',
       `DIRECTION: id=${dir.directionId} format=${dir.formatId} audio=${dir.audioStrategy} hook="${dir.openingHook}" pacing="${dir.pacingStrategy}".${targetNote}`,
+      skill?.text ?? '',
       'RULES:',
       `1. Pick ${minShotPick} to ${maxShotPick} DISTINCT candidateId values from the catalog below. Do NOT repeat a candidateId or pick overlapping ranges.`,
       '2. Do NOT output assetId, sceneId, momentId, shotId, or timestamps — those are materialized automatically.',
@@ -1247,7 +1260,8 @@ export class CreativePlanService {
           }
           if (repaired) logger.info('creative-plans', 'Repaired editorial selection using validated catalog', { shots: validatedSelection.selections.length, durationUs: materialized.estimatedOutputDurationUs })
           const { aiPlanOutput, estimatedOutputDurationUs, unsupportedCapabilityWarnings } = materialized
-          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings]))
+          const finishedShots = finishSkillShots(aiPlanOutput.shotSelections, formatProfile.id, params.customInstructions)
+          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings, ...reviewSkillShots(finishedShots, params.customInstructions)]))
           const assetIds = Array.from(new Set(aiPlanOutput.shotSelections.map((s) => s.assetId)))
           const assetFingerprints: Record<string, string> = {}
           for (const a of ctx.understanding.assets) {
@@ -1285,7 +1299,7 @@ export class CreativePlanService {
             rationale: aiPlanOutput.rationale,
             confidence: aiPlanOutput.confidence,
             estimatedOutputDurationUs,
-            shotSelections: aiPlanOutput.shotSelections,
+            shotSelections: finishedShots,
             textSuggestions: aiPlanOutput.textSuggestions,
             unsupportedCapabilityWarnings,
             warnings,
@@ -1306,6 +1320,8 @@ export class CreativePlanService {
             formatId: saved.selectedFormatId,
             shots: saved.shotSelections.length,
             candidatesAvailable: catalog.candidates.length,
+            referenceCount: skill?.referenceCount ?? 0,
+            editorialTargetShotUs: skill?.targetShotUs ?? null,
             provider: saved.provider,
             model: saved.model,
             fallbackUsed: saved.fallbackUsed
