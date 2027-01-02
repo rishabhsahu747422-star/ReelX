@@ -166,7 +166,12 @@ function computeCleanSceneBounds(params: {
   const sceneDurUs = segment.endUs - segment.startUs
   const curveSamples = sliceActivityCurve(activityCurve, segment.startUs, segment.endUs)
 
-  if (sceneDurUs >= MIN_TRIMMED_SCENE_FOR_ANOMALY_US && curveSamples.length >= 6) {
+  // Coarse long-video samples rank candidates, but cannot justify precise edge trims.
+  if (
+    sceneDurUs >= MIN_TRIMMED_SCENE_FOR_ANOMALY_US &&
+    curveSamples.length >= 6 &&
+    (activityCurve?.sampleIntervalMs ?? Infinity) <= 1000
+  ) {
     // Ignore sample 0 when estimating baseline motion (it's always 0 at clip start).
     const nonzeroMotions = curveSamples.slice(1).map((s) => s.motion)
     const medMotion = median(nonzeroMotions)

@@ -97,7 +97,7 @@ function EffectCard({
         <div className="flex min-w-0 items-center gap-1.5">
           <span
             className={`truncate text-[11px] font-medium ${
-              effect.enabled ? 'text-[#f1f4f9]' : 'text-[#8d98ab] line-through'
+              effect.enabled ? 'text-[#F4F5F6]' : 'text-[#A3A8B3] line-through'
             }`}
           >
             {descriptor.label}
@@ -106,7 +106,7 @@ function EffectCard({
             className={`rounded px-1 py-0.5 text-[9px] font-semibold leading-none ${
               effect.enabled
                 ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-white/[0.06] text-[#8d98ab]'
+                : 'bg-white/[0.06] text-[#A3A8B3]'
             }`}
           >
             {effect.enabled ? 'On' : 'Off'}
@@ -127,7 +127,7 @@ function EffectCard({
             onClick={() => editingToolsActions.toggleClipEffectEnabled(clipId, effect.id)}
             title={effect.enabled ? 'Bypass effect' : 'Enable effect'}
             aria-label={effect.enabled ? `Bypass ${descriptor.label}` : `Enable ${descriptor.label}`}
-            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white"
+            className="flex h-5 w-5 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.08] hover:text-white"
           >
             {effect.enabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
           </button>
@@ -137,7 +137,7 @@ function EffectCard({
             onClick={() => editingToolsActions.reorderClipEffects(clipId, index, index - 1)}
             title="Move up"
             aria-label={`Move ${descriptor.label} up`}
-            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+            className="flex h-5 w-5 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
           >
             <ArrowUp className="h-3 w-3" />
           </button>
@@ -147,7 +147,7 @@ function EffectCard({
             onClick={() => editingToolsActions.reorderClipEffects(clipId, index, index + 1)}
             title="Move down"
             aria-label={`Move ${descriptor.label} down`}
-            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
+            className="flex h-5 w-5 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.08] hover:text-white disabled:opacity-25"
           >
             <ArrowDown className="h-3 w-3" />
           </button>
@@ -156,7 +156,7 @@ function EffectCard({
             onClick={() => editingToolsActions.resetClipEffect(clipId, effect.id)}
             title="Reset parameters"
             aria-label={`Reset ${descriptor.label}`}
-            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.08] hover:text-white"
+            className="flex h-5 w-5 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.08] hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
           </button>
@@ -165,7 +165,7 @@ function EffectCard({
             onClick={() => editingToolsActions.removeEffectFromClip(clipId, effect.id)}
             title="Remove effect"
             aria-label={`Remove ${descriptor.label}`}
-            className="flex h-5 w-5 items-center justify-center rounded text-[#8d98ab] hover:bg-red-500/18 hover:text-red-300"
+            className="flex h-5 w-5 items-center justify-center rounded text-[#A3A8B3] hover:bg-red-500/18 hover:text-red-300"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -181,11 +181,11 @@ function EffectCard({
               : spec.max
           const clampedVal = Math.max(spec.min, Math.min(sliderMax, currentVal))
           const pct = sliderMax > spec.min ? ((clampedVal - spec.min) / (sliderMax - spec.min)) * 100 : 0
-          const trackColor = effect.toolId.startsWith('audio.') ? '#34d399' : '#5b7fff'
+          const trackColor = effect.toolId.startsWith('audio.') ? '#34d399' : '#C4F135'
           return (
             <label key={spec.key} className="block space-y-1 text-[10.5px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#98a3b5]">{spec.label}</span>
+                <span className="text-[#A3A8B3]">{spec.label}</span>
                 <span className="font-mono tabular-nums text-[#e8ecf4]">
                   {formatParamValue(spec, currentVal)}
                 </span>
@@ -333,7 +333,7 @@ export function ClipInspectorPanel({
           <button
             type="button"
             onClick={onClearSelection}
-            className="inline-flex items-center gap-1 text-[11px] text-[#8d98ab] hover:text-[#f1f4f9]"
+            className="inline-flex items-center gap-1 text-[11px] text-[#A3A8B3] hover:text-[#F4F5F6]"
           >
             <ArrowLeft className="h-3 w-3" />
             Project
@@ -346,7 +346,7 @@ export function ClipInspectorPanel({
           </div>
         </div>
 
-        <h3 className="truncate text-[13px] font-semibold text-[#f1f4f9]" title={fileName}>
+        <h3 className="truncate text-[13px] font-semibold text-[#F4F5F6]" title={fileName}>
           {fileName}
         </h3>
 
@@ -397,7 +397,7 @@ export function ClipInspectorPanel({
           >
             <span className="inline-flex items-center gap-1.5">
               {effectsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              <Sliders className="h-3 w-3 text-[#8aa4ff]" />
+              <Sliders className="h-3 w-3 text-[#C4F135]" />
               Transform &amp; Effects
             </span>
             <Badge tone={visualEffects.length > 0 ? 'violet' : 'neutral'}>
@@ -414,9 +414,9 @@ export function ClipInspectorPanel({
                     type="button"
                     onClick={() => editingToolsActions.addEffectToClip(clip.id, tool.toolId)}
                     title={tool.description}
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#141821] px-2 py-1 text-[10.5px] font-medium text-[#dce3ef] transition-colors hover:border-[#5b7fff]/50 hover:bg-[#1d2434]"
+                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#141821] px-2 py-1 text-[10.5px] font-medium text-[#dce3ef] transition-colors hover:border-[#C4F135]/50 hover:bg-[#1d2434]"
                   >
-                    <Plus className="h-3 w-3 text-[#8aa4ff]" />
+                    <Plus className="h-3 w-3 text-[#C4F135]" />
                     {tool.label}
                   </button>
                 ))}
@@ -512,19 +512,19 @@ export function ClipInspectorPanel({
             {propsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             Clip Properties
           </span>
-          <span className="font-mono text-[10px] font-normal tabular-nums text-[#7c879b]">
+          <span className="font-mono text-[10px] font-normal tabular-nums text-[#787E8A]">
             {formatTimelineTimecode(timelineDurationUs)}
           </span>
         </button>
 
         {propsOpen && (
           <div className="space-y-2.5 pt-0.5">
-            <label className="block space-y-1 text-[10.5px] text-[#8d98ab]">
+            <label className="block space-y-1 text-[10.5px] text-[#A3A8B3]">
               <span>Track</span>
               <select
                 value={track.id}
                 onChange={(event) => onMoveToTrack(event.target.value)}
-                className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 text-[11.5px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
               >
                 {compatibleTracks.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -535,7 +535,7 @@ export function ClipInspectorPanel({
             </label>
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+              <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                 <span>Start (s)</span>
                 <input
                   type="number"
@@ -554,10 +554,10 @@ export function ClipInspectorPanel({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.currentTarget.blur()
                   }}
-                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                 />
               </label>
-              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+              <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                 <span>Speed ({MIN_PLAYBACK_RATE}–{MAX_PLAYBACK_RATE}×)</span>
                 <input
                   type="number"
@@ -580,10 +580,10 @@ export function ClipInspectorPanel({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.currentTarget.blur()
                   }}
-                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                 />
               </label>
-              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+              <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                 <span>In (s)</span>
                 <input
                   type="number"
@@ -602,10 +602,10 @@ export function ClipInspectorPanel({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.currentTarget.blur()
                   }}
-                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                 />
               </label>
-              <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+              <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
                 <span>Out (s)</span>
                 <input
                   type="number"
@@ -624,7 +624,7 @@ export function ClipInspectorPanel({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.currentTarget.blur()
                   }}
-                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-7.5 w-full rounded-md border border-white/[0.09] bg-[#0a0c11] px-2 font-mono text-[11.5px] tabular-nums text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                 />
               </label>
             </div>

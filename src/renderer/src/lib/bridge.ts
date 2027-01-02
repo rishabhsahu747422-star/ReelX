@@ -67,6 +67,8 @@ import type {
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  CreateAutomaticProjectRequest,
+  ProjectStorageSettings,
   DeleteWhisperModelRequest,
   DownloadWhisperModelRequest,
   ExportCompletedEvent,
@@ -126,6 +128,14 @@ export const bridge = {
   project: {
     create: (payload: CreateProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
       getApi().project.create(payload),
+    createAutomatic: (payload: CreateAutomaticProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
+      getApi().project.createAutomatic(payload),
+    getStorageSettings: (): Promise<IpcResult<ProjectStorageSettings>> =>
+      getApi().project.getStorageSettings(),
+    chooseStorageDirectory: (): Promise<IpcResult<ProjectStorageSettings | null>> =>
+      getApi().project.chooseStorageDirectory(),
+    resetStorageDirectory: (): Promise<IpcResult<ProjectStorageSettings>> =>
+      getApi().project.resetStorageDirectory(),
     open: (payload: OpenProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
       getApi().project.open(payload),
     openDialog: (): Promise<IpcResult<ProjectDocumentResult | null>> =>

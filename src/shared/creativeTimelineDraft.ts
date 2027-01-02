@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { TRANSCRIPT_CAPTION_REQUEST } from './studioModes'
 import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
   DEFAULT_CONTENT_FORMAT_REGISTRY,
@@ -947,6 +948,46 @@ export function compileCreativeEditPlanToDraft(params: {
     } else {
       sanitizedWarnings.push(`Skipped text overlay "${sug.textId}": ${parsed.error.issues[0]?.message ?? 'invalid overlay'}.`)
     }
+  }
+
+  // Quick Edit requests real captions; the candidate planner does not generate textSuggestions.
+  // Map complete transcript segments to the FINAL snapped source intervals and rendered timing.
+  // Never invent or truncate speech, and do not caption the same utterance twice.
+  if (plan.customInstructions.split('\n').includes(TRANSCRIPT_CAPTION_REQUEST)) {
+    let overlapUs = 0
+    let lastCaptionEndUs = 0
+    const maxCaptions = Math.max(0, 200 - proposedTextOverlays.length)
+    let count = 0
+    for (const [index, clip] of proposedClips.entries()) {
+      overlapUs += compiledTransitions.find(t => t.clipIndex === index && t.kind === 0)?.effectiveDurationUs ?? 0
+      const asset = params.assetUnderstandingsByAssetId?.[clip.assetId]
+      const segments = new Map(asset?.segments.flatMap(seg => seg.speechSegments).map(seg => [seg.segmentId, seg]) ?? [])
+      const ordered = [...segments.values()].sort((a,b) => a.startUs - b.startUs || a.endUs - b.endUs)
+      for (const seg of ordered) {
+        if (count >= maxCaptions) break
+        if (seg.startUs < clip.sourceStartUs || seg.endUs > clip.sourceEndUs || seg.endUs <= seg.startUs) continue
+        const text = seg.text.trim()
+        if (!text || text.length > 500) continue
+        const renderStart = clip.timelineStartUs - overlapUs
+        const startUs = renderStart + Math.round((seg.startUs - clip.sourceStartUs) / clip.playbackRate)
+        const endUs = Math.min(sequenceStartUs + totalOutputDurationUs, renderStart + Math.round((seg.endUs - clip.sourceStartUs) / clip.playbackRate))
+        // Avoid simultaneous captions from overlapping transition audio.
+        if (startUs < lastCaptionEndUs || endUs - startUs < 200_000) continue
+        const caption = TextOverlaySchema.safeParse({
+          id: `cap_${deterministicHashHex(`${plan.planId}|${clip.clipId}|${seg.segmentId}`)}`,
+          clipId: null, startUs, endUs, kind: 'caption', text, fontFamily: 'Arial',
+          fontSize: 42, colorHex: '#FFFFFF', backgroundHex: '#000000', backgroundOpacity: 0.55,
+          positionX: 0.5, positionY: 0.82, alignment: 'center', fadeInUs: 0, fadeOutUs: 0, enabled: true
+        })
+        if (caption.success) {
+          proposedTextOverlays.push(caption.data)
+          lastCaptionEndUs = endUs
+          count += 1
+        }
+      }
+    }
+    if (count === 0) sanitizedWarnings.push('Captions requested, but no complete transcribed utterances were retained in the edit. No captions were invented.')
+    else if (count >= maxCaptions) sanitizedWarnings.push('Caption limit reached; review the remaining dialogue before export.')
   }
 
   const projectRevision = computeProjectRevision(project)

@@ -130,7 +130,7 @@ export function NewProjectDialog({
       aria-modal="true"
       aria-labelledby="new-project-title"
     >
-      <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+      <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#17181C] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div>
@@ -146,7 +146,7 @@ export function NewProjectDialog({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close dialog"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[#8c96a7] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6384f5]"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#8c96a7] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C4F135]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -175,7 +175,7 @@ export function NewProjectDialog({
               placeholder="e.g. Product Launch Edit"
               maxLength={100}
               disabled={isSubmitting}
-              className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-3 text-[13px] text-[#f4f6fa] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none focus:ring-1 focus:ring-[#6384f5]"
+              className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-3 text-[13px] text-[#f4f6fa] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none focus:ring-1 focus:ring-[#C4F135]"
             />
           </div>
 
@@ -195,7 +195,7 @@ export function NewProjectDialog({
                 onChange={(event) => setDirectory(event.target.value)}
                 placeholder="Choose a folder on disk…"
                 disabled={isSubmitting}
-                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0b0d11] px-3 font-mono text-[12px] text-[#e6eaf2] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none focus:ring-1 focus:ring-[#6384f5]"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#111214] px-3 font-mono text-[12px] text-[#e6eaf2] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none focus:ring-1 focus:ring-[#C4F135]"
               />
               <Button
                 variant="secondary"
@@ -225,7 +225,7 @@ export function NewProjectDialog({
               value={selectedPresetId}
               onChange={(event) => handleSelectPreset(event.target.value)}
               disabled={isSubmitting}
-              className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-3 text-[12.5px] text-[#f4f6fa] focus:border-[#6384f5] focus:outline-none focus:ring-1 focus:ring-[#6384f5]"
+              className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-3 text-[12.5px] text-[#f4f6fa] focus:border-[#C4F135] focus:outline-none focus:ring-1 focus:ring-[#C4F135]"
             >
               {PROJECT_PRESETS.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -272,7 +272,7 @@ export function NewProjectDialog({
                         width: Number(event.target.value) || 0
                       }))
                     }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#101319] px-2 font-mono text-[12px] text-[#eef1f6]"
+                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#17181C] px-2 font-mono text-[12px] text-[#eef1f6]"
                   />
                 </label>
                 <label className="space-y-1 text-[11px] text-[#8c96a7]">
@@ -290,7 +290,7 @@ export function NewProjectDialog({
                         height: Number(event.target.value) || 0
                       }))
                     }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#101319] px-2 font-mono text-[12px] text-[#eef1f6]"
+                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#17181C] px-2 font-mono text-[12px] text-[#eef1f6]"
                   />
                 </label>
                 <label className="space-y-1 text-[11px] text-[#8c96a7]">
@@ -307,7 +307,7 @@ export function NewProjectDialog({
                         fpsNumerator: Number(event.target.value) || 0
                       }))
                     }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#101319] px-2 font-mono text-[12px] text-[#eef1f6]"
+                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#17181C] px-2 font-mono text-[12px] text-[#eef1f6]"
                   />
                 </label>
                 <label className="space-y-1 text-[11px] text-[#8c96a7]">
@@ -324,7 +324,7 @@ export function NewProjectDialog({
                         fpsDenominator: Number(event.target.value) || 0
                       }))
                     }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#101319] px-2 font-mono text-[12px] text-[#eef1f6]"
+                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#17181C] px-2 font-mono text-[12px] text-[#eef1f6]"
                   />
                 </label>
                 <label className="col-span-2 space-y-1 text-[11px] text-[#8c96a7]">
@@ -338,7 +338,7 @@ export function NewProjectDialog({
                         audioSampleRate: Number(event.target.value)
                       }))
                     }}
-                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#101319] px-2 font-mono text-[12px] text-[#eef1f6]"
+                    className="h-8 w-full rounded-md border border-white/[0.1] bg-[#17181C] px-2 font-mono text-[12px] text-[#eef1f6]"
                   >
                     {ALLOWED_AUDIO_SAMPLE_RATES.map((rate) => (
                       <option key={rate} value={rate}>

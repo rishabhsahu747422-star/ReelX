@@ -78,7 +78,7 @@ function StoryboardCard({
   })
 
   return (
-    <div className="group flex flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#12161f] transition-colors hover:border-[#5b7fff]/45">
+    <div className="group flex flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#12161f] transition-colors hover:border-[#C4F135]/45">
       {/* Real Frame Preview */}
       <button
         type="button"
@@ -111,7 +111,7 @@ function StoryboardCard({
             {operation}
           </Badge>
         </span>
-        <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[#f1f4f9]">
+        <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[#F4F5F6]">
           {formatDurationUs(durationUs)}
         </span>
       </button>
@@ -124,7 +124,7 @@ function StoryboardCard({
         <div className="flex items-center justify-between gap-1 font-mono text-[9.5px] tabular-nums text-[#6d788c]">
           <span>Src {formatTimelineTimecode(sourceStartUs)}</span>
           {timelineStartUs !== undefined && timelineEndUs !== undefined && (
-            <span className="text-[#9cb4ff]">
+            <span className="text-[#D9FA7A]">
               TL {formatTimelineTimecode(timelineStartUs)}
             </span>
           )}
@@ -152,7 +152,7 @@ function operationTone(op: EditPlanOperation): 'success' | 'warning' | 'accent' 
 function segmentBarColor(op: EditPlanOperation): string {
   if (op === 'HIGHLIGHT') return 'bg-violet-500/75 hover:bg-violet-400/90'
   if (op === 'OPENING' || op === 'ENDING') return 'bg-sky-500/75 hover:bg-sky-400/90'
-  if (op === 'TRIM') return 'bg-[#5b7fff]/80 hover:bg-[#7393ff]'
+  if (op === 'TRIM') return 'bg-[#C4F135]/80 hover:bg-[#D2F75B]'
   if (op === 'REORDER') return 'bg-amber-500/75 hover:bg-amber-400/90'
   return 'bg-emerald-500/70 hover:bg-emerald-400/85'
 }
@@ -422,7 +422,7 @@ export function EditPlanPanel({
       <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-white/[0.1] bg-[#0b0d12] px-6 py-14 text-center">
         <Sparkles className="h-6 w-6 text-[#6b7b96]" />
         <p className="text-[13px] font-medium text-[#dce3ef]">No video asset available</p>
-        <p className="text-[11.5px] text-[#7c879b]">
+        <p className="text-[11.5px] text-[#787E8A]">
           Import a video into the Media Bin to create an AI edit.
         </p>
       </div>
@@ -443,7 +443,7 @@ export function EditPlanPanel({
         <div className="flex items-center gap-1.5 text-[11px]">
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
-              stepState.plan ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-[#8d98ab]'
+              stepState.plan ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-[#A3A8B3]'
             }`}
           >
             {stepState.plan ? <CheckCircle2 className="h-3 w-3" /> : <span>1</span>}
@@ -453,8 +453,8 @@ export function EditPlanPanel({
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
               stepState.preview
-                ? 'bg-[#5b7fff]/20 text-[#b7caff]'
-                : 'bg-white/[0.06] text-[#8d98ab]'
+                ? 'bg-[#C4F135]/20 text-[#b7caff]'
+                : 'bg-white/[0.06] text-[#A3A8B3]'
             }`}
           >
             {stepState.preview ? <CheckCircle2 className="h-3 w-3" /> : <span>2</span>}
@@ -465,7 +465,7 @@ export function EditPlanPanel({
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
               stepState.applied
                 ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-white/[0.06] text-[#8d98ab]'
+                : 'bg-white/[0.06] text-[#A3A8B3]'
             }`}
           >
             {stepState.applied ? <CheckCircle2 className="h-3 w-3" /> : <span>3</span>}
@@ -486,7 +486,7 @@ export function EditPlanPanel({
             onClick={() => void loadContextAndPlans()}
             disabled={isLoading || isGenerating}
             title="Refresh plans and analysis status"
-            className="flex h-6 w-6 items-center justify-center rounded text-[#8d98ab] hover:bg-white/[0.07] hover:text-white disabled:opacity-40"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#A3A8B3] hover:bg-white/[0.07] hover:text-white disabled:opacity-40"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -502,15 +502,15 @@ export function EditPlanPanel({
       )}
 
       {/* Primary Control Bar — Asset, Plan Picker, and Generate */}
-      <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0c0f15] p-3">
+      <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#17181C] p-3">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-[180px] flex-1 space-y-1 text-[10.5px] text-[#8d98ab]">
+          <label className="min-w-[180px] flex-1 space-y-1 text-[10.5px] text-[#A3A8B3]">
             <span>Video</span>
             <select
               aria-label="Video asset for edit plan"
               value={targetAssetId}
               onChange={(e) => setTargetAssetId(e.target.value)}
-              className="h-8 w-full rounded-md border border-white/[0.09] bg-[#080a0e] px-2.5 text-[12px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+              className="h-8 w-full rounded-md border border-white/[0.09] bg-[#111214] px-2.5 text-[12px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
             >
               {videoAssets.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -521,14 +521,14 @@ export function EditPlanPanel({
           </label>
 
           {plans.length > 0 && (
-            <label className="min-w-[200px] flex-[1.3] space-y-1 text-[10.5px] text-[#8d98ab]">
+            <label className="min-w-[200px] flex-[1.3] space-y-1 text-[10.5px] text-[#A3A8B3]">
               <span>Saved Plan ({plans.length})</span>
               <div className="flex items-center gap-1">
                 <select
                   aria-label="Select saved edit plan"
                   value={selectedEntry?.plan.planId ?? ''}
                   onChange={(e) => setSelectedPlanId(e.target.value)}
-                  className="h-8 min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#080a0e] px-2.5 text-[12px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#111214] px-2.5 text-[12px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
                 >
                   {plans.map((entry) => (
                     <option key={entry.plan.planId} value={entry.plan.planId}>
@@ -543,7 +543,7 @@ export function EditPlanPanel({
                     onClick={() => void handleDeletePlan(selectedEntry.plan.planId)}
                     title="Delete selected plan"
                     aria-label="Delete selected plan"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#080a0e] text-[#7c879b] hover:border-red-500/35 hover:text-red-300"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111214] text-[#787E8A] hover:border-red-500/35 hover:text-red-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -576,7 +576,7 @@ export function EditPlanPanel({
           <button
             type="button"
             onClick={() => setShowGeneratorOptions((o) => !o)}
-            className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#7c879b] hover:text-[#dce3ef]"
+            className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#787E8A] hover:text-[#dce3ef]"
           >
             {showGeneratorOptions ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             Style &amp; instructions
@@ -599,13 +599,13 @@ export function EditPlanPanel({
 
         {showGeneratorOptions && (
           <div className="grid grid-cols-1 gap-2 border-t border-white/[0.06] pt-2.5 sm:grid-cols-3">
-            <label className="space-y-1 text-[10.5px] text-[#8d98ab]">
+            <label className="space-y-1 text-[10.5px] text-[#A3A8B3]">
               <span>Style</span>
               <select
                 aria-label="Editing objective"
                 value={objective}
                 onChange={(e) => setObjective(e.target.value as EditingObjective)}
-                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#080a0e] px-2 text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#111214] px-2 text-[11.5px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
               >
                 {EDITING_OBJECTIVES.map((id) => (
                   <option key={id} value={id}>
@@ -614,21 +614,21 @@ export function EditPlanPanel({
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-[10.5px] text-[#8d98ab] sm:col-span-2">
+            <label className="space-y-1 text-[10.5px] text-[#A3A8B3] sm:col-span-2">
               <span>Instructions (optional)</span>
               <input
                 type="text"
                 value={customInstructions}
                 onChange={(e) => setCustomInstructions(e.target.value)}
                 placeholder="e.g. Fast-paced 2-minute highlight with strong opening"
-                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#080a0e] px-2.5 text-[11.5px] text-[#f1f4f9] placeholder-[#525c6e] focus:border-[#5b7fff] focus:outline-none"
+                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#111214] px-2.5 text-[11.5px] text-[#F4F5F6] placeholder-[#525c6e] focus:border-[#C4F135] focus:outline-none"
               />
             </label>
           </div>
         )}
 
         {isGenerating && (
-          <div className="flex items-center gap-2 rounded-md bg-[#5b7fff]/12 px-3 py-1.5 text-[11.5px] text-[#b7caff]">
+          <div className="flex items-center gap-2 rounded-md bg-[#C4F135]/12 px-3 py-1.5 text-[11.5px] text-[#b7caff]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             Creating edit plan with {primaryProvider.toUpperCase()}…
           </div>
@@ -637,7 +637,7 @@ export function EditPlanPanel({
 
       {/* Selected Plan — Sticky Preview & Apply Action Card */}
       {selectedEntry && (
-        <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0c0f15] p-3.5">
+        <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#17181C] p-3.5">
           {selectedEntry.stale && (
             <div className="flex items-center gap-2 rounded-md border border-amber-500/28 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
@@ -649,7 +649,7 @@ export function EditPlanPanel({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="truncate text-[14px] font-semibold text-[#f1f4f9]">
+                <h3 className="truncate text-[14px] font-semibold text-[#F4F5F6]">
                   {selectedEntry.plan.planTitle}
                 </h3>
                 {activeDraft && (
@@ -658,7 +658,7 @@ export function EditPlanPanel({
                   </Badge>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums text-[#8d98ab]">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums text-[#A3A8B3]">
                 <span>
                   {activeDraft ? activeDraft.summary.proposedClipCount : selectedEntry.plan.decisions.length}{' '}
                   clips
@@ -671,7 +671,7 @@ export function EditPlanPanel({
                   )}
                 </span>
                 {activeDraft && (
-                  <span className="text-[#a9bfff]">
+                  <span className="text-[#D9FA7A]">
                     Starts {formatTimelineTimecode(activeDraft.proposedClips[0]?.timelineStartUs ?? 0)}
                   </span>
                 )}
@@ -689,7 +689,7 @@ export function EditPlanPanel({
                   setConfirmingApply(false)
                 }}
                 disabled={isCompilingDraft || isApplyingDraft}
-                className="h-8 rounded-md border border-white/[0.09] bg-[#080a0e] px-2 text-[11.5px] text-[#f1f4f9] focus:border-[#5b7fff] focus:outline-none"
+                className="h-8 rounded-md border border-white/[0.09] bg-[#111214] px-2 text-[11.5px] text-[#F4F5F6] focus:border-[#C4F135] focus:outline-none"
               >
                 {videoTracks.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -699,7 +699,7 @@ export function EditPlanPanel({
               </select>
 
               {/* Segmented Placement Mode */}
-              <div className="inline-flex h-8 items-center rounded-md border border-white/[0.09] bg-[#080a0e] p-0.5 text-[11px]">
+              <div className="inline-flex h-8 items-center rounded-md border border-white/[0.09] bg-[#111214] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => {
@@ -710,8 +710,8 @@ export function EditPlanPanel({
                   title="Replace this video's clips on the track starting at 00:00:00"
                   className={`h-full rounded-[4px] px-2 font-medium transition-colors ${
                     placementMode === 'replace_asset_clips'
-                      ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                      : 'text-[#7c879b] hover:text-[#dce3ef]'
+                      ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                      : 'text-[#787E8A] hover:text-[#dce3ef]'
                   }`}
                 >
                   Replace
@@ -726,8 +726,8 @@ export function EditPlanPanel({
                   title="Append after existing clips on the track"
                   className={`h-full rounded-[4px] px-2 font-medium transition-colors ${
                     placementMode === 'append'
-                      ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                      : 'text-[#7c879b] hover:text-[#dce3ef]'
+                      ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                      : 'text-[#787E8A] hover:text-[#dce3ef]'
                   }`}
                 >
                   Append
@@ -809,7 +809,7 @@ export function EditPlanPanel({
 
           {/* One-Step Inline Confirmation Bar */}
           {confirmingApply && activeDraft && !draftAlreadyApplied && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#5b7fff]/45 bg-[#5b7fff]/12 px-3 py-2 text-[11.5px] text-[#dce6ff]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C4F135]/45 bg-[#C4F135]/12 px-3 py-2 text-[11.5px] text-[#dce6ff]">
               <span>
                 Apply <strong>{activeDraft.summary.proposedClipCount} clips</strong> to{' '}
                 <strong>{targetTrackName}</strong>? Undo anytime with{' '}
@@ -888,7 +888,7 @@ export function EditPlanPanel({
                   <button
                     type="button"
                     onClick={() => setShowNotes((n) => !n)}
-                    className="flex items-center gap-1 text-[10.5px] font-medium text-[#8d98ab] hover:text-[#dce3ef]"
+                    className="flex items-center gap-1 text-[10.5px] font-medium text-[#A3A8B3] hover:text-[#dce3ef]"
                   >
                     {showNotes ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                     Notes ({activeDraft.warnings.length + activeDraft.removedIntervals.length + activeDraft.reviewAnnotations.length})
@@ -902,7 +902,7 @@ export function EditPlanPanel({
                         </div>
                       ))}
                       {activeDraft.removedIntervals.map((rem) => (
-                        <div key={rem.decisionId} className="flex items-center justify-between gap-2 rounded bg-white/[0.03] px-2.5 py-1 text-[#98a3b5]">
+                        <div key={rem.decisionId} className="flex items-center justify-between gap-2 rounded bg-white/[0.03] px-2.5 py-1 text-[#A3A8B3]">
                           <span className="font-mono text-[10px]">
                             Removed {formatTimelineTimecode(rem.startUs)}→{formatTimelineTimecode(rem.endUs)}
                           </span>
@@ -910,7 +910,7 @@ export function EditPlanPanel({
                         </div>
                       ))}
                       {activeDraft.reviewAnnotations.map((ann) => (
-                        <div key={ann.annotationId} className="flex items-start gap-1.5 rounded bg-white/[0.03] px-2.5 py-1 text-[#98a3b5]">
+                        <div key={ann.annotationId} className="flex items-start gap-1.5 rounded bg-white/[0.03] px-2.5 py-1 text-[#A3A8B3]">
                           <Volume2 className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
                           <span>
                             {formatTimelineTimecode(ann.startUs)}: {ann.message}
@@ -947,10 +947,10 @@ export function EditPlanPanel({
       )}
 
       {!selectedEntry && !isGenerating && (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.09] bg-[#0c0f15] px-6 py-10 text-center">
-          <Sparkles className="h-5 w-5 text-[#5b7fff]" />
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.09] bg-[#17181C] px-6 py-10 text-center">
+          <Sparkles className="h-5 w-5 text-[#C4F135]" />
           <p className="text-[12.5px] font-medium text-[#dce3ef]">No edit plans yet</p>
-          <p className="text-[11px] text-[#7c879b]">Click Generate Edit to create your first sequence.</p>
+          <p className="text-[11px] text-[#787E8A]">Click Generate Edit to create your first sequence.</p>
         </div>
       )}
     </div>

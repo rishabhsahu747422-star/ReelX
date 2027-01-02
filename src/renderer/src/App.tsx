@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AppRoute } from '@shared/routes'
-import type { ProjectSettings } from '@shared/project'
 import type { SystemDiagnostics } from '@shared/schemas'
 import { isEditableElement } from '@shared/preview'
 import { bridge } from './lib/bridge'
@@ -10,14 +9,16 @@ import { timelineActions } from './lib/timelineActions'
 import { useProjectStore } from './store/projectStore'
 import { useTimelineStore } from './store/timelineStore'
 import { AppShell } from './components/AppShell'
-import { NewProjectDialog } from './components/modals/NewProjectDialog'
 import { UnsavedChangesDialog } from './components/modals/UnsavedChangesDialog'
 import { HomeView } from './views/HomeView'
 import { EditorShellView } from './views/EditorShellView'
 import { SettingsView } from './views/SettingsView'
+import { WorkflowView } from './views/WorkflowView'
+import { OutputStudioView } from './views/OutputStudioView'
+import type { StudioMode } from '@shared/studioModes'
 
 type PendingAction =
-  | { type: 'new-project'; label: string }
+  | { type: 'new-project'; label: string; mode?: StudioMode }
   | { type: 'open-dialog'; label: string }
   | { type: 'open-recent'; filePath: string; label: string }
   | { type: 'close-window'; label: string }
@@ -27,7 +28,10 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<SystemDiagnostics | null>(null)
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const [isDiagnosticsLoading, setIsDiagnosticsLoading] = useState(true)
-  const [isNewProjectOpen, setIsNewProjectOpen] = useState(false)
+  const [studioMode, setStudioMode] = useState<StudioMode | null>(null)
+  const [workflowBusy, setWorkflowBusy] = useState(false)
+  const [refineInstructions, setRefineInstructions] = useState('')
+  const [generationWarnings, setGenerationWarnings] = useState<string[]>([])
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
 
   const activeProject = useProjectStore((state) => state.activeProject)
@@ -67,18 +71,26 @@ export function App() {
   // Intercept native window close (X button, Alt+F4, taskbar close) when unsaved changes exist.
   useEffect(() => {
     return bridge.onWindowCloseRequested(() => {
-      setPendingAction({ type: 'close-window', label: 'closing ReelX' })
+      if (!workflowBusy) setPendingAction({ type: 'close-window', label: 'closing ReelX' })
     })
-  }, [])
+  }, [workflowBusy])
 
   const executeAction = useCallback(async (action: PendingAction): Promise<void> => {
     if (action.type === 'new-project') {
-      setIsNewProjectOpen(true)
+      const result = await projectActions.createAutomaticProject(action.mode ? { mode: action.mode } : {})
+      if (result.ok) {
+        setStudioMode(action.mode ?? null)
+        setRefineInstructions('')
+        setGenerationWarnings([])
+        setActiveRoute(action.mode ? 'workflow' : 'editor')
+      }
       return
     }
     if (action.type === 'open-dialog') {
       const opened = await projectActions.openProjectWithDialog()
       if (opened) {
+        setStudioMode(null)
+        setGenerationWarnings([])
         setActiveRoute('editor')
       }
       return
@@ -86,6 +98,8 @@ export function App() {
     if (action.type === 'open-recent') {
       const opened = await projectActions.openProjectByPath(action.filePath)
       if (opened) {
+        setStudioMode(null)
+        setGenerationWarnings([])
         setActiveRoute('editor')
       }
       return
@@ -97,7 +111,9 @@ export function App() {
 
   const runWithUnsavedGuard = useCallback(
     (action: PendingAction): void => {
-      if (useProjectStore.getState().isDirty) {
+      const state = useProjectStore.getState()
+      if (state.isLoadingProject || state.isSaving) return
+      if (state.isDirty) {
         setPendingAction(action)
       } else {
         void executeAction(action)
@@ -125,29 +141,12 @@ export function App() {
     [runWithUnsavedGuard]
   )
 
-  const handleCreateProject = useCallback(
-    async (params: { name: string; directory: string; settings: ProjectSettings }) => {
-      const result = await projectActions.createProject(params)
-      if (result.ok) {
-        setIsNewProjectOpen(false)
-        setActiveRoute('editor')
-      }
-      return result
-    },
-    []
-  )
-
   const handleSave = useCallback(async (): Promise<void> => {
     await projectActions.saveActiveProject()
   }, [])
 
   const handleSaveAs = useCallback(async (): Promise<void> => {
     await projectActions.saveActiveProjectAs()
-  }, [])
-
-  const handleImportMedia = useCallback(async (): Promise<void> => {
-    setActiveRoute('editor')
-    await mediaActions.importMediaWithDialog()
   }, [])
 
   const handleConfirmSaveAndContinue = useCallback(async (): Promise<void> => {
@@ -172,6 +171,7 @@ export function App() {
   // Keyboard shortcuts: Ctrl+S/O/N/Z/Y/C/X/V/D/A, Delete/Shift+Delete, S, +/-, [/]
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (workflowBusy || useProjectStore.getState().isLoadingProject) return
       const editingText = isEditableElement(event.target)
 
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -256,17 +256,18 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleRequestNewProject, handleRequestOpenDialog, handleSave, handleSaveAs])
+  }, [handleRequestNewProject, handleRequestOpenDialog, handleSave, handleSaveAs, workflowBusy])
 
   return (
     <AppShell
       activeRoute={activeRoute}
-      onSelectRoute={setActiveRoute}
+      navigationLocked={workflowBusy || isLoadingProject}
+      onSelectRoute={(route) => { if (!workflowBusy && !isLoadingProject) { useTimelineStore.getState().setIsPlaying(false); setActiveRoute(route) } }}
       diagnostics={diagnostics}
       diagnosticsError={diagnosticsError}
       isDiagnosticsLoading={isDiagnosticsLoading}
     >
-      {activeRoute === 'home' && (
+      {(activeRoute === 'home' || activeRoute === 'library') && (
         <HomeView
           onNavigate={setActiveRoute}
           onNewProject={handleRequestNewProject}
@@ -274,12 +275,24 @@ export function App() {
           onOpenRecentProject={handleRequestOpenRecent}
           onRefreshRecent={() => void projectActions.refreshRecent()}
           onRemoveRecent={(filePath) => void projectActions.removeRecent(filePath)}
-          onImportMedia={() => void handleImportMedia()}
+          libraryOnly={activeRoute === 'library'}
+          onSelectMode={(mode) => runWithUnsavedGuard({ type: 'new-project', label: 'starting a new AI edit', mode })}
         />
+      )}
+      {activeRoute === 'workflow' && studioMode && (
+        <WorkflowView key={studioMode + ':' + activeProject?.id} mode={studioMode} initialInstructions={refineInstructions}
+          onBack={() => setActiveRoute('home')} onBusy={setWorkflowBusy}
+          onComplete={(warnings) => { setGenerationWarnings(warnings); setWorkflowBusy(false); setActiveRoute('studio') }} />
+      )}
+      {activeRoute === 'studio' && (
+        <OutputStudioView mode={studioMode} warnings={generationWarnings} onHome={() => {useTimelineStore.getState().setIsPlaying(false);setActiveRoute('home')}}
+          onAdvanced={() => {useTimelineStore.getState().setIsPlaying(false);setActiveRoute('editor')}}
+          onSave={() => void handleSave()} onRefine={(instructions) => {useTimelineStore.getState().setIsPlaying(false);setStudioMode('prompt');setRefineInstructions(instructions);setActiveRoute('workflow')}} />
       )}
       {activeRoute === 'editor' && (
         <EditorShellView
           onBackHome={() => setActiveRoute('home')}
+          onOutputStudio={() => { useTimelineStore.getState().setIsPlaying(false); setActiveRoute('studio') }}
           onSave={() => void handleSave()}
           onSaveAs={() => void handleSaveAs()}
           onNewProject={handleRequestNewProject}
@@ -295,13 +308,6 @@ export function App() {
           onRefresh={() => void loadDiagnostics()}
         />
       )}
-
-      <NewProjectDialog
-        isOpen={isNewProjectOpen}
-        isSubmitting={isLoadingProject}
-        onClose={() => setIsNewProjectOpen(false)}
-        onCreate={handleCreateProject}
-      />
 
       <UnsavedChangesDialog
         isOpen={pendingAction !== null}

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { nanoid } from 'nanoid'
 import {
   MAX_PROJECT_FILE_BYTES,
+  DEFAULT_PROJECT_SETTINGS,
   ProjectSchema,
   buildNewProjectDocument,
   type Project,
@@ -10,7 +11,9 @@ import {
   type RecentProjectEntry
 } from '@shared/project'
 import { migrateAndValidateProject } from '@shared/projectMigrations'
-import type { ProjectDocumentResult } from '@shared/schemas'
+import type { CreateAutomaticProjectRequest, ProjectDocumentResult, ProjectStorageSettings } from '@shared/schemas'
+import { MODE_DETAILS } from '@shared/studioModes'
+import type { ProjectStorageStore } from './projectStorageStore'
 import {
   IpcAppError,
   atomicWriteJson,
@@ -27,15 +30,18 @@ import { logger } from './logger'
 export class ProjectService {
   private readonly recentStore: RecentProjectsStore
   private readonly onAuthorizeMediaPaths?: (paths: readonly string[]) => void
+  private readonly storageStore?: ProjectStorageStore
+  private automaticCreationInProgress = false
   private dirty = false
   private activeSaves = 0
 
   constructor(
     recentStore: RecentProjectsStore,
-    options?: { onAuthorizeMediaPaths?: (paths: readonly string[]) => void }
+    options?: { onAuthorizeMediaPaths?: (paths: readonly string[]) => void; storageStore?: ProjectStorageStore }
   ) {
     this.recentStore = recentStore
     this.onAuthorizeMediaPaths = options?.onAuthorizeMediaPaths
+    this.storageStore = options?.storageStore
   }
 
   setDirty(isDirty: boolean): void {
@@ -47,7 +53,7 @@ export class ProjectService {
   }
 
   isSaving(): boolean {
-    return this.activeSaves > 0
+    return this.activeSaves > 0 || this.automaticCreationInProgress
   }
 
   async listRecent(): Promise<RecentProjectEntry[]> {
@@ -56,6 +62,58 @@ export class ProjectService {
 
   async removeRecent(filePath: string): Promise<RecentProjectEntry[]> {
     return this.recentStore.remove(filePath)
+  }
+
+  private requireStorage(): ProjectStorageStore {
+    if (!this.storageStore) throw new IpcAppError('INTERNAL_ERROR', 'Project storage is not configured.')
+    return this.storageStore
+  }
+
+  async getStorageSettings(): Promise<ProjectStorageSettings> {
+    return this.requireStorage().get()
+  }
+
+  async chooseStorageDirectory(directory: string): Promise<ProjectStorageSettings> {
+    return this.requireStorage().choose(directory)
+  }
+
+  async resetStorageDirectory(): Promise<ProjectStorageSettings> {
+    return this.requireStorage().reset()
+  }
+
+  /** Creates a complete saved project without asking for name, directory or video profile. */
+  async createAutomaticProject(params: CreateAutomaticProjectRequest): Promise<ProjectDocumentResult> {
+    if (this.automaticCreationInProgress) {
+      throw new IpcAppError('INTERNAL_ERROR', 'A new project is already being created. Please wait.')
+    }
+    this.automaticCreationInProgress = true
+    let projectDirectory: string | null = null
+    try {
+      const { directory } = await this.requireStorage().get()
+      const namePrefix = params.mode ? MODE_DETAILS[params.mode].title : 'Project'
+      const now = new Date()
+      const pad = (value: number) => String(value).padStart(2, '0')
+      const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`
+      try {
+        await fs.mkdir(directory, { recursive: true })
+        // mkdtemp reserves a unique empty folder even if creations occur in the same second.
+        projectDirectory = await fs.mkdtemp(path.join(directory, `${namePrefix} ${stamp}-`))
+      } catch (error) {
+        const mapped = mapNodeFsError(error, 'Cannot create the project folder.')
+        throw new IpcAppError(mapped.code, `Project storage cannot be used at "${directory}". ${mapped.message} Open Settings → Project storage to choose an available drive or folder.`)
+      }
+      return await this.createProject({
+        name: path.basename(projectDirectory),
+        directory: projectDirectory,
+        settings: { ...DEFAULT_PROJECT_SETTINGS }
+      })
+    } catch (error) {
+      // Never delete a project that was already written; remove only the empty reserved folder.
+      if (projectDirectory) await fs.rmdir(projectDirectory).catch(() => undefined)
+      throw error
+    } finally {
+      this.automaticCreationInProgress = false
+    }
   }
 
   async createProject(params: {

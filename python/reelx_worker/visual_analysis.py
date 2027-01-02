@@ -32,13 +32,12 @@ from .scene_detection import (
     _compute_keyframe_dims,
     _creation_flags,
     _get_available_decoders,
-    _read_exact,
     _resolve_rational_fps,
     _stop_process,
     _write_jpeg_atomic,
 )
 
-VISUAL_ANALYSIS_VERSION = "1.1.0"
+VISUAL_ANALYSIS_VERSION = "1.2.0"
 
 DHASH_MAX_HAMMING = 6
 MIN_USABLE_SHARPNESS = 12.0
@@ -47,6 +46,11 @@ UNDEREXPOSED_LUMA = 15
 ACTIVITY_CURVE_W = 64
 ACTIVITY_CURVE_H = 36
 ACTIVITY_CURVE_MAX_SAMPLES = 600
+ACTIVITY_DENSE_LIMIT_US = 300_000_000
+ACTIVITY_SPARSE_TARGET = 180
+ACTIVITY_CHUNK_SAMPLES = 40  # 20 seconds at 2 Hz
+FRAME_DECODE_TIMEOUT_SEC = 25.0
+ACTIVITY_DECODE_TIMEOUT_SEC = 45.0
 
 
 def _gcd(a: int, b: int) -> int:
@@ -156,6 +160,59 @@ def _probe_video_detailed(ffprobe_bin: str, file_path: str) -> dict[str, Any] | 
         return None
 
 
+def _bounded_decode(
+    cmd: list[str], cancel_event: threading.Event, timeout_sec: float
+) -> bytes | None:
+    """Read a bounded FFmpeg output with real deadlines and responsive cancellation.
+
+    Every caller supplies -frames:v; communicate's reader threads work with Windows pipes.
+    Unlike a blocking read(), the deadline includes time before the first decoded frame.
+    """
+    from .handlers import JobCancelledError
+
+    if cancel_event.is_set():
+        raise JobCancelledError("Visual frame preparation cancelled.")
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, shell=False, creationflags=_creation_flags(),
+        )
+        deadline = time.monotonic() + timeout_sec
+        while True:
+            if cancel_event.is_set():
+                raise JobCancelledError("Visual frame preparation cancelled.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                data, _ = proc.communicate(timeout=min(0.25, remaining))
+                if cancel_event.is_set():
+                    raise JobCancelledError("Visual frame preparation cancelled.")
+                return data if proc.returncode == 0 else None
+            except subprocess.TimeoutExpired:
+                continue
+    except OSError:
+        return None
+    finally:
+        _stop_process(proc)
+
+
+def _activity_sampling_plan(duration_us: int) -> tuple[int, int, bool]:
+    """Return (sample interval ms, sample count, sparse mode).
+
+    Long sources use local half-second motion pairs at distributed seek positions,
+    not a second sequential decode of every source frame.
+    """
+    sparse = duration_us > ACTIVITY_DENSE_LIMIT_US
+    limit = ACTIVITY_SPARSE_TARGET if sparse else ACTIVITY_CURVE_MAX_SAMPLES
+    # Keep the shared curve contract (at most 600 points, interval <= 60s).
+    limit = min(ACTIVITY_CURVE_MAX_SAMPLES, max(limit, math.ceil(duration_us / 60_000_000)))
+    interval_ms = max(500, math.ceil(duration_us / (limit * 1000)))
+    count = min(limit, max(1, math.ceil(duration_us / (interval_ms * 1000))))
+    return interval_ms, count, sparse
+
+
 def _extract_activity_curve(
     ffmpeg_bin: str,
     file_path: str,
@@ -163,88 +220,96 @@ def _extract_activity_curve(
     cancel_event: threading.Event,
     cv2_mod: Any,
     np_mod: Any,
+    writer: JsonlWriter,
+    request_id: str,
 ) -> dict[str, Any] | None:
-    """Streams tiny 64x36 grayscale frames to compute bounded motion/sharpness activity curve."""
+    """Measure short clips at 2 Hz; sample local motion pairs for long footage."""
     if source_duration_us <= 0:
         return None
-    dur_sec = source_duration_us / 1_000_000.0
-    # Default 2 Hz (500 ms interval), scaled smoothly down so long videos stay <= 600 samples.
-    raw_interval_ms = max(500, int(math.ceil((dur_sec * 1000.0) / float(ACTIVITY_CURVE_MAX_SAMPLES))))
-    sample_fps = 1000.0 / float(raw_interval_ms)
+    interval_ms, count, sparse = _activity_sampling_plan(source_duration_us)
+    if interval_ms > 60_000:
+        writer.log("warn", "visual-analysis", "Source too long for bounded activity curve; frame samples remain available.")
+        return None
     frame_bytes = ACTIVITY_CURVE_W * ACTIVITY_CURVE_H
-
-    cmd = [
-        ffmpeg_bin,
-        "-nostdin",
-        "-v",
-        "error",
-        "-i",
-        file_path,
-        "-vf",
-        f"fps={sample_fps:.5f},scale={ACTIVITY_CURVE_W}:{ACTIVITY_CURVE_H},format=gray",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "gray",
-        "pipe:1",
-    ]
-    proc: subprocess.Popen[bytes] | None = None
+    step_us = interval_ms * 1000
     timestamps_us: list[int] = []
     motion_scores: list[float] = []
     sharpness_scores: list[float] = []
     mean_lumas: list[float] = []
     prev_gray: Any = None
-    idx = 0
+    failures = 0
+    consecutive_failures = 0
 
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            shell=False,
-            creationflags=_creation_flags(),
-        )
-        assert proc.stdout is not None
-        while idx < ACTIVITY_CURVE_MAX_SAMPLES:
-            if cancel_event.is_set():
-                return None
-            raw = _read_exact(proc.stdout, frame_bytes)
-            if len(raw) < frame_bytes:
-                break
-            gray = np_mod.frombuffer(raw, dtype=np_mod.uint8).reshape(
-                (ACTIVITY_CURVE_H, ACTIVITY_CURVE_W)
-            ).copy()
-            ts_us = min(source_duration_us, int(idx * raw_interval_ms * 1000))
-            if prev_gray is None:
-                motion = 0.0
-            else:
-                diff = cv2_mod.absdiff(gray, prev_gray)
-                motion = float(np_mod.mean(diff)) / 255.0
-            lap = cv2_mod.Laplacian(gray, cv2_mod.CV_64F)
-            sharp = float(lap.var())
-            luma = float(np_mod.mean(gray))
-            timestamps_us.append(ts_us)
-            motion_scores.append(round(max(0.0, min(1.0, motion)), 5))
-            sharpness_scores.append(round(max(0.0, sharp), 2))
-            mean_lumas.append(round(max(0.0, min(255.0, luma)), 2))
-            prev_gray = gray
-            idx += 1
+    def record(gray: Any, ts_us: int, previous: Any) -> None:
+        motion = 0.0 if previous is None else float(np_mod.mean(cv2_mod.absdiff(gray, previous))) / 255.0
+        sharp = float(cv2_mod.Laplacian(gray, cv2_mod.CV_64F).var())
+        timestamps_us.append(ts_us)
+        motion_scores.append(round(max(0.0, min(1.0, motion)), 5))
+        sharpness_scores.append(round(max(0.0, sharp), 2))
+        mean_lumas.append(round(max(0.0, min(255.0, float(np_mod.mean(gray)))), 2))
 
-        if not timestamps_us:
+    # Sparse pairs measure motion over 0.5 seconds, not across distant scenes.
+    # Dense mode decodes at most 20 seconds per invocation to bound stalls.
+    stride = 1 if sparse else ACTIVITY_CHUNK_SAMPLES
+    mode = "distributed motion samples" if sparse else "motion samples"
+    writer.progress(request_id, stage="activity-curve", percent=60.0,
+                    message=f"Measuring {mode} (0/{count})", processed_units=0, total_units=count)
+    for i in range(0, count, stride):
+        if cancel_event.is_set():
+            from .handlers import JobCancelledError
+            raise JobCancelledError("Visual frame preparation cancelled.")
+        ts_us = i * step_us
+        seek_us = min(ts_us, max(0, source_duration_us - 1_000_000)) if sparse else ts_us
+        requested = 2 if sparse else min(stride, count - i)
+        raw = _bounded_decode([
+            ffmpeg_bin, "-nostdin", "-v", "error", "-ss", f"{seek_us / 1_000_000:.6f}",
+            "-threads", "2", "-i", file_path, "-map", "0:v:0",
+            "-vf", f"fps=2,scale={ACTIVITY_CURVE_W}:{ACTIVITY_CURVE_H}:flags=area,format=gray",
+            "-frames:v", str(requested), "-an", "-sn", "-dn", "-f", "rawvideo",
+            "-pix_fmt", "gray", "pipe:1",
+        ], cancel_event, FRAME_DECODE_TIMEOUT_SEC if sparse else ACTIVITY_DECODE_TIMEOUT_SEC)
+        frames = len(raw) // frame_bytes if raw else 0
+        if frames < (2 if sparse else 1):
+            failures += 1
+            consecutive_failures += 1
+            prev_gray = None
+        else:
+            consecutive_failures = 0
+            assert raw is not None
+            for j in range(min(requested, frames)):
+                gray = np_mod.frombuffer(raw[j * frame_bytes:(j + 1) * frame_bytes],
+                                           dtype=np_mod.uint8).reshape((ACTIVITY_CURVE_H, ACTIVITY_CURVE_W))
+                if sparse:
+                    if j == 0:
+                        prev_gray = gray
+                    else:
+                        record(gray, min(source_duration_us - 1, seek_us + 500_000), prev_gray)
+                else:
+                    record(gray, min(source_duration_us - 1, ts_us + j * step_us), prev_gray)
+                    prev_gray = gray
+            if not sparse and frames < requested:
+                prev_gray = None  # don't compare frames across a missing section
+        processed = min(count, i + stride)
+        writer.progress(request_id, stage="activity-curve",
+                        percent=60.0 + 38.0 * processed / count,
+                        message=f"Measuring {mode} ({processed}/{count}; {failures} failed batches)",
+                        processed_units=processed, total_units=count,
+                        current_time_us=min(source_duration_us, seek_us))
+        if consecutive_failures >= 3:
+            writer.log("warn", "visual-analysis", "Activity sampling unavailable after consecutive decode failures; retaining visual frames.")
             return None
-        return {
-            "sampleIntervalMs": raw_interval_ms,
-            "timestampsUs": timestamps_us,
-            "motionScores": motion_scores,
-            "sharpnessScores": sharpness_scores,
-            "meanLumas": mean_lumas,
-        }
-    except Exception:
+
+    if failures:
+        writer.log("warn", "visual-analysis", f"Skipped {failures} failed activity sampling batches.")
+    if not timestamps_us:
         return None
-    finally:
-        if proc is not None:
-            _stop_process(proc)
+    return {
+        "sampleIntervalMs": interval_ms,
+        "timestampsUs": timestamps_us,
+        "motionScores": motion_scores,
+        "sharpnessScores": sharpness_scores,
+        "meanLumas": mean_lumas,
+    }
 
 
 def _compute_dhash_and_tiny(cv2_mod: Any, np_mod: Any, gray: Any) -> tuple[str, Any]:
@@ -330,7 +395,7 @@ def _build_candidate_timestamps(
     min_gap_us = max(100_000, int(min_frame_gap_ms) * 1000)
     max_ts_us = max(0, duration_us - 50_000)
     # Oversample slightly so perceptual deduplication still leaves rich unique coverage up to max_frames.
-    candidate_budget = min(240, max(max_frames, int(math.ceil(max_frames * 1.5))))
+    candidate_budget = max_frames if duration_us > ACTIVITY_DENSE_LIMIT_US else min(240, max(max_frames, int(math.ceil(max_frames * 1.5))))
 
     if strategy == "scene_aware" and scene_boundaries:
         cands: list[tuple[int, str | None]] = []
@@ -401,6 +466,7 @@ def _decode_frame_at_timestamp(
     timestamp_us: int,
     target_w: int,
     target_h: int,
+    cancel_event: threading.Event,
 ) -> tuple[Any | None, str]:
     """Extracts a single auto-rotated RGB/BGR frame at timestamp_us with bounded memory."""
     frame_bytes = target_w * target_h * 3
@@ -446,25 +512,10 @@ def _decode_frame_at_timestamp(
         "bgr24",
         "pipe:1",
     ]
-    proc: subprocess.Popen[bytes] | None = None
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            shell=False,
-            creationflags=_creation_flags(),
-        )
-        buf = _read_exact(proc.stdout, frame_bytes)
-        proc.wait(timeout=8.0)
-        if len(buf) == frame_bytes:
-            frame = np_mod.frombuffer(buf, dtype=np_mod.uint8).reshape((target_h, target_w, 3)).copy()
-            return frame, backend
-    except Exception:
-        pass
-    finally:
-        _stop_process(proc)
+    buf = _bounded_decode(cmd, cancel_event, FRAME_DECODE_TIMEOUT_SEC)
+    if buf is not None and len(buf) == frame_bytes:
+        frame = np_mod.frombuffer(buf, dtype=np_mod.uint8).reshape((target_h, target_w, 3)).copy()
+        return frame, backend
 
     # Fallback: retry software decoder if hardware/libdav1d failed on rotated or unusual frame.
     if backend != "ffmpeg:sw" and media_type != "image":
@@ -489,25 +540,10 @@ def _decode_frame_at_timestamp(
             "bgr24",
             "pipe:1",
         ]
-        proc_sw: subprocess.Popen[bytes] | None = None
-        try:
-            proc_sw = subprocess.Popen(
-                cmd_sw,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                shell=False,
-                creationflags=_creation_flags(),
-            )
-            buf = _read_exact(proc_sw.stdout, frame_bytes)
-            proc_sw.wait(timeout=8.0)
-            if len(buf) == frame_bytes:
-                frame = np_mod.frombuffer(buf, dtype=np_mod.uint8).reshape((target_h, target_w, 3)).copy()
-                return frame, "ffmpeg:sw"
-        except Exception:
-            pass
-        finally:
-            _stop_process(proc_sw)
+        buf = _bounded_decode(cmd_sw, cancel_event, FRAME_DECODE_TIMEOUT_SEC)
+        if buf is not None and len(buf) == frame_bytes:
+            frame = np_mod.frombuffer(buf, dtype=np_mod.uint8).reshape((target_h, target_w, 3)).copy()
+            return frame, "ffmpeg:sw"
 
     return None, backend
 
@@ -576,7 +612,7 @@ def run_visual_analysis(
     )
 
     target_w, target_h = _compute_keyframe_dims(display_w, display_h, analysis_max_width)
-    decoders = _get_available_decoders(ffmpeg_bin)
+    decoders = set(_get_available_decoders(ffmpeg_bin))
     scene_boundaries = _normalize_scene_boundaries(raw_scenes, source_duration_us)
     candidates, effective_strategy = _build_candidate_timestamps(
         media_type=media_type,
@@ -606,6 +642,14 @@ def run_visual_analysis(
             if cancel_event.is_set():
                 raise JobCancelledError("Visual frame preparation cancelled.")
 
+            if len(accepted) >= max_frames:
+                break
+            writer.progress(
+                request_id, stage="sampling-frames",
+                percent=5.0 + 54.0 * idx / max(1, total_cands),
+                message=f"Sampling frame {idx + 1}/{total_cands} ({len(accepted)} retained)",
+                processed_units=idx, total_units=total_cands, current_time_us=ts_us,
+            )
             frame, backend = _decode_frame_at_timestamp(
                 np_mod=np,
                 ffmpeg_bin=ffmpeg_bin,
@@ -616,8 +660,17 @@ def run_visual_analysis(
                 timestamp_us=ts_us,
                 target_w=target_w,
                 target_h=target_h,
+                cancel_event=cancel_event,
             )
             decode_backend = backend
+            # A listed hardware decoder is not necessarily usable on this machine.
+            # If accelerated decoding failed, don't pay its timeout on every subsequent seek.
+            cuvid = CUVID_DECODER_MAP.get(codec_name)
+            if codec_name == "av1" and "libdav1d" in decoders:
+                if backend != "ffmpeg:libdav1d" or frame is None:
+                    decoders.discard("libdav1d")
+            elif cuvid and cuvid in decoders and (backend != f"ffmpeg:{cuvid}" or frame is None):
+                decoders.discard(cuvid)
             if frame is None:
                 continue
 
@@ -659,9 +712,6 @@ def run_visual_analysis(
                             prev_dhash = metrics["dhash"]
                         continue
 
-            if len(accepted) >= max_frames:
-                break
-
             file_name: str | None = None
             out_w = target_w
             out_h = target_h
@@ -696,11 +746,11 @@ def run_visual_analysis(
             prev_tiny = metrics["tiny"]
             prev_dhash = metrics["dhash"]
 
-            pct = 5.0 + ((idx + 1) / float(max(1, total_cands))) * 92.0
+            pct = 5.0 + ((idx + 1) / float(max(1, total_cands))) * 54.0
             writer.progress(
                 request_id,
                 stage="sampling-frames",
-                percent=min(98.0, pct),
+                percent=min(59.0, pct),
                 message=f"Prepared frame {len(accepted)}/{max_frames} (deduped {deduped_count})",
                 processed_units=idx + 1,
                 total_units=total_cands,
@@ -708,6 +758,16 @@ def run_visual_analysis(
                 keyframes_extracted=sum(1 for f in accepted if f["fileName"] is not None),
             )
 
+        if cancel_event.is_set():
+            raise JobCancelledError("Visual frame preparation cancelled.")
+
+        if not accepted:
+            raise RuntimeError("No visual frames could be decoded. Check the source codec or FFmpeg installation.")
+
+        activity_curve = _extract_activity_curve(
+            ffmpeg_bin=ffmpeg_bin, file_path=file_path, source_duration_us=source_duration_us,
+            cancel_event=cancel_event, cv2_mod=cv2, np_mod=np, writer=writer, request_id=request_id,
+        )
         if cancel_event.is_set():
             raise JobCancelledError("Visual frame preparation cancelled.")
 
@@ -720,14 +780,8 @@ def run_visual_analysis(
             if isinstance(keyframe_dir_key, str) and len(keyframe_dir_key) == 64:
                 frame_dir_key = keyframe_dir_key
 
-        activity_curve = _extract_activity_curve(
-            ffmpeg_bin=ffmpeg_bin,
-            file_path=file_path,
-            source_duration_us=source_duration_us,
-            cancel_event=cancel_event,
-            cv2_mod=cv2,
-            np_mod=np,
-        )
+        writer.progress(request_id, stage="finalizing-frames", percent=99.0,
+                        message=f"Finalizing {len(accepted)} sampled frames…")
 
         elapsed_ms = round((time.monotonic() - started) * 1000.0, 2)
         return {

@@ -854,6 +854,10 @@ export function materializePlanFromCandidates(params: {
     }
     seenCandidateIds.add(sel.candidateId)
 
+    if (catalog.formatProfile.audioStrategy === 'speech_first' && (cand.speechText || cand.momentKind === 'speech_utterance') && sel.playbackRate !== 1) {
+      errors.push(`Candidate "${cand.candidateId}" contains speech. Keep playbackRate at 1.0 for natural spoken delivery.`)
+      continue
+    }
     const effectiveDurUs = Math.round(cand.durationUs / sel.playbackRate)
     if (effectiveDurUs < minAllowedDurUs) {
       errors.push(

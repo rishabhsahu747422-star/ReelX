@@ -3,6 +3,7 @@ import { BrowserWindow, dialog } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import {
   CreateProjectRequestSchema,
+  CreateAutomaticProjectRequestSchema,
   EmptyPayloadSchema,
   OpenProjectRequestSchema,
   RemoveRecentProjectRequestSchema,
@@ -10,6 +11,7 @@ import {
   SaveProjectRequestSchema,
   SetDirtyStateRequestSchema,
   type PickFolderResponse,
+  type ProjectStorageSettings,
   type ProjectDocumentResult
 } from '@shared/schemas'
 import type { RecentProjectEntry } from '@shared/project'
@@ -47,6 +49,44 @@ export function registerProjectHandlers(projectService: ProjectService): void {
     schema: CreateProjectRequestSchema,
     handler: async (_event, payload): Promise<ProjectDocumentResult> =>
       projectService.createProject(payload)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.project.createAutomatic,
+    schema: CreateAutomaticProjectRequestSchema,
+    handler: (_event, payload): Promise<ProjectDocumentResult> =>
+      projectService.createAutomaticProject(payload)
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.project.getStorageSettings,
+    schema: EmptyPayloadSchema,
+    handler: (): Promise<ProjectStorageSettings> => projectService.getStorageSettings()
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.project.chooseStorageDirectory,
+    schema: EmptyPayloadSchema,
+    handler: async (event): Promise<ProjectStorageSettings | null> => {
+      const win = resolveTargetWindow(event.sender)
+      const current = await projectService.getStorageSettings().catch(() => null)
+      const options: Electron.OpenDialogOptions = {
+        title: 'Choose Default Project Storage',
+        defaultPath: current?.directory,
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options)
+      if (result.canceled || !result.filePaths[0]) return null
+      return projectService.chooseStorageDirectory(result.filePaths[0])
+    }
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.project.resetStorageDirectory,
+    schema: EmptyPayloadSchema,
+    handler: (): Promise<ProjectStorageSettings> => projectService.resetStorageDirectory()
   })
 
   registerValidatedIpcHandler({

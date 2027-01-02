@@ -67,6 +67,8 @@ import type {
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  CreateAutomaticProjectRequest,
+  ProjectStorageSettings,
   DeleteWhisperModelRequest,
   DownloadWhisperModelRequest,
   ExportCompletedEvent,
@@ -125,6 +127,10 @@ export const IPC_CHANNELS = {
   },
   project: {
     create: 'project:v1:create',
+    createAutomatic: 'project:v1:create-automatic',
+    getStorageSettings: 'project:v1:get-storage-settings',
+    chooseStorageDirectory: 'project:v1:choose-storage-directory',
+    resetStorageDirectory: 'project:v1:reset-storage-directory',
     open: 'project:v1:open',
     openDialog: 'project:v1:open-dialog',
     pickFolder: 'project:v1:pick-folder',
@@ -239,6 +245,10 @@ export interface ReelXPreloadApi {
   }
   readonly project: {
     create: (payload: CreateProjectRequest) => Promise<IpcResult<ProjectDocumentResult>>
+    createAutomatic: (payload: CreateAutomaticProjectRequest) => Promise<IpcResult<ProjectDocumentResult>>
+    getStorageSettings: () => Promise<IpcResult<ProjectStorageSettings>>
+    chooseStorageDirectory: () => Promise<IpcResult<ProjectStorageSettings | null>>
+    resetStorageDirectory: () => Promise<IpcResult<ProjectStorageSettings>>
     open: (payload: OpenProjectRequest) => Promise<IpcResult<ProjectDocumentResult>>
     openDialog: () => Promise<IpcResult<ProjectDocumentResult | null>>
     pickFolder: () => Promise<IpcResult<PickFolderResponse>>

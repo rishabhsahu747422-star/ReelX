@@ -112,7 +112,7 @@ function DraftClipCard({
             {role.replace('_', ' ')}
           </Badge>
         </span>
-        <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#f1f4f9]">
+        <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F4F5F6]">
           {formatDurationUs(durationUs)}
         </span>
       </div>
@@ -120,11 +120,11 @@ function DraftClipCard({
         <p className="line-clamp-2 text-[10.5px] leading-snug text-[#cbd3e1]" title={rationale}>
           {rationale}
         </p>
-        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[9.5px] text-[#7c879b]">
+        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[9.5px] text-[#787E8A]">
           <span>
             {filePath ? getMediaFileName(filePath) : assetId} · TL {formatTimelineTimecode(timelineStartUs)}
           </span>
-          <span className="text-[#9cb4ff]">
+          <span className="text-[#D9FA7A]">
             {playbackRate !== 1 ? `${playbackRate}× ` : ''}
             {attachedEffectCount > 0 ? `${attachedEffectCount} FX` : ''}
           </span>
@@ -409,7 +409,7 @@ export function CreativeWorkflowPanel({
 
   if (!project || videoAssets.length === 0) {
     return (
-      <div className="rounded-lg border border-white/[0.06] bg-[#0c0e13] px-5 py-8 text-center text-[12px] text-[#7c879b]">
+      <div className="rounded-lg border border-white/[0.06] bg-[#0c0e13] px-5 py-8 text-center text-[12px] text-[#787E8A]">
         Import one or more video clips into the project before running Auto Edit or Creative Edit.
       </div>
     )
@@ -419,15 +419,15 @@ export function CreativeWorkflowPanel({
     <div className="flex flex-col gap-4">
       {/* Mode Selector */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-3">
-        <div className="inline-flex rounded-md border border-white/[0.08] bg-[#080a0e] p-0.5 text-[11.5px]">
+        <div className="inline-flex rounded-md border border-white/[0.08] bg-[#111214] p-0.5 text-[11.5px]">
           <button
             type="button"
             disabled={isRunning}
             onClick={() => setMode('auto')}
             className={`flex items-center gap-1.5 rounded px-3 py-1.5 font-medium transition-colors ${
               mode === 'auto'
-                ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                : 'text-[#8d98ab] hover:text-white'
+                ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                : 'text-[#A3A8B3] hover:text-white'
             }`}
           >
             <Wand2 className="h-3.5 w-3.5" />
@@ -439,8 +439,8 @@ export function CreativeWorkflowPanel({
             onClick={() => setMode('creative')}
             className={`flex items-center gap-1.5 rounded px-3 py-1.5 font-medium transition-colors ${
               mode === 'creative'
-                ? 'bg-[#5b7fff]/25 text-[#f1f4f9]'
-                : 'text-[#8d98ab] hover:text-white'
+                ? 'bg-[#C4F135]/25 text-[#F4F5F6]'
+                : 'text-[#A3A8B3] hover:text-white'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -448,7 +448,7 @@ export function CreativeWorkflowPanel({
           </button>
         </div>
 
-        <span className="text-[10.5px] text-[#7c879b]">
+        <span className="text-[10.5px] text-[#787E8A]">
           Sequential GPU pipeline · never renders automatically
         </span>
       </div>
@@ -472,7 +472,7 @@ export function CreativeWorkflowPanel({
               type="button"
               disabled={isRunning}
               onClick={() => setSelectedAssetIds([])}
-              className="text-[#7c879b] hover:text-white"
+              className="text-[#787E8A] hover:text-white"
             >
               Clear
             </button>
@@ -487,8 +487,8 @@ export function CreativeWorkflowPanel({
                 key={asset.id}
                 className={`flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px] transition-colors ${
                   checked
-                    ? 'border-[#5b7fff]/45 bg-[#5b7fff]/10 text-[#eef1f6]'
-                    : 'border-white/[0.06] bg-[#090b0f] text-[#8d98ab]'
+                    ? 'border-[#C4F135]/45 bg-[#C4F135]/10 text-[#eef1f6]'
+                    : 'border-white/[0.06] bg-[#090b0f] text-[#A3A8B3]'
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -497,11 +497,11 @@ export function CreativeWorkflowPanel({
                     checked={checked}
                     disabled={isRunning}
                     onChange={() => toggleAsset(asset.id)}
-                    className="accent-[#6384f5]"
+                    className="accent-[#C4F135]"
                   />
                   <span className="truncate">{getMediaFileName(asset.path)}</span>
                 </span>
-                <span className="shrink-0 font-mono text-[10px] text-[#7c879b]">
+                <span className="shrink-0 font-mono text-[10px] text-[#787E8A]">
                   {formatDurationUs(asset.durationUs)}
                   {asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ''}
                 </span>
@@ -552,7 +552,7 @@ export function CreativeWorkflowPanel({
                 ? 'e.g., Fast workout montage, keep best posing moments, Hindi motivational quote…'
                 : 'e.g., Compare a calm cinematic vlog vs a high-energy beat-synced montage…'
             }
-            className="w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 py-1.5 text-[11.5px] text-[#eef1f6] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none"
+            className="w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 py-1.5 text-[11.5px] text-[#eef1f6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
           />
         </label>
 
@@ -564,7 +564,7 @@ export function CreativeWorkflowPanel({
                 checked={runSceneUnderstanding}
                 disabled={isRunning}
                 onChange={(e) => setRunSceneUnderstanding(e.target.checked)}
-                className="accent-[#6384f5]"
+                className="accent-[#C4F135]"
               />
               <span>Visual scene understanding (VLM)</span>
             </label>
@@ -574,7 +574,7 @@ export function CreativeWorkflowPanel({
                 checked={runTranscription}
                 disabled={isRunning}
                 onChange={(e) => setRunTranscription(e.target.checked)}
-                className="accent-[#6384f5]"
+                className="accent-[#C4F135]"
               />
               <span>Transcribe speech (Whisper)</span>
             </label>
@@ -618,7 +618,7 @@ export function CreativeWorkflowPanel({
 
       {/* Live Sequential Progress */}
       {isRunning && progress && (
-        <div className="space-y-1.5 rounded-lg border border-[#6384f5]/35 bg-[#6384f5]/[0.08] p-3">
+        <div className="space-y-1.5 rounded-lg border border-[#C4F135]/35 bg-[#C4F135]/[0.08] p-3">
           <div className="flex items-center justify-between text-[11.5px]">
             <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
@@ -634,7 +634,7 @@ export function CreativeWorkflowPanel({
               style={{
                 width: `${Math.min(100, Math.round((progress.stageIndex / Math.max(1, progress.totalStages)) * 100))}%`
               }}
-              className="h-full bg-[#6384f5] transition-[width] duration-200"
+              className="h-full bg-[#C4F135] transition-[width] duration-200"
             />
           </div>
         </div>
@@ -695,7 +695,7 @@ export function CreativeWorkflowPanel({
                   onClick={() => setSelectedDirectionId(dir.directionId)}
                   className={`flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors ${
                     selected
-                      ? 'border-[#5b7fff] bg-[#5b7fff]/12'
+                      ? 'border-[#C4F135] bg-[#C4F135]/12'
                       : 'border-white/[0.08] bg-[#12161f] hover:border-white/[0.2]'
                   }`}
                 >
@@ -703,13 +703,13 @@ export function CreativeWorkflowPanel({
                     <Badge tone={selected ? 'accent' : 'neutral'} className="text-[9.5px]">
                       {dir.formatId}
                     </Badge>
-                    <span className="font-mono text-[10px] text-[#8d98ab]">
+                    <span className="font-mono text-[10px] text-[#A3A8B3]">
                       {formatDurationUs(dir.estimatedDurationUs)} · {Math.round(dir.confidence * 100)}%
                     </span>
                   </div>
                   <div className="text-[12px] font-semibold text-[#eef1f6]">{dir.title}</div>
                   <p className="text-[10.5px] leading-snug text-[#cbd3e1]">{dir.concept}</p>
-                  <div className="mt-auto space-y-0.5 border-t border-white/[0.06] pt-1.5 text-[10px] text-[#8d98ab]">
+                  <div className="mt-auto space-y-0.5 border-t border-white/[0.06] pt-1.5 text-[10px] text-[#A3A8B3]">
                     <div><strong className="text-[#b8c1d1]">Hook:</strong> {dir.openingHook}</div>
                     <div><strong className="text-[#b8c1d1]">Pacing:</strong> {dir.pacingStrategy}</div>
                     <div><strong className="text-[#b8c1d1]">Audio:</strong> {dir.audioStrategy.replace('_', ' ')}</div>
@@ -765,7 +765,7 @@ export function CreativeWorkflowPanel({
                   {activeDraft.executionReport.textOverlayCount} text
                 </Badge>
               </div>
-              <p className="mt-1 text-[11px] text-[#98a3b5]">{activePlan.creativeConcept}</p>
+              <p className="mt-1 text-[11px] text-[#A3A8B3]">{activePlan.creativeConcept}</p>
             </div>
             <span className="font-mono text-[11px] text-[#cfd6e3]">
               {formatDurationUs(activeDraft.executionReport.totalOutputDurationUs)}
@@ -824,7 +824,7 @@ export function CreativeWorkflowPanel({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
-            <span className="text-[10.5px] text-[#7c879b]">
+            <span className="text-[10.5px] text-[#787E8A]">
               Applying updates tracks, effects, and overlays in 1 undo step. Render is always separate.
             </span>
             <div className="flex items-center gap-2">
@@ -858,7 +858,7 @@ export function CreativeWorkflowPanel({
       {/* Saved Creative Plan History */}
       {savedPlans.length > 0 && (
         <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
-          <h4 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#7c879b]">
+          <h4 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#787E8A]">
             Saved Creative Plans ({savedPlans.length})
           </h4>
           <div className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.07] bg-[#0c0e13]">
@@ -870,7 +870,7 @@ export function CreativeWorkflowPanel({
                     <Badge tone="neutral" className="text-[9px]">{entry.plan.selectedFormatId}</Badge>
                     {entry.stale && <Badge tone="warning" className="text-[9px]">Stale</Badge>}
                   </div>
-                  <p className="text-[10px] text-[#7c879b]">
+                  <p className="text-[10px] text-[#787E8A]">
                     {entry.plan.mode} · {entry.plan.shotSelections.length} shots · {formatDurationUs(entry.plan.estimatedOutputDurationUs)}
                   </p>
                 </div>
@@ -887,7 +887,7 @@ export function CreativeWorkflowPanel({
                     type="button"
                     aria-label="Delete creative plan"
                     onClick={() => void handleDeleteSavedPlan(entry.plan.planId)}
-                    className="rounded p-1 text-[#7c879b] hover:bg-white/[0.06] hover:text-red-300"
+                    className="rounded p-1 text-[#787E8A] hover:bg-white/[0.06] hover:text-red-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

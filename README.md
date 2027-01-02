@@ -1,10 +1,16 @@
-# ReelX — Local-First Desktop Video Editor (Phase 1)
+# ReelX — Local-First AI Video Editor
 
 ReelX is a local-first Windows desktop video editor built with **Electron**, **React**, **TypeScript**, **Vite (`electron-vite`)**, **Tailwind CSS**, **Zustand**, **Zod**, and **FFmpeg / FFprobe**.
 
 Phase 1 (Milestones **M1–M8**) implements a working desktop shell, project management with atomic persistence, real media import/analysis/thumbnails, token-gated local video preview, a non-destructive multi-track timeline with undo/redo, synchronized timeline playback, and genuine FFmpeg MP4 export.
 
-> **Scope note:** Phase 1 includes no cloud rendering, no AI auto-editing/Groq integration, no animated captions, no transitions/effects/keyframes, and no proxy generation.
+## AI editing studio
+
+The original ReelX repository now includes the redesigned AI-first desktop studio. There is no separate Premium application or repository. Auto Detect, Quick Edit, Creative Edit and Prompt Edit share the same project model, validated editing engine, advanced timeline and export pipeline.
+
+Choose a mode from Home to create a new project automatically and open its media workflow. Windows defaults to `E:\ReelX\Projects`; change the location in **Settings → Project Storage**. Each new project gets a unique name and a starting 1080p/30 fps profile. Existing projects are not moved. If the configured drive is unavailable, choose another writable location in Settings rather than silently saving elsewhere.
+
+Use the existing ReelX checkout and its `main` branch for development. See [AI studio integration notes](docs/PREMIUM_STITCH_UI.md) for current workflow details, supported behavior and remaining limitations.
 
 ---
 

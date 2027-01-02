@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { CreativeDirectionProposal, CreativeEditPlan } from '@shared/creativeEditPlan'
+import type { AnalysisJob } from '@shared/analysis'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
 import {
   FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION,
@@ -20,9 +21,11 @@ import {
 } from '../src/renderer/src/lib/autoEditActions'
 import {
   runAutoEditWorkflow,
+  selectInstalledWhisperModel,
   runCreativeDirectionExecutionWorkflow,
   runCreativeDirectionsWorkflow,
-  type CreativeWorkflowDeps
+  type CreativeWorkflowDeps,
+  type CreativeWorkflowProgress
 } from '../src/renderer/src/lib/creativeWorkflow'
 import { useProjectStore } from '../src/renderer/src/store/projectStore'
 
@@ -289,6 +292,7 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
     let activeCount = 0
     let maxConcurrent = 0
     const order: string[] = []
+    const progress: CreativeWorkflowProgress[] = []
 
     const track = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
       activeCount += 1
@@ -304,8 +308,13 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
     }
 
     const deps: CreativeWorkflowDeps = {
-      runAnalysisJob: ({ assetId, analysisType }) =>
-        track(`${analysisType}:${assetId}`, async () => ({ ok: true as const, fromCache: false })),
+      runAnalysisJob: ({ assetId, analysisType, onJobProgress }) =>
+        track(`${analysisType}:${assetId}`, async () => {
+          if (analysisType === 'visual_analysis') {
+            onJobProgress?.({ progress: 72, message: 'Measuring distributed motion samples' } as AnalysisJob)
+          }
+          return { ok: true as const, fromCache: false }
+        }),
       listVisionModels: async () => ({ ok: true, count: 1 }),
       runSceneUnderstanding: ({ assetId }) =>
         track(`vlm:${assetId}`, async () => ({ ok: true as const })),
@@ -348,12 +357,18 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
         project,
         assetIds: ['vid_1', 'vid_2'],
         runTranscription: true,
-        runSceneUnderstanding: true
+        runSceneUnderstanding: true,
+        onProgress: (event) => progress.push(event)
       },
       deps
     )
 
     expect(res.ok).toBe(true)
+    expect(progress.some(p => p.stage === 'visual_analysis' && p.stagePercent === 72 &&
+      p.message === 'Measuring distributed motion samples')).toBe(true)
+    expect(order.indexOf('end:visual_analysis:vid_1')).toBeGreaterThan(order.indexOf('end:scene_detection:vid_1'))
+    expect(order.indexOf('end:visual_analysis:vid_1')).toBeLessThan(order.indexOf('start:vlm:vid_1'))
+    expect(order.indexOf('end:visual_analysis:vid_2')).toBeLessThan(order.indexOf('start:vlm:vid_2'))
     expect(maxConcurrent).toBe(1) // ZERO overlapping heavy stages!
     expect(order.indexOf('end:vlm:vid_1')).toBeLessThan(order.indexOf('start:scene_detection:vid_2'))
     expect(order.indexOf('end:fu')).toBeLessThan(order.indexOf('start:auto_plan'))
@@ -363,6 +378,42 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
       expect(res.draft.executionReport.attachedEffectCount).toBe(2)
       expect(res.draft.executionReport.textOverlayCount).toBe(1)
     }
+  })
+
+  it('selects an existing medium model instead of assuming base is installed', () => {
+    expect(selectInstalledWhisperModel([{modelSize:'base',valid:false},{modelSize:'medium',valid:true}])).toBe('medium')
+    expect(selectInstalledWhisperModel([{modelSize:'base',valid:false}])).toBeUndefined()
+    expect(selectInstalledWhisperModel([{modelSize:'small',valid:true},{modelSize:'medium',valid:true}])).toBe('small')
+  })
+
+  it('stops premium generation rather than silently creating a blind edit when frames or transcription fail', async () => {
+    const project = makeProject()
+    let failedType = 'transcription'
+    const calls: string[] = []
+    const deps: CreativeWorkflowDeps = {
+      runAnalysisJob: async ({analysisType}) => {
+        calls.push(analysisType)
+        return analysisType === failedType ? {ok:false,error:'missing prerequisite'} : {ok:true,fromCache:false}
+      },
+      listVisionModels: async () => ({ok:true,count:1}),
+      runSceneUnderstanding: async () => { calls.push('vlm'); return {ok:true} },
+      cancelSceneUnderstanding: async () => undefined,
+      buildFootageUnderstanding: async () => { throw new Error('must not aggregate') },
+      generateAutoPlan: async () => { throw new Error('must not plan') },
+      proposeDirections: async () => { throw new Error('must not propose') },
+      generateExecutionPlan: async () => { throw new Error('must not plan') },
+      cancelCreativePlan: async () => undefined,
+      compileDraft: async () => { throw new Error('must not compile') }
+    }
+    const options = {project, assetIds:['vid_1'],runTranscription:true,runSceneUnderstanding:true,requireRequestedAnalysis:true}
+    expect(await runAutoEditWorkflow(options,deps)).toMatchObject({ok:false,failedStage:'transcription'})
+    failedType = 'visual_analysis'
+    expect(await runAutoEditWorkflow(options,deps)).toMatchObject({ok:false,failedStage:'visual_analysis'})
+    expect(calls).not.toContain('vlm')
+    failedType = 'none'
+    deps.listVisionModels = async () => ({ok:true,count:0})
+    expect(await runAutoEditWorkflow(options,deps)).toMatchObject({ok:false,failedStage:'scene_understanding'})
+    expect(calls).not.toContain('vlm')
   })
 
   it('propagates real cancellation immediately and stops downstream stages', async () => {

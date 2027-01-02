@@ -566,7 +566,7 @@ export function validateAudioIntervals(
   return { valid: true }
 }
 
-export const VISUAL_ANALYSIS_VERSION = '1.1.0' as const
+export const VISUAL_ANALYSIS_VERSION = '1.2.0' as const
 export const MEDIA_INTELLIGENCE_DATASET_SCHEMA_VERSION = 1 as const
 
 export const VISUAL_SAMPLING_STRATEGIES = ['scene_aware', 'interval'] as const

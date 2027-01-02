@@ -1,10 +1,41 @@
 import type { ProjectSettings } from '@shared/project'
+import type { CreateAutomaticProjectRequest, ProjectDocumentResult } from '@shared/schemas'
+import type { IpcResult } from '@shared/ipc'
 import { bridge } from './bridge'
 import { editingToolsActions } from './editingToolsActions'
 import { mediaActions } from './mediaActions'
 import { useMediaStore } from '../store/mediaStore'
 import { useProjectStore } from '../store/projectStore'
 import { useTimelineStore } from '../store/timelineStore'
+
+async function createAndLoadProject(
+  create: () => Promise<IpcResult<ProjectDocumentResult>>
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const store = useProjectStore.getState()
+  if (store.isLoadingProject) return { ok: false, error: 'A project is already being loaded.' }
+  store.setLoadingProject(true)
+  store.setError(null)
+  try {
+    const result = await create()
+    if (!result.ok) {
+      useProjectStore.getState().setError(result.error.message)
+      return { ok: false, error: result.error.message }
+    }
+    useMediaStore.getState().resetForProject()
+    useTimelineStore.getState().resetForProject()
+    useProjectStore.getState().setLoadedProject(
+      result.data.project, result.data.filePath, 'Project created and saved.'
+    )
+    await projectActions.refreshRecent()
+    return { ok: true }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to create project.'
+    useProjectStore.getState().setError(message)
+    return { ok: false, error: message }
+  } finally {
+    useProjectStore.getState().setLoadingProject(false)
+  }
+}
 
 /**
  * Orchestrates validated IPC project operations and syncs the pure Zustand store.
@@ -50,29 +81,11 @@ export const projectActions = {
     directory: string
     settings: ProjectSettings
   }): Promise<{ ok: true } | { ok: false; error: string }> {
-    const store = useProjectStore.getState()
-    store.setLoadingProject(true)
-    store.setError(null)
-    try {
-      const result = await bridge.project.create(params)
-      if (!result.ok) {
-        useProjectStore.getState().setError(result.error.message)
-        return { ok: false, error: result.error.message }
-      }
-      useMediaStore.getState().resetForProject()
-      useTimelineStore.getState().resetForProject()
-      useProjectStore
-        .getState()
-        .setLoadedProject(result.data.project, result.data.filePath, 'Project created and saved.')
-      await this.refreshRecent()
-      return { ok: true }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to create project.'
-      useProjectStore.getState().setError(message)
-      return { ok: false, error: message }
-    } finally {
-      useProjectStore.getState().setLoadingProject(false)
-    }
+    return createAndLoadProject(() => bridge.project.create(params))
+  },
+
+  async createAutomaticProject(params: CreateAutomaticProjectRequest): Promise<{ ok: true } | { ok: false; error: string }> {
+    return createAndLoadProject(() => bridge.project.createAutomatic(params))
   },
 
   async openProjectByPath(filePath: string): Promise<boolean> {

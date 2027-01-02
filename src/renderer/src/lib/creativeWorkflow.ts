@@ -1,4 +1,4 @@
-import type { AnalysisJob, AnalysisType } from '@shared/analysis'
+import type { AnalysisJob, AnalysisType, ModelStatus, WhisperModelSize } from '@shared/analysis'
 import type { ClipEffectsMap } from '@shared/editingTools'
 import type {
   CreativeDirectionProposal,
@@ -10,7 +10,7 @@ import type {
 } from '@shared/creativeTimelineDraft'
 import type { ProjectFootageUnderstanding } from '@shared/footageUnderstanding'
 import type { Project } from '@shared/project'
-import { getMediaFileName } from '@shared/media'
+import { getMediaFileName, hasAudioStream } from '@shared/media'
 import { bridge } from './bridge'
 
 /**
@@ -31,6 +31,7 @@ export type CreativeWorkflowStage =
   | 'scene_detection'
   | 'audio_analysis'
   | 'transcription'
+  | 'visual_analysis'
   | 'scene_understanding'
   | 'footage_understanding'
   | 'generating_plan'
@@ -50,6 +51,8 @@ export interface CreativeWorkflowProgress {
   message: string
   elapsedMs: number
   warnings: string[]
+  /** Actual analyzer progress within the current workflow stage, when available. */
+  stagePercent?: number
 }
 
 export interface CreativeWorkflowOptions {
@@ -61,6 +64,8 @@ export interface CreativeWorkflowOptions {
   placementMode?: CreativeDraftPlacementMode
   runTranscription?: boolean
   runSceneUnderstanding?: boolean
+  /** Studio must not silently deliver an edit when requested analysis fails. */
+  requireRequestedAnalysis?: boolean
   onProgress?: (progress: CreativeWorkflowProgress) => void
   signal?: AbortSignal
 }
@@ -99,6 +104,7 @@ export interface CreativeWorkflowDeps {
     filePath: string
     analysisType: AnalysisType
     signal?: AbortSignal
+    onJobProgress?: (job: AnalysisJob) => void
   }) => Promise<{ ok: true; fromCache: boolean } | { ok: false; cancelled?: boolean; error: string }>
   listVisionModels: () => Promise<{ ok: true; count: number } | { ok: false; error: string }>
   runSceneUnderstanding: (params: {
@@ -155,7 +161,8 @@ export interface CreativeWorkflowDeps {
 
 function waitForAnalysisJobCompletion(
   jobId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onJobProgress?: (job: AnalysisJob) => void
 ): Promise<{ ok: true; job: AnalysisJob } | { ok: false; cancelled?: boolean; error: string }> {
   return new Promise((resolve) => {
     let settled = false
@@ -182,8 +189,9 @@ function waitForAnalysisJobCompletion(
     }
     signal?.addEventListener('abort', onAbort, { once: true })
 
-    unsub = bridge.analysis.onJobUpdated((job) => {
-      if (job.jobId !== jobId) return
+    const handleUpdate = (job: AnalysisJob): void => {
+      if (settled || job.jobId !== jobId) return
+      if (job.status === 'processing' || job.status === 'queued') onJobProgress?.(job)
       if (job.status === 'completed') {
         finish({ ok: true, job })
       } else if (job.status === 'cancelled') {
@@ -194,18 +202,41 @@ function waitForAnalysisJobCompletion(
           error: job.error?.message ?? `Analysis job failed (${job.analysisType}).`
         })
       }
-    })
+    }
+    unsub = bridge.analysis.onJobUpdated(handleUpdate)
+    // Job may have completed between submit IPC and event registration.
+    void bridge.analysis.getStatus().then(res => {
+      if (res.ok) {
+        const current = res.data.jobs.find(job => job.jobId === jobId)
+        if (current) handleUpdate(current)
+      }
+    }).catch(() => undefined)
   })
+}
+
+/** Prefer a capable installed model without making users download a second one. */
+export function selectInstalledWhisperModel(models: readonly Pick<ModelStatus, 'modelSize' | 'valid'>[]): WhisperModelSize | undefined {
+  return (['small', 'base', 'medium', 'tiny'] as const).find(size => models.some(m => m.modelSize === size && m.valid))
 }
 
 export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
   return {
-    async runAnalysisJob({ projectId, assetId, filePath, analysisType, signal }) {
+    async runAnalysisJob({ projectId, assetId, filePath, analysisType, signal, onJobProgress }) {
+      const settings = analysisType === 'transcription' ? await (async () => {
+        const models = await bridge.analysis.listModels()
+        if (!models.ok) return { error: models.error.message } as const
+        const modelSize = selectInstalledWhisperModel(models.data.models)
+        if (!modelSize) return { error: 'No valid local Whisper model. Install a model in Advanced Editor → Transcript, then retry.' } as const
+        return { modelSize, computeType: modelSize === 'medium' ? 'int8' as const : 'auto' as const }
+      })() : undefined
+      if (settings && 'error' in settings) return { ok: false, error: settings.error! }
+      if (signal?.aborted) return { ok: false, cancelled: true, error: 'Cancelled by user.' }
       const submitRes = await bridge.analysis.submitJob({
         projectId,
         assetId,
         filePath,
-        analysisType
+        analysisType,
+        ...(settings ? { settings } : {})
       })
       if (!submitRes.ok) {
         return { ok: false, error: submitRes.error.message }
@@ -220,7 +251,7 @@ export function createDefaultCreativeWorkflowDeps(): CreativeWorkflowDeps {
       if (job.status === 'failed') {
         return { ok: false, error: job.error?.message ?? 'Analysis job failed.' }
       }
-      const waitRes = await waitForAnalysisJobCompletion(job.jobId, signal)
+      const waitRes = await waitForAnalysisJobCompletion(job.jobId, signal, onJobProgress)
       if (!waitRes.ok) {
         return waitRes
       }
@@ -304,7 +335,7 @@ async function runSequentialFootagePreparation(
   const doTranscription = options.runTranscription ?? false
   const doSceneUnderstanding = options.runSceneUnderstanding ?? true
 
-  const perAssetSteps = 2 + (doTranscription ? 1 : 0) + (doSceneUnderstanding ? 1 : 0)
+  const perAssetSteps = 3 + (doTranscription ? 1 : 0) + (doSceneUnderstanding ? 1 : 0)
   const totalStages = selectedAssets.length * perAssetSteps + 1 + extraFinalStages
   let stageIndex = 0
 
@@ -312,7 +343,8 @@ async function runSequentialFootagePreparation(
     stage: CreativeWorkflowStage,
     message: string,
     assetId: string | null = null,
-    assetFileName: string | null = null
+    assetFileName: string | null = null,
+    stagePercent?: number
   ): void => {
     options.onProgress?.({
       stage,
@@ -322,7 +354,8 @@ async function runSequentialFootagePreparation(
       assetFileName,
       message,
       elapsedMs: Date.now() - startMs,
-      warnings: [...warnings]
+      warnings: [...warnings],
+      stagePercent
     })
   }
 
@@ -340,6 +373,9 @@ async function runSequentialFootagePreparation(
   // Strictly sequential per-asset intelligence pipeline (zero concurrent GPU stages!)
   for (const asset of selectedAssets) {
     const fileName = getMediaFileName(asset.path)
+    const reportJob = (stage: CreativeWorkflowStage) => (job: AnalysisJob): void => {
+      if (!signal?.aborted) emit(stage, job.message ?? `Analyzing ${fileName}…`, asset.id, fileName, job.progress)
+    }
 
     // 1. Scene detection
     stageIndex += 1
@@ -351,6 +387,7 @@ async function runSequentialFootagePreparation(
       assetId: asset.id,
       filePath: asset.path,
       analysisType: 'scene_detection',
+      onJobProgress: reportJob('scene_detection'),
       signal
     })
     if (!sceneRes.ok) {
@@ -373,6 +410,7 @@ async function runSequentialFootagePreparation(
       assetId: asset.id,
       filePath: asset.path,
       analysisType: 'audio_analysis',
+      onJobProgress: reportJob('audio_analysis'),
       signal
     })
     if (!audioRes.ok) {
@@ -385,23 +423,27 @@ async function runSequentialFootagePreparation(
           warnings
         }
       }
-      // Missing audio stream or audio failure should warn honestly, not crash silent B-roll clips.
+      // Silent B-roll is valid; an actual analysis failure on audio-bearing media is not.
+      if (options.requireRequestedAnalysis && hasAudioStream(asset)) {
+        return { ok: false, cancelled: false, failedStage: 'audio_analysis', message: `Audio analysis failed for ${fileName}: ${audioRes.error}`, warnings }
+      }
       warnings.push(`Audio analysis skipped for ${fileName}: ${audioRes.error}`)
     }
 
-    // 3. Optional speech transcription (Whisper)
+    // 3. Optional speech transcription (Whisper). Silent sources do not require a model.
     if (doTranscription) {
       stageIndex += 1
       emit('transcription', `Transcribing speech in ${fileName}…`, asset.id, fileName)
       const cancel3 = checkCancelled('transcription')
       if (cancel3) return cancel3
-      const txRes = await deps.runAnalysisJob({
+      const txRes = hasAudioStream(asset) ? await deps.runAnalysisJob({
         projectId: project.id,
         assetId: asset.id,
         filePath: asset.path,
         analysisType: 'transcription',
+        onJobProgress: reportJob('transcription'),
         signal
-      })
+      }) : { ok: true as const, fromCache: false }
       if (!txRes.ok) {
         if (txRes.cancelled) {
           return {
@@ -412,19 +454,45 @@ async function runSequentialFootagePreparation(
             warnings
           }
         }
+        if (options.requireRequestedAnalysis) {
+          return { ok: false, cancelled: false, failedStage: 'transcription', message: `Speech analysis failed for ${fileName}: ${txRes.error}`, warnings }
+        }
         warnings.push(`Transcription skipped for ${fileName}: ${txRes.error}`)
       }
     }
 
-    // 4. Optional visual scene understanding (VLM — runs alone after worker releases GPU)
+    // 4. Extract actual frame samples before scene understanding (and quality scoring).
+    stageIndex += 1
+    emit('visual_analysis', `Preparing visual frames for ${fileName}…`, asset.id, fileName)
+    const cancelFrames = checkCancelled('visual_analysis')
+    if (cancelFrames) return cancelFrames
+    const frames = await deps.runAnalysisJob({
+      projectId: project.id, assetId: asset.id, filePath: asset.path,
+      analysisType: 'visual_analysis', signal, onJobProgress: reportJob('visual_analysis')
+    })
+    if (!frames.ok) {
+      if (frames.cancelled || options.requireRequestedAnalysis) {
+        return { ok: false, cancelled: Boolean(frames.cancelled), failedStage: 'visual_analysis', message: `Frame preparation failed for ${fileName}: ${frames.error}`, warnings }
+      }
+      warnings.push(`Visual frame preparation failed for ${fileName}: ${frames.error}`)
+    }
+
+    // 5. Optional visual scene understanding (VLM — runs alone after worker releases GPU)
     if (doSceneUnderstanding) {
       stageIndex += 1
       emit('scene_understanding', `Understanding visual scenes in ${fileName}…`, asset.id, fileName)
       const cancel4 = checkCancelled('scene_understanding')
       if (cancel4) return cancel4
 
+      if (!frames.ok) {
+        warnings.push(`Scene understanding skipped for ${fileName}: frame preparation failed.`)
+        continue
+      }
       const visionCheck = await deps.listVisionModels()
       if (!visionCheck.ok || visionCheck.count === 0) {
+        if (options.requireRequestedAnalysis) {
+          return { ok: false, cancelled: false, failedStage: 'scene_understanding', message: `Visual AI unavailable for ${fileName}: ${visionCheck.ok ? 'No local Ollama vision model is installed.' : visionCheck.error}`, warnings }
+        }
         warnings.push(
           `Scene understanding skipped for ${fileName}: no local Ollama vision model available.`
         )
@@ -452,6 +520,9 @@ async function runSequentialFootagePreparation(
           }
         }
         if (!suRes.ok) {
+          if (options.requireRequestedAnalysis) {
+            return { ok: false, cancelled: false, failedStage: 'scene_understanding', message: `Visual understanding failed for ${fileName}: ${suRes.error}`, warnings }
+          }
           warnings.push(`Scene understanding warning for ${fileName}: ${suRes.error}`)
         }
       }

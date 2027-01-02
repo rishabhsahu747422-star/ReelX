@@ -19,6 +19,8 @@ import {
 } from '@shared/candidatePlanning'
 import { DEFAULT_CONTENT_FORMAT_REGISTRY } from '@shared/contentFormats'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
+import { TRANSCRIPT_CAPTION_REQUEST } from '@shared/studioModes'
+import type { CreativeEditPlan } from '@shared/creativeEditPlan'
 import {
   FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION,
   type AssetFootageUnderstanding,
@@ -378,6 +380,30 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       expect(clip.sourceStartUs).toBeGreaterThanOrEqual(clip.originalSceneStartUs!)
       expect(clip.sourceEndUs).toBeLessThanOrEqual(clip.originalSceneEndUs!)
     }
+  })
+
+  it('compiles only complete real transcript segments to the retained timeline when captions are enabled', () => {
+    const {project, a1} = makeFixture()
+    const speech = { segmentId:'spoken', startUs:2_200_000, endUs:3_600_000, text:'Today we train shoulders.', language:'en' }
+    a1.segments[0]!.speechSegments = [speech, speech, {segmentId:'partial',startUs:3_900_000,endUs:5_500_000,text:'This sentence crosses the cut.',language:'en'}]
+    a1.segments[0]!.hasSpeech = true
+    const plan: CreativeEditPlan = {
+      schemaVersion:1, planId:'cpl_cap_test',projectId:project.id,mode:'auto', selectedFormatId:'gym_vlog', selectedDirectionId:null,
+      assetIds:[a1.assetId], customInstructions:TRANSCRIPT_CAPTION_REQUEST,planTitle:'Vlog',creativeConcept:'Speech',intendedAudience:'Fitness viewers',
+      emotionalTone:'Natural',openingHook:'Introduction',pacingStrategy:'Natural speech',audioStrategy:'speech_first',
+      rationale:'Retain the spoken introduction.',confidence:0.8,estimatedOutputDurationUs:2_000_000,
+      shotSelections:[{shotId:'s1',assetId:a1.assetId,sceneId:null,sourceStartUs:2_000_000,sourceEndUs:4_000_000,role:'hook',playbackRate:1,
+        rationale:'Complete introduction',evidenceRefs:[],recommendedEffects:[],requestedCapabilities:[],confidence:0.8}],
+      textSuggestions:[],unsupportedCapabilityWarnings:[],warnings:[],provider:'ollama',model:'test',
+      fallbackUsed:false,fallbackFrom:null,fallbackReason:null,projectFingerprint:FP,assetFingerprints:{[a1.assetId]:FP},generatedAt:new Date().toISOString()
+    }
+    const result = compileCreativeEditPlanToDraft({plan,project,currentProjectFingerprint:FP,assetUnderstandingsByAssetId:{[a1.assetId]:a1}})
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.draft.proposedTextOverlays).toHaveLength(1)
+    expect(result.draft.proposedTextOverlays[0]).toMatchObject({kind:'caption',text:speech.text,startUs:200_000,endUs:1_600_000})
+    const disabled = compileCreativeEditPlanToDraft({plan:{...plan,customInstructions:''},project,currentProjectFingerprint:FP,assetUnderstandingsByAssetId:{[a1.assetId]:a1}})
+    expect(disabled.ok && disabled.draft.proposedTextOverlays).toEqual([])
   })
 
   it('diversifies Auto Edit candidates across assets and temporal buckets (head, mid, tail)', () => {

@@ -816,7 +816,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             {evaluation?.activeVisual ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin text-[#7c95f5]" />
-                <p className="text-[11px] text-[#8d98ab]">Loading video frame…</p>
+                <p className="text-[11px] text-[#A3A8B3]">Loading video frame…</p>
               </>
             ) : (
               <>
@@ -842,7 +842,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
         {project && totalDurationUs > 0 && visualKind === 'video' && !visualUrl && (
           <div className="flex flex-col items-center justify-center gap-1.5 text-center">
             <Loader2 className="h-5 w-5 animate-spin text-[#7c95f5]" />
-            <p className="text-[11px] text-[#8d98ab]">Opening video stream…</p>
+            <p className="text-[11px] text-[#A3A8B3]">Opening video stream…</p>
           </div>
         )}
 
@@ -918,7 +918,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             disabled={totalDurationUs <= 0}
             title={isPlaying ? 'Pause timeline (Space)' : 'Play timeline (Space)'}
             aria-label={isPlaying ? 'Pause timeline' : 'Play timeline'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1a202c] text-[#f4f6fa] hover:border-[#6384f5]/50 hover:bg-[#232b3b] disabled:opacity-35"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1a202c] text-[#f4f6fa] hover:border-[#C4F135]/50 hover:bg-[#232b3b] disabled:opacity-35"
           >
             {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
           </button>
@@ -965,7 +965,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
             aria-pressed={loopEnabled}
             className={`ml-0.5 flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-35 ${
               loopEnabled
-                ? 'border-[#6384f5]/50 bg-[#6384f5]/20 text-[#b3c4ff]'
+                ? 'border-[#C4F135]/50 bg-[#C4F135]/20 text-[#b3c4ff]'
                 : 'border-transparent text-[#98a2b3] hover:bg-white/[0.06] hover:text-white'
             }`}
           >
@@ -1001,7 +1001,7 @@ export function TimelinePreviewMonitor({ project, availability }: TimelinePrevie
                 setVolume(next)
                 if (next > 0 && isMuted) setIsMuted(false)
               }}
-              className="h-1 w-16 cursor-pointer accent-[#6384f5]"
+              className="h-1 w-16 cursor-pointer accent-[#C4F135]"
             />
           </div>
 

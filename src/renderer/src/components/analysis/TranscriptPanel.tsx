@@ -55,7 +55,7 @@ function renderHighlightedText(
       parts.push(text.slice(cursor, r.start))
     }
     parts.push(
-      <mark key={i} className="rounded bg-[#6384f5]/35 px-0.5 text-white">
+      <mark key={i} className="rounded bg-[#C4F135]/35 px-0.5 text-white">
         {text.slice(r.start, r.end)}
       </mark>
     )
@@ -330,7 +330,7 @@ export function TranscriptPanel({
       <div className="space-y-3 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#eef1f6]">
-            <Mic className="h-4 w-4 text-[#6384f5]" />
+            <Mic className="h-4 w-4 text-[#C4F135]" />
             Local Speech Transcription (faster-whisper)
           </div>
           <div className="flex items-center gap-2">
@@ -473,7 +473,7 @@ export function TranscriptPanel({
                   type="checkbox"
                   checked={vadFilter}
                   onChange={(e) => setVadFilter(e.target.checked)}
-                  className="accent-[#6384f5]"
+                  className="accent-[#C4F135]"
                 />
                 Voice activity filter (reduces silent hallucinations)
               </label>
@@ -482,7 +482,7 @@ export function TranscriptPanel({
                   type="checkbox"
                   checked={wordTimestamps}
                   onChange={(e) => setWordTimestamps(e.target.checked)}
-                  className="accent-[#6384f5]"
+                  className="accent-[#C4F135]"
                 />
                 Word-level timestamps
               </label>
@@ -498,7 +498,7 @@ export function TranscriptPanel({
 
         {/* Active Job Progress */}
         {activeJob && (
-          <div className="space-y-1.5 rounded-md border border-[#6384f5]/30 bg-[#6384f5]/[0.08] p-3">
+          <div className="space-y-1.5 rounded-md border border-[#C4F135]/30 bg-[#C4F135]/[0.08] p-3">
             <div className="flex items-center justify-between text-[11.5px]">
               <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
@@ -509,10 +509,10 @@ export function TranscriptPanel({
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
               <div
                 style={{ width: `${Math.min(100, Math.max(0, activeJob.progress))}%` }}
-                className="h-full bg-[#6384f5] transition-[width] duration-150"
+                className="h-full bg-[#C4F135] transition-[width] duration-150"
               />
             </div>
-            <p className="text-[10.5px] text-[#9fb3ff]">{activeJob.message ?? 'Processing…'}</p>
+            <p className="text-[10.5px] text-[#D9FA7A]">{activeJob.message ?? 'Processing…'}</p>
           </div>
         )}
       </div>
@@ -540,7 +540,7 @@ export function TranscriptPanel({
           {downloadProgress &&
             (downloadProgress.status === 'downloading' ||
               downloadProgress.status === 'validating') && (
-              <div className="space-y-1 rounded border border-[#6384f5]/30 bg-[#6384f5]/[0.07] p-2.5 text-[11px]">
+              <div className="space-y-1 rounded border border-[#C4F135]/30 bg-[#C4F135]/[0.07] p-2.5 text-[11px]">
                 <div className="flex justify-between font-mono text-[#b3c4ff]">
                   <span>
                     {downloadProgress.status === 'validating'
@@ -552,7 +552,7 @@ export function TranscriptPanel({
                 <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
                   <div
                     style={{ width: `${Math.min(100, downloadProgress.percent)}%` }}
-                    className="h-full bg-[#6384f5]"
+                    className="h-full bg-[#C4F135]"
                   />
                 </div>
                 <p className="text-[10px] text-[#98a2b3]">{downloadProgress.message}</p>
@@ -695,10 +695,10 @@ export function TranscriptPanel({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search words or phrases in transcript…"
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] pr-20 pl-8 text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none"
+              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] pr-20 pl-8 text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
             />
             {searchQuery.trim() && searchResult && (
-              <span className="absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-[10px] text-[#9fb3ff]">
+              <span className="absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-[10px] text-[#D9FA7A]">
                 {searchResult.totalHits} hit{searchResult.totalHits === 1 ? '' : 's'}
               </span>
             )}
@@ -721,7 +721,7 @@ export function TranscriptPanel({
                     type="button"
                     onClick={() => handleSegmentClick(seg.segmentId, seg.startUs)}
                     className={`flex w-full items-start gap-3 px-3 py-2 text-left transition-colors ${
-                      isSelected ? 'bg-[#6384f5]/20' : 'hover:bg-white/[0.04]'
+                      isSelected ? 'bg-[#C4F135]/20' : 'hover:bg-white/[0.04]'
                     }`}
                   >
                     <span className="shrink-0 pt-0.5 font-mono text-[10.5px] text-[#8da7ff]">

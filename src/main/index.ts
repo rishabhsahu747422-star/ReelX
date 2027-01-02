@@ -5,6 +5,7 @@ import { registerIpcHandlers } from './ipc'
 import { createMainWindow, forceCloseWindow } from './window'
 import { buildContentSecurityPolicy } from './services/security'
 import { RecentProjectsStore } from './services/recentProjectsStore'
+import { ProjectStorageStore, defaultProjectDirectory } from './services/projectStorageStore'
 import { ProjectService } from './services/projectService'
 import { ThumbnailService } from './services/thumbnailService'
 import { EditingToolsStore } from './services/editingToolsStore'
@@ -115,7 +116,12 @@ if (!gotSingleInstanceLock) {
 
     const recentStorePath = path.join(app.getPath('userData'), 'recent-projects.json')
     const recentProjectsStore = new RecentProjectsStore(recentStorePath)
+    const storageStore = new ProjectStorageStore(
+      path.join(app.getPath('userData'), 'project-storage.json'),
+      defaultProjectDirectory(process.platform, app.getPath('documents'))
+    )
     const projectService = new ProjectService(recentProjectsStore, {
+      storageStore,
       onAuthorizeMediaPaths: (paths) => mediaStreamRegistry.authorizePaths(paths)
     })
 

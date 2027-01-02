@@ -365,7 +365,7 @@ export function MediaIntelligenceOverviewPanel({
           <section className="flex flex-col justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#0c0e13] p-4">
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-[#eef1f6]">
-                <Scissors className="h-4 w-4 text-[#6384f5]" />
+                <Scissors className="h-4 w-4 text-[#C4F135]" />
                 Visual Intelligence
               </div>
               <StatusRow entry={overview.visual} />
@@ -385,10 +385,10 @@ export function MediaIntelligenceOverviewPanel({
                   <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
                     <div
                       style={{ width: `${Math.min(100, overview.visual.progress)}%` }}
-                      className="h-full bg-[#6384f5]"
+                      className="h-full bg-[#C4F135]"
                     />
                   </div>
-                  <p className="font-mono text-[10px] text-[#9fb3ff]">
+                  <p className="font-mono text-[10px] text-[#D9FA7A]">
                     {overview.visual.progress.toFixed(0)}%
                   </p>
                 </div>
@@ -465,7 +465,7 @@ export function MediaIntelligenceOverviewPanel({
           <section className="flex flex-col justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#0c0e13] p-4">
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-[#eef1f6]">
-                <Mic className="h-4 w-4 text-[#6384f5]" />
+                <Mic className="h-4 w-4 text-[#C4F135]" />
                 Speech Intelligence
               </div>
               <StatusRow entry={overview.speech} />
@@ -531,7 +531,7 @@ export function MediaIntelligenceOverviewPanel({
           <section className="flex flex-col justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#0c0e13] p-4">
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-[#eef1f6]">
-                <AudioLines className="h-4 w-4 text-[#6384f5]" />
+                <AudioLines className="h-4 w-4 text-[#C4F135]" />
                 Audio Intelligence
               </div>
               <StatusRow entry={overview.audio} />
@@ -744,7 +744,7 @@ export function MediaIntelligenceOverviewPanel({
                       className="rounded border border-white/[0.06] bg-[#090b0f] px-2 py-1.5 text-[10.5px]"
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[#6384f5]">
+                        <span className="font-mono text-[#C4F135]">
                           {formatTimelineTimecode(obs.startUs)}–{formatTimelineTimecode(obs.endUs)}
                         </span>
                         <Badge tone="neutral" className="text-[9px]">

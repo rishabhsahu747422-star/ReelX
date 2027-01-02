@@ -16,6 +16,7 @@ import { bridge } from '../lib/bridge'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { AiProviderSettingsSection } from '../components/settings/AiProviderSettingsSection'
+import { ProjectStorageSettingsSection } from '../components/settings/ProjectStorageSettingsSection'
 
 interface SettingsViewProps {
   diagnostics: SystemDiagnostics | null
@@ -135,11 +136,13 @@ export function SettingsView({
           </div>
         )}
 
+        <ProjectStorageSettingsSection />
+
         {/* Media Toolchain */}
-        <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#101319] p-5">
+        <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#17181C] p-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-[#6384f5]" />
+              <Terminal className="h-4 w-4 text-[#C4F135]" />
               <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">Media Toolchain</h2>
             </div>
             <span className="text-[11px] text-[#667085]">spawn() with argument arrays only</span>
@@ -159,9 +162,9 @@ export function SettingsView({
 
         {/* Runtime & Electron Security */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#101319] p-5">
+          <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#17181C] p-5">
             <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-[#6384f5]" />
+              <Cpu className="h-4 w-4 text-[#C4F135]" />
               <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">Runtime Environment</h2>
             </div>
             {diagnostics ? (
@@ -200,7 +203,7 @@ export function SettingsView({
             )}
           </section>
 
-          <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#101319] p-5">
+          <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#17181C] p-5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">Security Configuration</h2>
@@ -238,17 +241,17 @@ export function SettingsView({
                 Verify Typed IPC Ping
               </Button>
               {pingResult && (
-                <p className="mt-2 font-mono text-[11px] text-[#9fb3ff] break-all">{pingResult}</p>
+                <p className="mt-2 font-mono text-[11px] text-[#D9FA7A] break-all">{pingResult}</p>
               )}
             </div>
           </section>
         </div>
 
         {/* Local Python Analysis Worker (M9) */}
-        <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#101319] p-5">
+        <section className="space-y-3 rounded-xl border border-white/[0.07] bg-[#17181C] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-[#6384f5]" />
+              <Activity className="h-4 w-4 text-[#C4F135]" />
               <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">
                 Python Analysis Worker (Phase 2 · M9)
               </h2>

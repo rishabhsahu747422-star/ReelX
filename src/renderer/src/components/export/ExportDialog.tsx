@@ -256,7 +256,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
       aria-modal="true"
       aria-labelledby="export-dialog-title"
     >
-      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#101319] shadow-2xl">
+      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#17181C] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div>
@@ -325,7 +325,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 value={outputPath}
                 readOnly
                 placeholder="Choose destination .mp4 file…"
-                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0b0d11] px-3 font-mono text-[12px] text-[#e6eaf2] placeholder-[#586274]"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#111214] px-3 font-mono text-[12px] text-[#e6eaf2] placeholder-[#586274]"
               />
               <Button
                 variant="secondary"
@@ -347,7 +347,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 value={resProfile}
                 disabled={isExporting}
                 onChange={(e) => setResProfile(e.target.value as ExportResolutionProfile)}
-                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none disabled:opacity-50"
               >
                 <option value="project">
                   Project ({project.settings.width}×{project.settings.height})
@@ -367,7 +367,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 value={fpsProfile}
                 disabled={isExporting}
                 onChange={(e) => setFpsProfile(e.target.value as ExportFpsProfile)}
-                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none disabled:opacity-50"
               >
                 <option value="project">
                   Project ({formatFrameRate(project.settings.fpsNumerator, project.settings.fpsDenominator)})
@@ -383,7 +383,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 value={quality}
                 disabled={isExporting}
                 onChange={(e) => setQuality(e.target.value as ExportQualityPreset)}
-                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none disabled:opacity-50"
               >
                 {EXPORT_QUALITY_PRESETS.map((key) => (
                   <option key={key} value={key}>
@@ -399,7 +399,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                 value={audioBitrateKbps}
                 disabled={isExporting}
                 onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
-                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0b0d11] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none disabled:opacity-50"
+                className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111214] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none disabled:opacity-50"
               >
                 {EXPORT_AUDIO_BITRATES_KBPS.map((kbps) => (
                   <option key={kbps} value={kbps}>
@@ -435,7 +435,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
                   checked={Boolean(preferNvenc && capabilities?.h264Nvenc)}
                   disabled={isExporting || !capabilities?.h264Nvenc}
                   onChange={(e) => setPreferNvenc(e.target.checked)}
-                  className="accent-[#6384f5]"
+                  className="accent-[#C4F135]"
                 />
                 <span>
                   Use GPU encoding (NVENC)
@@ -453,7 +453,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
 
           {/* Live FFmpeg Progress */}
           {progress && (isExporting || progress.status === 'verifying') && (
-            <div className="space-y-2 rounded-lg border border-[#6384f5]/30 bg-[#6384f5]/[0.07] p-3.5">
+            <div className="space-y-2 rounded-lg border border-[#C4F135]/30 bg-[#C4F135]/[0.07] p-3.5">
               <div className="flex items-center justify-between text-[12px]">
                 <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
@@ -470,7 +470,7 @@ export function ExportDialog({ isOpen, project, onClose }: ExportDialogProps) {
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
                 <div
                   style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
-                  className="h-full bg-[#6384f5] transition-[width] duration-150"
+                  className="h-full bg-[#C4F135] transition-[width] duration-150"
                 />
               </div>
               <div className="flex flex-wrap justify-between gap-2 font-mono text-[10.5px] text-[#98a2b3]">

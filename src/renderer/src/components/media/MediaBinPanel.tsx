@@ -162,11 +162,11 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
   }, [assets, searchQuery, typeFilter, sortBy])
 
   return (
-    <section aria-label="Media Bin" className="flex min-h-0 flex-1 flex-col bg-[#10131a]">
+    <section aria-label="Media Bin" className="flex min-h-0 flex-1 flex-col bg-[#17181C]">
       {/* Header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
-          <FolderOpen className="h-3.5 w-3.5 text-[#7c879b]" />
+          <FolderOpen className="h-3.5 w-3.5 text-[#787E8A]" />
           Media
           {activeProject && (
             <span className="font-mono text-[10px] font-normal tabular-nums text-[#646f82]">
@@ -250,7 +250,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search…"
                     aria-label="Search media bin"
-                    className="h-7 w-full rounded-md border border-white/[0.08] bg-[#090b10] pr-6 pl-6.5 text-[11px] text-[#f1f4f9] placeholder-[#586274] focus:border-[#5b7fff] focus:outline-none"
+                    className="h-7 w-full rounded-md border border-white/[0.08] bg-[#090b10] pr-6 pl-6.5 text-[11px] text-[#F4F5F6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
                   />
                   {searchQuery && (
                     <button
@@ -268,7 +268,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as 'name' | 'duration' | 'size' | 'type')}
                   title="Sort assets"
-                  className="h-7 rounded-md border border-white/[0.08] bg-[#090b10] px-1.5 text-[10.5px] text-[#c8d0de] focus:border-[#5b7fff] focus:outline-none"
+                  className="h-7 rounded-md border border-white/[0.08] bg-[#090b10] px-1.5 text-[10.5px] text-[#c8d0de] focus:border-[#C4F135] focus:outline-none"
                 >
                   <option value="name">Name</option>
                   <option value="duration">Duration</option>
@@ -285,7 +285,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                     onClick={() => setTypeFilter(kind)}
                     className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
                       typeFilter === kind
-                        ? 'bg-[#5b7fff]/20 text-[#b8cbff]'
+                        ? 'bg-[#C4F135]/20 text-[#b8cbff]'
                         : 'text-[#737e93] hover:bg-white/[0.05] hover:text-[#dce3ef]'
                     }`}
                   >
@@ -304,7 +304,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
           className={`shrink-0 border-b px-2.5 py-2 text-[11px] ${
             importFailures.length > 0
               ? 'border-amber-500/25 bg-amber-500/[0.08] text-amber-100'
-              : 'border-[#6384f5]/25 bg-[#6384f5]/[0.08] text-[#cdd8ff]'
+              : 'border-[#C4F135]/25 bg-[#C4F135]/[0.08] text-[#cdd8ff]'
           }`}
         >
           <div className="flex items-start justify-between gap-2">
@@ -371,7 +371,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
               setSearchQuery('')
               setTypeFilter('all')
             }}
-            className="text-[10.5px] text-[#8aa4ff] hover:underline"
+            className="text-[10.5px] text-[#C4F135] hover:underline"
           >
             Reset filters
           </button>
@@ -407,9 +407,9 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                     selectAsset(asset.id)
                   }
                 }}
-                className={`group relative flex cursor-grab flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-colors active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6384f5] ${
+                className={`group relative flex cursor-grab flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-colors active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C4F135] ${
                   isSelected
-                    ? 'border-[#6384f5]/60 bg-[#6384f5]/[0.12]'
+                    ? 'border-[#C4F135]/60 bg-[#C4F135]/[0.12]'
                     : 'border-white/[0.07] bg-[#131720] hover:border-white/[0.15] hover:bg-[#171c26]'
                 }`}
               >
@@ -430,7 +430,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                       }}
                       title="Add to timeline at playhead"
                       aria-label={`Add ${fileName} to timeline`}
-                      className="flex h-5 w-5 items-center justify-center rounded bg-black/75 text-[#cfd6e3] hover:bg-[#6384f5] hover:text-white"
+                      className="flex h-5 w-5 items-center justify-center rounded bg-black/75 text-[#cfd6e3] hover:bg-[#C4F135] hover:text-white"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -497,8 +497,8 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                     selectAsset(asset.id)
                   }
                 }}
-                className={`group flex cursor-grab items-center gap-2.5 px-2.5 py-2 text-left transition-colors active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#6384f5] ${
-                  isSelected ? 'bg-[#6384f5]/[0.12]' : 'hover:bg-white/[0.03]'
+                className={`group flex cursor-grab items-center gap-2.5 px-2.5 py-2 text-left transition-colors active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#C4F135] ${
+                  isSelected ? 'bg-[#C4F135]/[0.12]' : 'hover:bg-white/[0.03]'
                 }`}
               >
                 <AssetThumbnail asset={asset} thumb={thumb} isMissing={isMissing} compact />
@@ -527,7 +527,7 @@ export function MediaBinPanel({ onImportMedia, onCreateOrOpenProject }: MediaBin
                     }}
                     title="Add to timeline at playhead"
                     aria-label={`Add ${fileName} to timeline`}
-                    className="flex h-6 w-6 items-center justify-center rounded text-[#8c96a7] hover:bg-[#6384f5]/25 hover:text-white"
+                    className="flex h-6 w-6 items-center justify-center rounded text-[#8c96a7] hover:bg-[#C4F135]/25 hover:text-white"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>

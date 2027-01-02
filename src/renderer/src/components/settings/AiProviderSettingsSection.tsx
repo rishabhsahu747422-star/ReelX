@@ -192,12 +192,12 @@ export function AiProviderSettingsSection() {
 
   return (
     <section
-      className="space-y-4 rounded-xl border border-white/[0.07] bg-[#101319] p-5"
+      className="space-y-4 rounded-xl border border-white/[0.07] bg-[#17181C] p-5"
       aria-labelledby="ai-providers-heading"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[#6384f5]" />
+          <Sparkles className="h-4 w-4 text-[#C4F135]" />
           <div>
             <h2 id="ai-providers-heading" className="text-[13.5px] font-semibold text-[#eef1f6]">
               AI Providers (Phase 3 · M14)
@@ -240,7 +240,7 @@ export function AiProviderSettingsSection() {
             aria-label="Primary AI provider"
             value={settings.primaryProvider}
             onChange={(e) => handlePrimaryChange(e.target.value as AiProviderId)}
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
           >
             <option value="ollama">Ollama (Local)</option>
             <option value="groq">Groq API (Cloud)</option>
@@ -259,7 +259,7 @@ export function AiProviderSettingsSection() {
                 fallbackProvider: raw === 'groq' || raw === 'ollama' ? raw : null
               }))
             }}
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
           >
             <option value="">None (disabled)</option>
             {settings.primaryProvider !== 'ollama' && <option value="ollama">Ollama (Local)</option>}
@@ -281,7 +281,7 @@ export function AiProviderSettingsSection() {
                 requestTimeoutMs: Math.max(3000, Math.min(300000, Number(e.target.value) || 45000))
               }))
             }
-            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+            className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
           />
         </label>
       </div>
@@ -290,7 +290,7 @@ export function AiProviderSettingsSection() {
       <div className="space-y-3 rounded-lg border border-white/[0.06] bg-[#0d1016] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <HardDrive className="h-4 w-4 text-[#6384f5]" />
+            <HardDrive className="h-4 w-4 text-[#C4F135]" />
             <span className="text-[12.5px] font-semibold text-[#eef1f6]">Ollama (Local)</span>
             {ollamaHealth ? (
               <Badge tone={ollamaHealth.ok ? 'success' : 'warning'}>
@@ -328,7 +328,7 @@ export function AiProviderSettingsSection() {
                 setSettings((prev) => ({ ...prev, ollamaEndpoint: e.target.value }))
               }
               placeholder="http://127.0.0.1:11434"
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
             />
           </label>
 
@@ -341,7 +341,7 @@ export function AiProviderSettingsSection() {
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, ollamaModel: e.target.value }))
                 }
-                className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+                className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
               >
                 <option value="">Select an installed model…</option>
                 {ollamaModels.map((m) => (
@@ -359,7 +359,7 @@ export function AiProviderSettingsSection() {
                   setSettings((prev) => ({ ...prev, ollamaModel: e.target.value }))
                 }
                 placeholder="Click Check Ollama & Models or type tag"
-                className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none"
+                className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
               />
             )}
           </label>
@@ -379,7 +379,7 @@ export function AiProviderSettingsSection() {
       <div className="space-y-3 rounded-lg border border-white/[0.06] bg-[#0d1016] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Cloud className="h-4 w-4 text-[#6384f5]" />
+            <Cloud className="h-4 w-4 text-[#C4F135]" />
             <span className="text-[12.5px] font-semibold text-[#eef1f6]">Groq API (Cloud)</span>
             {groqHealth ? (
               <Badge tone={groqHealth.ok ? 'success' : 'warning'}>
@@ -429,7 +429,7 @@ export function AiProviderSettingsSection() {
               value={groqKeyInput}
               onChange={(e) => setGroqKeyInput(e.target.value)}
               placeholder={credential?.configured ? 'Enter new key to replace saved key' : 'gsk_…'}
-              className="h-8 min-w-[220px] flex-1 rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none"
+              className="h-8 min-w-[220px] flex-1 rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
             />
             <Button
               variant="secondary"
@@ -461,7 +461,7 @@ export function AiProviderSettingsSection() {
               aria-label="Groq model"
               value={settings.groqModel}
               onChange={(e) => setSettings((prev) => ({ ...prev, groqModel: e.target.value }))}
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#6384f5] focus:outline-none"
+              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] focus:border-[#C4F135] focus:outline-none"
             >
               <option value="">Select a model from your Groq account…</option>
               {groqModels.map((m) => (
@@ -476,7 +476,7 @@ export function AiProviderSettingsSection() {
               value={settings.groqModel}
               onChange={(e) => setSettings((prev) => ({ ...prev, groqModel: e.target.value }))}
               placeholder="e.g. enter model ID available to your Groq account"
-              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#6384f5] focus:outline-none"
+              className="h-8 w-full rounded-md border border-white/[0.1] bg-[#090b0f] px-2.5 font-mono text-[12px] text-[#eef1f6] placeholder-[#586274] focus:border-[#C4F135] focus:outline-none"
             />
           )}
         </label>

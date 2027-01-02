@@ -9,6 +9,7 @@ import {
 import { ExportSettingsSchema } from './export'
 import { ClipEffectsMapSchema, ToolPresetSchema } from './editingTools'
 import { TextOverlaySchema } from './textOverlays'
+import { STUDIO_MODES } from './studioModes'
 import {
   AnalysisCacheStatsSchema,
   AnalysisJobSchema,
@@ -109,6 +110,18 @@ export const CreateProjectRequestSchema = z
     directory: ValidFilePathSchema,
     settings: ProjectSettingsSchema
   })
+  .strict()
+
+export const CreateAutomaticProjectRequestSchema = z
+  .object({ mode: z.enum(STUDIO_MODES).optional() })
+  .strict()
+
+export const ProjectStoragePreferenceSchema = z
+  .object({ schemaVersion: z.literal(1), directory: ValidFilePathSchema })
+  .strict()
+
+export const ProjectStorageSettingsSchema = z
+  .object({ directory: ValidFilePathSchema, defaultDirectory: ValidFilePathSchema })
   .strict()
 
 export const OpenProjectRequestSchema = z
@@ -518,6 +531,8 @@ export type SystemDiagnostics = z.infer<typeof SystemDiagnosticsSchema>
 export type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>
 export type WindowStateResponse = z.infer<typeof WindowStateResponseSchema>
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>
+export type CreateAutomaticProjectRequest = z.infer<typeof CreateAutomaticProjectRequestSchema>
+export type ProjectStorageSettings = z.infer<typeof ProjectStorageSettingsSchema>
 export type OpenProjectRequest = z.infer<typeof OpenProjectRequestSchema>
 export type SaveProjectRequest = z.infer<typeof SaveProjectRequestSchema>
 export type SaveProjectAsRequest = z.infer<typeof SaveProjectAsRequestSchema>

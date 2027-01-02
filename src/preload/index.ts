@@ -68,6 +68,8 @@ import type {
   CreatePreviewStreamRequest,
   CreatePreviewStreamResponse,
   CreateProjectRequest,
+  CreateAutomaticProjectRequest,
+  ProjectStorageSettings,
   DeleteWhisperModelRequest,
   DownloadWhisperModelRequest,
   ExportCompletedEvent,
@@ -146,6 +148,14 @@ const api: ReelXPreloadApi = {
   project: {
     create: (payload: CreateProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
       ipcRenderer.invoke(IPC_CHANNELS.project.create, payload),
+    createAutomatic: (payload: CreateAutomaticProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.createAutomatic, payload),
+    getStorageSettings: (): Promise<IpcResult<ProjectStorageSettings>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.getStorageSettings),
+    chooseStorageDirectory: (): Promise<IpcResult<ProjectStorageSettings | null>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.chooseStorageDirectory),
+    resetStorageDirectory: (): Promise<IpcResult<ProjectStorageSettings>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.project.resetStorageDirectory),
     open: (payload: OpenProjectRequest): Promise<IpcResult<ProjectDocumentResult>> =>
       ipcRenderer.invoke(IPC_CHANNELS.project.open, payload),
     openDialog: (): Promise<IpcResult<ProjectDocumentResult | null>> =>

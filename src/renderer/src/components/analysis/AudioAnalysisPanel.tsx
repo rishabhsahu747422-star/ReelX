@@ -239,7 +239,7 @@ export function AudioAnalysisPanel({
       <div className="space-y-3 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#eef1f6]">
-            <AudioLines className="h-4 w-4 text-[#6384f5]" />
+            <AudioLines className="h-4 w-4 text-[#C4F135]" />
             Silence Detection &amp; Audio Intelligence (FFmpeg)
           </div>
           <Badge tone="neutral" className="text-[10px]">
@@ -382,7 +382,7 @@ export function AudioAnalysisPanel({
                   type="checkbox"
                   checked={detectLowVolume}
                   onChange={(e) => setDetectLowVolume(e.target.checked)}
-                  className="accent-[#6384f5]"
+                  className="accent-[#C4F135]"
                 />
                 Also detect long low-volume regions
               </label>
@@ -395,7 +395,7 @@ export function AudioAnalysisPanel({
         )}
 
         {activeJob && (
-          <div className="space-y-1.5 rounded-md border border-[#6384f5]/30 bg-[#6384f5]/[0.08] p-3">
+          <div className="space-y-1.5 rounded-md border border-[#C4F135]/30 bg-[#C4F135]/[0.08] p-3">
             <div className="flex items-center justify-between text-[11.5px]">
               <span className="flex items-center gap-2 font-medium text-[#eef1f6]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8da7ff]" />
@@ -406,10 +406,10 @@ export function AudioAnalysisPanel({
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
               <div
                 style={{ width: `${Math.min(100, Math.max(0, activeJob.progress))}%` }}
-                className="h-full bg-[#6384f5] transition-[width] duration-150"
+                className="h-full bg-[#C4F135] transition-[width] duration-150"
               />
             </div>
-            <p className="text-[10.5px] text-[#9fb3ff]">{activeJob.message ?? 'Scanning audio…'}</p>
+            <p className="text-[10.5px] text-[#D9FA7A]">{activeJob.message ?? 'Scanning audio…'}</p>
           </div>
         )}
       </div>
@@ -421,7 +421,7 @@ export function AudioAnalysisPanel({
           <div className="space-y-2.5 rounded-lg border border-white/[0.07] bg-[#0c0e13] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Volume2 className="h-4 w-4 text-[#6384f5]" />
+                <Volume2 className="h-4 w-4 text-[#C4F135]" />
                 <h3 className="text-[12.5px] font-semibold text-[#eef1f6]">
                   Audio Measurements (Stream #{audioResult.audioStreamIndex + 1})
                 </h3>
@@ -509,13 +509,13 @@ export function AudioAnalysisPanel({
                       left: `${(iv.startUs / audioResult.durationUs) * 100}%`,
                       width: `${Math.max(0.5, (iv.durationUs / audioResult.durationUs) * 100)}%`
                     }}
-                    className="absolute inset-y-0 bg-[#6384f5]/75 hover:bg-[#8da7ff]"
+                    className="absolute inset-y-0 bg-[#C4F135]/75 hover:bg-[#8da7ff]"
                   />
                 ))}
               </div>
               <div className="flex gap-4 text-[10px] text-[#7c8698]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-sm bg-[#6384f5]/80" /> Silence ({audioResult.noiseThresholdDb} dB)
+                  <span className="h-2 w-2 rounded-sm bg-[#C4F135]/80" /> Silence ({audioResult.noiseThresholdDb} dB)
                 </span>
                 {audioResult.lowVolumeThresholdDb !== null && (
                   <span className="inline-flex items-center gap-1.5">
@@ -557,7 +557,7 @@ export function AudioAnalysisPanel({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px]">
-                        <span className="text-[#9fb3ff]">
+                        <span className="text-[#D9FA7A]">
                           {(iv.durationUs / 1_000_000).toFixed(2)}s
                         </span>
                         {selectedAsset?.mediaType === 'video' && (
