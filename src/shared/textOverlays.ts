@@ -127,6 +127,7 @@ export function generateAssSubtitleDocument(
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     'Style: ReelXDefault,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,3,6,0,5,32,32,24,1',
+    'Style: ReelXOutline,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,1,5,32,32,24,1',
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
@@ -149,7 +150,8 @@ export function generateAssSubtitleDocument(
     const safeFont = resolveSubtitleFont(ov.text, ov.fontFamily)
     const tags = `{\\an${an}\\pos(${x},${y})\\fn${safeFont}\\fs${ov.fontSize}\\c${primary}${borderTag}${fadeTag}}`
     const literalText = sanitizeAssText(ov.text)
-    lines.push(`Dialogue: 0,${start},${end},ReelXDefault,,0,0,0,,${tags}${literalText}`)
+    const style = ov.backgroundHex && ov.backgroundOpacity > 0.02 ? 'ReelXDefault' : 'ReelXOutline'
+    lines.push(`Dialogue: 0,${start},${end},${style},,0,0,0,,${tags}${literalText}`)
   }
 
   return lines.join('\n') + '\n'

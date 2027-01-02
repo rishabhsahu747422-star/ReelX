@@ -43,7 +43,7 @@ export function buildEditorialBudget(params: {
 
   // Auto uses a meaningful short edit when the footage supports it; a sparse
   // catalog remains eligible for a shorter edit instead of forcing repetition.
-  const autoGoal = params.formatId === 'gym_vlog' || params.formatId === 'fitness_educational'
+  const autoGoal = ['gym_vlog', 'fitness_educational', 'speech_story'].includes(params.formatId)
     ? 30_000_000 : 15_000_000
   const goalUs = requestedUs !== null
     ? Math.min(requestedUs, capacityUs)

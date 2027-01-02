@@ -23,7 +23,7 @@ import {
 } from '@shared/candidatePlanning'
 import { DEFAULT_CONTENT_FORMAT_REGISTRY } from '@shared/contentFormats'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
-import { TRANSCRIPT_CAPTION_REQUEST } from '@shared/studioModes'
+import { buildModeInstructions, TRANSCRIPT_CAPTION_REQUEST } from '@shared/studioModes'
 import type { CreativeEditPlan } from '@shared/creativeEditPlan'
 import {
   FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION,
@@ -925,6 +925,35 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       expect(r4).toHaveLength(2)
 
       expect(fmtEnum).not.toContain('gym_vlog')
+
+      // Quick Edit on mixed gym footage must route through speech-first planning
+      // instead of blindly accepting the model's music-first montage choice.
+      const mixed = makeFixture()
+      for (const [i, asset] of mixed.understanding.assets.entries()) {
+        asset.segments[0]!.hasSpeech = true
+        asset.segments[0]!.speechSegments = [{
+          segmentId: `spoken_${i}`, startUs: 3_000_000, endUs: 7_000_000,
+          text: i === 0 ? 'Today I will explain the workout.' : 'Now I will explain the second movement.', language: 'en'
+        }]
+        asset.speechCoverageRatio = 0.15
+      }
+      const {service: quick, recorded: quickCalls} = makeAutoService(req => {
+        const ids = ((req.jsonSchema as any).properties.selections.items.properties.candidateId.enum as string[])
+        return JSON.stringify({ ...baseAuto,
+          selections: [...ids].reverse().map((candidateId,i) => ({candidateId,role:i===0?'hook':'ending',
+            playbackRate:1.25,rationale:'Complete spoken thought',recommendedEffects:[]})),
+          textSuggestions: [{selectionIndex:0,kind:'title',text:'10-Minute Cardio Routine',rationale:'Generic title'}]
+        })
+      }, mixed.understanding)
+      const quickPlan = await quick.generateAutoPlan({project:mixed.project,provider:'ollama',model:'qwen3:4b',
+        customInstructions:buildModeInstructions('quick',{instructions:'',contentType:'Vlog',creativeStyle:'Gym & Fitness',
+          targetSeconds:'auto',speech:true,captions:true,trimSilence:true,grading:true,energy:'Dynamic'})})
+      expect(quickCalls).toHaveLength(1)
+      expect(quickPlan.selectedFormatId).toBe('speech_story')
+      expect(quickPlan.audioStrategy).toBe('speech_first')
+      expect(quickPlan.shotSelections.map(s => s.assetId)).toEqual(mixed.project.assets.map(a=>a.id))
+      expect(quickPlan.shotSelections.every(s=>s.playbackRate===1)).toBe(true)
+      expect(quickPlan.textSuggestions).toEqual([])
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true })
     }

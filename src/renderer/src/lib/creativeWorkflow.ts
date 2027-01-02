@@ -478,6 +478,7 @@ async function runSequentialFootagePreparation(
         assetId: asset.id,
         filePath: asset.path,
         analysisType: 'transcription',
+        ...(options.finishingOptions?.autoCaptions ? { settings: { wordTimestamps: true } } : {}),
         onJobProgress: reportJob('transcription'),
         signal
       }) : { ok: true as const, fromCache: false }

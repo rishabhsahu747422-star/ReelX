@@ -110,7 +110,8 @@ export const CandidateEffectSchema = z
 const EXERCISE_FORMATS_REQUIRING_MAJORITY = new Set(['gym_vlog', 'workout_montage'])
 
 const EXERCISE_TEXT_RE =
-  /\b(workout|exercise|dumbbell|barbell|kettlebell|cable machine|sit-?ups?|crunch(?:es)?|shoulder press|lateral raise|bench press|squat(?:s|ting)?|deadlift(?:s|ing)?|bicep curls?|pull-?ups?|push-?ups?|lunges?|plank(?:ing)?|rows?|lifting|weights?|reps?)\b/i
+  /\b(sit-?ups?|crunch(?:es)?|shoulder press|lateral raise|bench press|squat(?:s|ting)?|deadlift(?:s|ing)?|bicep curls?|pull-?ups?|push-?ups?|lunges?|plank(?:ing)?|perform(?:s|ing)? (?:an? |the )?(?:exercise|reps|sets)|(?:lifting|raising|pulling|pressing) (?:the |a |some )?(?:weights?|dumbbells?|barbell|cable)|running on (?:a |the )?treadmill)\b/i
+const SETUP_TEXT_RE = /\b(?:preparing|setting up|adjusting|resting|waiting|walking away|standing still|setting down|loading (?:the |a )?weights?|mirror selfie|filming (?:himself|herself)|holding (?:a |the )?phone)\b/i
 
 const INTERNAL_INSTRUCTION_ECHO_PATTERNS: readonly RegExp[] = [
   /rationale\s+strings?\s+must\s+be/i,
@@ -278,22 +279,17 @@ export function isExerciseCandidate(params: {
   if (params.isGymContent === false) return false
   if (params.contextCategories.includes('non_gym')) return false
   if (params.momentKind === 'speech_utterance') return false
-  if (params.contextCategories.includes('workout_activity') || params.contextCategories.includes('physique_posing')) {
-    return true
+  if (params.shotType === 'selfie_vlog' || params.speechText) return false
+  const combined = `${params.description} ${(params.labels ?? []).join(' ')}`
+  // Equipment, a mirror pose or a gym background is not evidence of a completed exercise.
+  // Prefer the explicit active workout category, but reject clear setup/rest observations.
+  if (SETUP_TEXT_RE.test(params.description)) return false
+  if (params.contextCategories.includes('workout_activity')) return true
+  if (params.contextCategories.includes('physique_posing')) return false
+  if (params.contextCategories.includes('exercise_equipment')) {
+    return /\b(?:perform(?:s|ing)?|doing|lifting|raising|pulling|pressing|pushing|running|exercising|completes?|completing)\b/i.test(params.description) && EXERCISE_TEXT_RE.test(combined)
   }
-  const isSelfie = params.shotType === 'selfie_vlog'
-  if (params.contextCategories.includes('exercise_equipment') && !isSelfie && !params.speechText) {
-    return true
-  }
-  // Fallback when VLM contextCategories were not populated ('unknown') — only on observed action/equipment text.
-  const onlyUnknown =
-    params.contextCategories.length === 0 ||
-    params.contextCategories.every((c) => c === 'unknown')
-  if (onlyUnknown && !isSelfie && !params.speechText) {
-    const combined = `${params.description} ${(params.labels ?? []).join(' ')}`
-    if (EXERCISE_TEXT_RE.test(combined)) return true
-  }
-  return false
+  return EXERCISE_TEXT_RE.test(params.description)
 }
 
 /**
@@ -438,6 +434,11 @@ export function buildPlanningCandidateCatalog(params: {
   const pacingEligible = rowsForSelection.filter((r) => r.moment.durationUs <= maxEligibleUs)
   if (pacingEligible.length > 0) {
     rowsForSelection = pacingEligible
+  }
+
+  if (params.formatProfile.id === 'speech_story') {
+    const spoken = rowsForSelection.filter(r => r.moment.momentKind === 'speech_utterance' && !!r.moment.speechText)
+    if (spoken.length) rowsForSelection = spoken
   }
 
   // Never offer two candidates whose source ranges overlap: the model cannot pick an invalid pair.

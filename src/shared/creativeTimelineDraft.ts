@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { TRANSCRIPT_CAPTION_REQUEST } from './studioModes'
+import { getStudioInstructionMode, permitsSuggestedText, TRANSCRIPT_CAPTION_REQUEST } from './studioModes'
 import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes } from './creativeFinishing'
 import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
@@ -936,7 +936,7 @@ export function compileCreativeEditPlanToDraft(params: {
     ? collectEditSpeech(proposedClips, params.assetUnderstandingsByAssetId ?? {}, nextTargetTrack.muted)
     : []
   const allCaptions = params.finishingOptions?.autoCaptions
-    ? createSpeechCaptions(speech, project.settings.width)
+    ? createSpeechCaptions(speech, project.settings.width, project.settings.height)
     : []
   const captions = allCaptions.slice(0, Math.max(0, 200 - plan.textSuggestions.length))
   if (allCaptions.length > captions.length) sanitizedWarnings.push('Caption limit reached (200 overlays per project); some later speech captions were not added.')
@@ -995,6 +995,8 @@ export function compileCreativeEditPlanToDraft(params: {
   }
   for (let i = 0; i < plan.textSuggestions.length; i += 1) {
     const sug = plan.textSuggestions[i]!
+    if (getStudioInstructionMode(plan.customInstructions) &&
+        (!permitsSuggestedText(plan.customInstructions, plan.selectedFormatId) || sug.kind === 'caption')) continue
     if (params.finishingOptions?.autoCaptions && sug.kind === 'caption') continue
     const relStart = Math.max(0, Math.min(totalOutputDurationUs - 1, sug.startUs))
     const relEnd = Math.min(totalOutputDurationUs, Math.max(relStart + 100_000, sug.endUs))

@@ -4,14 +4,17 @@ import type { Keyframe } from './editingTools'
 import { buildSpeechDuckingIntervals, evaluateDuckingMultiplier, DEFAULT_DUCK_RAMP_US } from './audioDucking'
 import { TextOverlaySchema, type TextOverlay } from './textOverlays'
 
+type CaptionWord = { startUs: number; endUs: number; word: string }
+type EditSpeech = { clipId: string; startUs: number; endUs: number; text: string; words?: CaptionWord[] }
+
 /** Maps actual transcript timestamps into the new edit. Never invents speech or timestamps. */
 export function collectEditSpeech(
   clips: readonly CreativeDraftProposedClip[],
   understandings: Readonly<Record<string, AssetFootageUnderstanding | undefined>>,
   muted: boolean
-): Array<{ clipId: string; startUs: number; endUs: number; text: string }> {
+): EditSpeech[] {
   if (muted) return []
-  const result: Array<{ clipId: string; startUs: number; endUs: number; text: string }> = []
+  const result: EditSpeech[] = []
   for (const clip of clips) {
     const seen = new Set<string>()
     for (const ref of understandings[clip.assetId]?.segments.flatMap((segment) => segment.speechSegments) ?? []) {
@@ -21,41 +24,81 @@ export function collectEditSpeech(
       const start = Math.max(ref.startUs, clip.sourceStartUs)
       const end = Math.min(ref.endUs, clip.sourceEndUs)
       if (end <= start) continue
+      const complete = start === ref.startUs && end === ref.endUs
+      const mapTime = (timeUs: number) => Math.min(clip.timelineEndUs,
+        clip.timelineStartUs + Math.round((timeUs - clip.sourceStartUs) / clip.playbackRate))
+      const sourceWords = ref.words ?? []
+      // Word timing is usable only when it accounts for the retained transcript, with
+      // ordered, valid intervals. Never invent evenly-spaced word timestamps.
+      const normalized = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '')
+      const validWords = complete && sourceWords.length > 0 &&
+        normalized(sourceWords.map(w => w.word).join(' ')) === normalized(ref.text) &&
+        sourceWords.every((w,i) => w.word.trim() && w.endUs > w.startUs && w.startUs >= start &&
+          w.endUs <= end && (i === 0 || w.startUs >= sourceWords[i-1]!.endUs))
       result.push({
         clipId: clip.clipId,
         startUs: clip.timelineStartUs + Math.round((start - clip.sourceStartUs) / clip.playbackRate),
         endUs: Math.min(clip.timelineEndUs, clip.timelineStartUs + Math.round((end - clip.sourceStartUs) / clip.playbackRate)),
         // Without word timings, don't display a complete sentence if only part is audible.
-        text: start === ref.startUs && end === ref.endUs ? ref.text.trim() : ''
+        text: complete ? ref.text.trim() : '',
+        ...(validWords ? { words: sourceWords.map(w => ({ ...w, startUs: mapTime(w.startUs), endUs: mapTime(w.endUs) })) } : {})
       })
     }
   }
   return result.filter((s) => s.endUs > s.startUs).sort((a, b) => a.startUs - b.startUs || a.endUs - b.endUs)
 }
 
+/** Short caption cards follow actual word intervals when available. Older cached
+ * segment-only transcripts still render exactly as supplied, at their real times. */
 export function createSpeechCaptions(
   speech: ReturnType<typeof collectEditSpeech>,
-  outputWidth: number
+  outputWidth: number,
+  outputHeight = Math.round(outputWidth * 9 / 16)
 ): TextOverlay[] {
   const overlays: TextOverlay[] = []
+  const shortSide = Math.min(outputWidth, outputHeight)
+  const fontSize = Math.max(24, Math.min(72, Math.round(shortSide * 0.047)))
   for (const s of speech) {
     if (!s.text || s.endUs - s.startUs < 250_000) continue
-    const startUs = Math.max(s.startUs, overlays[overlays.length - 1]?.endUs ?? 0)
-    if (s.endUs - startUs < 250_000) continue
-    overlays.push(TextOverlaySchema.parse({
-      id: `cc_${s.clipId.slice(0, 90)}_${overlays.length}`,
-      clipId: s.clipId,
-      startUs,
-      endUs: s.endUs,
-      text: s.text.slice(0, 500),
-      kind: 'caption',
-      fontFamily: /[\u0900-\u097f]/u.test(s.text) ? 'Nirmala UI' : 'Arial',
-      fontSize: Math.max(24, Math.min(56, Math.round(outputWidth * 0.035))),
-      positionY: 0.86,
-      backgroundOpacity: 0.55,
-      fadeInUs: 0,
-      fadeOutUs: 0
-    }))
+    const groups: CaptionWord[][] = []
+    for (const word of s.words ?? []) {
+      const group = groups.at(-1)
+      if (!group || group.length >= 5 || (group.map(w => w.word.trim()).join(' ') + ' ' + word.word.trim()).length > 30 ||
+        word.startUs - group.at(-1)!.endUs > 500_000) groups.push([word])
+      else group.push(word)
+    }
+    // Merge an extremely short card with its adjacent card rather than flash a
+    // single word too quickly or omit it. All timing still comes from Whisper.
+    for (let i = 0; i < groups.length && groups.length > 1; ) {
+      const group = groups[i]!
+      const durationUs = group.at(-1)!.endUs - group[0]!.startUs
+      if (durationUs >= 250_000) { i++; continue }
+      if (i > 0) { groups[i-1]!.push(...group); groups.splice(i,1) }
+      else { groups[1]!.unshift(...group); groups.shift() }
+    }
+    const cards = groups.length ? groups.map(group => ({
+      text: group.map(word => word.word.trim()).join(' '),
+      startUs: group[0]!.startUs, endUs: group.at(-1)!.endUs
+    })) : [{text:s.text,startUs:s.startUs,endUs:s.endUs}]
+    for (const card of cards) {
+      const startUs = Math.max(card.startUs, overlays[overlays.length - 1]?.endUs ?? 0)
+      if (card.endUs - startUs < 250_000) continue
+      overlays.push(TextOverlaySchema.parse({
+        id: `cc_${s.clipId.slice(0, 90)}_${overlays.length}`,
+        clipId: s.clipId,
+        startUs,
+        endUs: card.endUs,
+        text: card.text.slice(0, 500),
+        kind: 'caption',
+        fontFamily: /[\u0900-\u097f]/u.test(card.text) ? 'Nirmala UI' : 'Segoe UI',
+        fontSize,
+        positionY: outputHeight > outputWidth ? 0.80 : 0.85,
+        backgroundHex: null,
+        backgroundOpacity: 0,
+        fadeInUs: 0,
+        fadeOutUs: 0
+      }))
+    }
   }
   return overlays
 }

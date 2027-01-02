@@ -898,6 +898,10 @@ export function TimelinePreviewMonitor({ project: canonicalProject, availability
                       )
                     )}px`,
                     color: overlay.colorHex,
+                    fontWeight: 700,
+                    textShadow: !overlay.backgroundHex || overlay.backgroundOpacity <= 0.02
+                      ? '-1px -1px 1px #000, 1px -1px 1px #000, -1px 1px 1px #000, 1px 1px 1px #000, 0 2px 3px #000'
+                      : undefined,
                     backgroundColor:
                       overlay.backgroundHex && overlay.backgroundOpacity > 0
                         ? hexToRgba(overlay.backgroundHex, overlay.backgroundOpacity)

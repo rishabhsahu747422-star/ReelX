@@ -9,6 +9,24 @@ export const MODE_DETAILS: Record<StudioMode, { title: string; description: stri
 }
 export const QUICK_TYPES = ['Talking-head', 'Vlog', 'Podcast', 'Educational', 'Storytelling', 'Social reel']
 export const CREATIVE_STYLES = ['Gym & Fitness', 'Physique & Flex', 'Cinematic', 'Aesthetic', 'Travel', 'Transformation', 'Energetic', 'Custom']
+/** Read the application-owned first line, not arbitrary instructions pasted into the prompt. */
+export function getStudioInstructionMode(instructions = ''): StudioMode | null {
+  const first = instructions.split('\n')[0] ?? ''
+  if (QUICK_TYPES.some(type => first.startsWith('Content-first edit for ' + type + ':'))) return 'quick'
+  if (first.startsWith('Automatically determine the most suitable content format')) return 'auto'
+  if (first.startsWith('Visual-first ')) return 'creative'
+  if (first.startsWith('Follow the user instructions with supported editing capabilities')) return 'prompt'
+  return null
+}
+
+export function permitsSuggestedText(instructions: string, formatId: string): boolean {
+  if (!getStudioInstructionMode(instructions)) return true // legacy/advanced editor
+  const user = instructions.split('\nUser instructions: ')[1] ?? ''
+  if (/\b(?:no|without|disable|remove|avoid)\s+(?:any\s+)?(?:text|titles?|overlays?|callouts?|quotes?|typography)\b/i.test(user)) return false
+  if (formatId === 'motivational_quote' && getStudioInstructionMode(instructions) !== 'quick') return true
+  return /\b(?:title(?:s| card)?|callouts?|quotes?|text overlays?|typography|on-screen text|on screen text)\b/i.test(user)
+}
+
 export function buildModeInstructions(mode: StudioMode, preferences: {
   instructions: string; contentType: string; creativeStyle: string; targetSeconds: string;
   speech: boolean; captions: boolean; trimSilence: boolean; grading: boolean; energy: string
@@ -17,7 +35,7 @@ export function buildModeInstructions(mode: StudioMode, preferences: {
   const parts: string[] = []
   if (mode === 'auto') parts.push('Automatically determine the most suitable content format from the actual footage. Identify talking-head narration vs active workout footage before choosing pacing. Preserve complete spoken thoughts and use sharp exercise B-roll for visual payoff.')
   if (mode === 'quick') {
-    parts.push('Content-first edit for ' + p.contentType + ': prioritize coherent storytelling, important moments and clear pacing.')
+    parts.push('Content-first edit for ' + p.contentType + ': prioritize coherent storytelling, complete spoken thoughts, important moments and clear pacing. Keep source dialogue at natural speed and in chronological order; use visual cutaways only to support the story.')
     if (p.trimSilence) parts.push('Use speech/audio evidence to omit unnecessary pauses and dead air where supported.')
     if (p.captions && p.speech) parts.push(TRANSCRIPT_CAPTION_REQUEST, 'Never invent speech.')
     else parts.push('Do not add captions or text overlays unless explicitly requested.')

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   AudioMetricsSchema,
+  TranscriptWordSchema,
   DetailedMediaMetadataSchema,
   SceneBoundaryRefSchema,
   type AudioAnalysisResult,
@@ -38,7 +39,7 @@ import {
  */
 
 export const FOOTAGE_UNDERSTANDING_SCHEMA_VERSION = 1 as const
-export const FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION = '1.1.0' as const
+export const FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION = '1.2.0' as const
 const REPETITIVE_DHASH_MAX_HAMMING = 8
 const OVERLAP_MERGE_RATIO = 0.5
 
@@ -60,7 +61,8 @@ export const UnifiedSpeechRefSchema = z
     startUs: z.number().int().nonnegative(),
     endUs: z.number().int().positive(),
     text: z.string().min(1),
-    language: z.string().nullable()
+    language: z.string().nullable(),
+    words: z.array(TranscriptWordSchema).optional()
   })
   .strict()
 export type UnifiedSpeechRef = z.infer<typeof UnifiedSpeechRefSchema>
@@ -467,7 +469,8 @@ export function aggregateAssetFootageUnderstanding(params: {
         startUs: s.startUs,
         endUs: s.endUs,
         text: s.text,
-        language: s.language
+        language: s.language,
+        ...(s.words?.length ? { words: s.words } : {})
       }))
 
     const silenceRatio = hasAudio && audioAnalysis ? computeIntervalUnionRatio(startUs, endUs, silences) : 0

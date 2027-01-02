@@ -309,7 +309,7 @@ export function buildSpeechMoments(params: {
   const { segment, cleanStartUs, cleanEndUs, excludedRegions, baseSignals, formatProfile, maxMoments } = params
   const { minShotUs, maxShotUs } = formatProfile.preferredPacing
   const eligible = segment.speechSegments
-    .filter((sp) => sp.endUs > cleanStartUs && sp.startUs < cleanEndUs)
+    .filter((sp) => sp.startUs >= cleanStartUs && sp.endUs <= cleanEndUs && sp.endUs > sp.startUs)
     .sort((a, b) => a.startUs - b.startUs)
   if (eligible.length === 0) return []
 
@@ -322,7 +322,7 @@ export function buildSpeechMoments(params: {
       continue
     }
     const mergedSpan = utt.endUs - lastGroup[0]!.startUs
-    if (mergedSpan <= maxShotUs && utt.startUs - lastGroup[lastGroup.length - 1]!.endUs <= 1_000_000) {
+    if (mergedSpan <= maxShotUs && utt.startUs - lastGroup[lastGroup.length - 1]!.endUs <= (formatProfile.id === 'speech_story' ? 600_000 : 1_000_000)) {
       lastGroup.push(utt)
     } else {
       groups.push([utt])
@@ -331,7 +331,7 @@ export function buildSpeechMoments(params: {
 
   const out: EditorialMomentCandidate[] = []
   let prevEndUs = cleanStartUs
-  for (let i = 0; i < groups.length && out.length < maxMoments; i += 1) {
+  for (let i = 0; i < groups.length && (formatProfile.id === 'speech_story' || out.length < maxMoments); i += 1) {
     const grp = groups[i]!
     // Clamp speech padding inside anomaly-trimmed [cleanStartUs, cleanEndUs] and prevent adjacent overlap.
     const nextGrp = groups[i + 1]
@@ -341,7 +341,8 @@ export function buildSpeechMoments(params: {
       : cleanEndUs
     const rawEnd = Math.min(maxAllowedEnd, cleanEndUs, grp[grp.length - 1]!.endUs + SPEECH_TAIL_PAD_US)
     const durUs = rawEnd - rawStart
-    if (durUs < Math.min(minShotUs, 800_000)) continue
+    if (formatProfile.id === 'speech_story' && durUs > Math.round(maxShotUs * 1.35)) continue
+    if (rawStart > grp[0]!.startUs || rawEnd < grp[grp.length - 1]!.endUs || durUs < Math.min(minShotUs, 800_000)) continue
     prevEndUs = Math.round(rawEnd)
     const text = grp.map((g) => g.text.trim()).join(' ').slice(0, 240)
     const signals = Array.from(new Set([...baseSignals, 'whisper_sentence_boundary']))
@@ -365,7 +366,12 @@ export function buildSpeechMoments(params: {
       speechText: text
     })
   }
-  return out
+  // For a long continuous talking-head take, sample across the whole scene
+  // instead of always offering the first few utterances.
+  if (formatProfile.id === 'speech_story' && out.length > maxMoments && maxMoments > 1) {
+    return Array.from({length:maxMoments}, (_,i)=>out[Math.round(i*(out.length-1)/(maxMoments-1))]!)
+  }
+  return out.slice(0,maxMoments)
 }
 
 function selectActiveSubWindows(params: {

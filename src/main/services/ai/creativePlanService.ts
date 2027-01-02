@@ -33,6 +33,7 @@ import {
   type CreativeEditPlanListEntry
 } from '@shared/creativeEditPlan'
 import { buildEditorialBudget, describeEditorialBudget, validateEditorialBudget, MAX_EDIT_CANDIDATES } from '@shared/editorialBudget'
+import { getStudioInstructionMode, permitsSuggestedText } from '@shared/studioModes'
 import { materializeWithEditorialRepair } from '@shared/editorialRepair'
 import { getAiDiscoverableToolsSummary } from '@shared/editingTools'
 import {
@@ -585,9 +586,17 @@ export class CreativePlanService {
     model?: string
   }): Promise<CreativeEditPlan> {
     const ctx = await this.gatherContext(params.project, undefined, params.assetIds)
+    const studioMode = getStudioInstructionMode(params.customInstructions)
+    const speechRequested = params.customInstructions?.split('\n').includes('Use available speech evidence.') ?? false
+    const completeSpeechAvailable = ctx.understanding.assets.some(a => a.sourceAvailable && a.segments.some(seg =>
+      seg.speechSegments.some(sp => sp.startUs >= seg.startUs && sp.endUs <= seg.endUs && sp.endUs - sp.startUs >= 800_000)))
+    const forcedQuickProfile = studioMode === 'quick' && speechRequested && completeSpeechAvailable
+      ? this.formatRegistry.get('speech_story') : undefined
     const eligibleFormats = this.formatRegistry
       .list()
       .filter((f) => !(ctx.understanding.gymContentDetected === false && f.category === 'fitness'))
+      .filter(f => f.id !== 'speech_story' || (speechRequested && completeSpeechAvailable))
+      .filter(f => !forcedQuickProfile || f.id === forcedQuickProfile.id)
     if (eligibleFormats.length === 0) {
       throw new IpcAppError(
         'INVALID_PROJECT',
@@ -639,9 +648,9 @@ export class CreativePlanService {
       try {
         // Step 1: Let AI choose a format, strictly validated against the registry before candidate planning.
         const formatMessages: AiMessage[] = [{ role: 'user', content: formatUserLines.join('\n') }]
-        let chosenFormat: ContentFormatProfile | null = null
+        let chosenFormat: ContentFormatProfile | null = forcedQuickProfile ?? null
 
-        for (let attempt = 0; attempt <= this.maxCorrectionRetries; attempt += 1) {
+        for (let attempt = 0; !chosenFormat && attempt <= this.maxCorrectionRetries; attempt += 1) {
           const reqId = `${runId}_f${attempt}`
           this.activeRequestIds.set(runId, reqId)
 
@@ -737,7 +746,7 @@ export class CreativePlanService {
           activityCurvesByAssetId: ctx.activityCurvesByAssetId,
           silenceIntervalsByAssetId: ctx.silenceIntervalsByAssetId,
           maxCandidates,
-          maxMomentsPerScene: targetDurUs && targetDurUs >= 15_000_000 ? MAX_EDITORIAL_MOMENTS_PER_SCENE : 2,
+          maxMomentsPerScene: chosenFormat.id === 'speech_story' || (targetDurUs && targetDurUs >= 15_000_000) ? MAX_EDITORIAL_MOMENTS_PER_SCENE : 2,
           diversifyTemporally: true,
           allowRepeatedSceneSlices: targetDurUs !== null && targetDurUs >= 15_000_000
         })
@@ -767,6 +776,9 @@ export class CreativePlanService {
         const planSystemPrompt = [
           'You are ReelX Auto Editor (Phase 1 Candidate-Constrained Auto Edit).',
           `SELECTED FORMAT: id=${chosenFormat.id} category=${chosenFormat.category} audio=${chosenFormat.audioStrategy} targetShot=${(chosenFormat.preferredPacing.targetShotUs / 1e6).toFixed(2)}s.${targetNote}`,
+          `EDITORIAL DIRECTION: ${chosenFormat.hookStrategy} ${chosenFormat.storytellingStrategy} ${chosenFormat.guidance}`,
+          chosenFormat.id === 'speech_story' ? 'Select complete spoken thoughts in chronological source order, without music-first pacing or transitions over words.' : '',
+          permitsSuggestedText(params.customInstructions ?? '', chosenFormat.id) ? 'Use text only if explicitly requested or required by the selected format. Do not invent numerical facts.' : 'Set textSuggestions to []. Captions are generated independently from actual transcription; no generic headings or callouts.',
           'RULES:',
           `1. Pick ${minShotPick} to ${maxShotPick} DISTINCT candidateId values from the catalog below, covering different assets and moments when they strengthen the story. Do NOT repeat a candidateId or pick overlapping ranges.`,
           '2. Do NOT output assetId, sceneId, momentId, shotId, or timestamps — those are materialized automatically.',
@@ -776,7 +788,7 @@ export class CreativePlanService {
           '6. recommendedEffects may be [] or use ONLY TOOLS with strictly NUMERIC params (never strings).',
           '7. transition.fade kind:0 (crossfade) is allowed ONLY on selection #2+ (never #1).',
           '8. For speech-first edits keep spoken candidates at playbackRate=1.0, preserve sentence order and clear audio. For visual-only shots keep playbackRate=1.0 unless slow-motion (0.5) or mild speedup (1.25) serves the format and stays inside format pacing.',
-          '9. For suitable titles, captions or quotes, use optional textSuggestions with zero-based selectionIndex; keep text concise and grounded in the content. Set warnings to [] (user-facing warnings are generated deterministically in code). Optional textSuggestions (title/callout/quote grounded in observed footage, never fabricated real-person quotes) may be [] when not needed. Return ONLY the single JSON object (no markdown, no reasoning).',
+          '9. Any permitted title, callout or quote must be short, evidence-backed and anchored by zero-based selectionIndex. Never fabricate facts, speech or real-person quotes. Set warnings to []. Return ONLY JSON.',
           `TOOLS: ${tools.join('; ')}`,
           'EFFECT EXAMPLES: {"toolId":"color.basic","params":{"brightness":0.05,"contrast":1.1,"saturation":1.05,"gamma":1.0},"rationale":"Crisp look"} | {"toolId":"transition.fade","params":{"kind":0,"durationUs":400000,"audioCrossfade":1},"rationale":"Smooth blend"} | {"toolId":"audio.fade","params":{"fadeInUs":200000,"fadeOutUs":300000},"rationale":"Clean tail"}'
         ].join('\n')
@@ -808,8 +820,15 @@ export class CreativePlanService {
             keepAlive: attempt === this.maxCorrectionRetries ? 0 : '30s',
             jsonMode: true,
             jsonSchema,
-            allowFallback: false
+            allowFallback: !!forcedQuickProfile && attempt === 0
           })
+          if (forcedQuickProfile && attempt === 0) {
+            lockedProvider = aiRes.provider
+            lockedModel = aiRes.model
+            firstFallbackUsed = aiRes.fallbackUsed
+            firstFallbackFrom = aiRes.fallbackFrom
+            firstFallbackReason = aiRes.fallbackReason
+          }
 
           const parsed = parseStructuredAiResponse(aiRes.text, outputSchema)
           if (!parsed.ok) {
@@ -834,8 +853,52 @@ export class CreativePlanService {
             break
           }
 
+          let selection = parsed.data
+          const allowText = permitsSuggestedText(params.customInstructions ?? '', chosenFormat.id)
+          if (!allowText || studioMode) selection = { ...selection, textSuggestions: allowText
+            ? (selection.textSuggestions ?? []).filter(t => t.kind !== 'caption') : [] }
+          if (chosenFormat.id === 'speech_story') {
+            const assetOrder = new Map(params.project.assets.map((a,i) => [a.id,i]))
+            const sorted = selection.selections.map((shot,index) => ({shot,index,candidate:catalog.byId.get(shot.candidateId)!}))
+              .sort((a,b) => (assetOrder.get(a.candidate.assetId) ?? 0) - (assetOrder.get(b.candidate.assetId) ?? 0) ||
+                a.candidate.sourceStartUs - b.candidate.sourceStartUs)
+            const newIndices = new Map(sorted.map((item,i) => [item.index,i]))
+            selection = { ...selection, audioStrategy: 'speech_first',
+              selections: sorted.map(({shot},i) => ({...shot, playbackRate: 1,
+                role: i === 0 ? 'hook' : i === sorted.length - 1 ? 'ending' : 'main',
+                recommendedEffects: shot.recommendedEffects.filter(f => f.toolId !== 'transition.fade' && f.toolId !== 'audio.fade')})),
+              textSuggestions: (selection.textSuggestions ?? []).map(t => ({...t, selectionIndex:newIndices.get(t.selectionIndex) ?? t.selectionIndex}))
+            }
+          }
+          if (studioMode && chosenFormat.id === 'workout_montage') {
+            // A real, clean movement should introduce an exercise montage rather
+            // than an equipment/setup shot. Reorder only the model's own picks;
+            // never fabricate a highlight or timestamp.
+            const ordered = selection.selections.map((shot,index)=>({shot,index,candidate:catalog.byId.get(shot.candidateId)!}))
+            const isActive = (item: typeof ordered[number]) => item.candidate.isExercise && !item.candidate.walkAwayOrBlurRisk
+            if (ordered.length > 1 && !isActive(ordered[0]!)) {
+              const strongest = ordered.filter(isActive).sort((a,b)=>b.candidate.score-a.candidate.score)[0]
+              if (strongest) ordered.unshift(...ordered.splice(ordered.indexOf(strongest),1))
+            }
+            if (ordered.length > 2 && !isActive(ordered.at(-1)!)) {
+              const lastActive = ordered.reduce((last,item,index)=>index>0 && isActive(item) ? index : last, -1)
+              if (lastActive > 0) ordered.push(...ordered.splice(lastActive,1))
+            }
+            if (ordered.some((item,index)=>item.index!==index)) {
+              const newIndices = new Map(ordered.map((item,i)=>[item.index,i]))
+              selection = {...selection,
+                selections: ordered.map(({shot,index},i)=>({...shot,
+                  role:i===0?'hook':i===ordered.length-1?'ending':'main',
+                  // An incoming crossfade belongs to its previous neighbor only.
+                  recommendedEffects:shot.recommendedEffects.filter(f=>f.toolId!=='transition.fade' ||
+                    (i>0 && ordered[i-1]!.index===index-1))
+                })),
+                textSuggestions:(selection.textSuggestions??[]).map(t=>({...t,selectionIndex:newIndices.get(t.selectionIndex)??t.selectionIndex}))
+              }
+            }
+          }
           const { materialized, selection: validatedSelection, repaired } = materializeWithEditorialRepair({
-            selection: parsed.data, budget,
+            selection, budget,
             repairStoryRoles: true,
             catalog,
             project: params.project,
@@ -883,7 +946,11 @@ export class CreativePlanService {
           }
           if (repaired) logger.info('creative-plans', 'Repaired editorial selection using validated catalog', { shots: validatedSelection.selections.length, durationUs: materialized.estimatedOutputDurationUs })
           const { aiPlanOutput, estimatedOutputDurationUs, unsupportedCapabilityWarnings } = materialized
-          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings]))
+          const speechWarning = studioMode === 'quick' && speechRequested && chosenFormat.id !== 'speech_story'
+            ? ['No complete analyzed speech was available for a speech-led edit. Review the visual selection or add footage with clear dialogue.']
+            : chosenFormat.id === 'speech_story' && !catalog.candidates.some(c => c.momentKind === 'speech_utterance')
+              ? ['No complete speech fit the analyzed source boundaries; visual moments were used instead.'] : []
+          const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings, ...speechWarning]))
           const assetIds = Array.from(new Set(aiPlanOutput.shotSelections.map((s) => s.assetId)))
           const assetFingerprints: Record<string, string> = {}
           for (const a of ctx.understanding.assets) {
@@ -1130,7 +1197,9 @@ export class CreativePlanService {
           }
 
           const { materialized, selection: validatedSelection, repaired } = materializeWithEditorialRepair({
-            selection: parsed.data, budget,
+            selection: getStudioInstructionMode(params.customInstructions) ? { ...parsed.data,
+              textSuggestions: permitsSuggestedText(params.customInstructions ?? '', formatProfile.id)
+                ? (parsed.data.textSuggestions ?? []).filter(t => t.kind !== 'caption') : [] } : parsed.data, budget,
             repairStoryRoles: true,
             catalog,
             project: params.project,

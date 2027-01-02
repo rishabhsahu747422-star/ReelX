@@ -183,6 +183,7 @@ describe('M19.4 Content Format Registry, Audio Rhythm & Creative Planning', () =
       'workout_montage',
       'transformation',
       'fitness_educational',
+      'speech_story',
       'custom'
     ])
     expect(BUILTIN_CONTENT_FORMATS.every((f) => ContentFormatProfileSchema.safeParse(f).success)).toBe(true)

@@ -270,6 +270,22 @@ export const BUILTIN_CONTENT_FORMATS: readonly ContentFormatProfile[] = [
       'Preserve sharp, unobstructed form demonstrations and intelligible audio. Trim silence gaps and false starts without rushing explanations.'
   },
   {
+    id: 'speech_story',
+    category: 'general',
+    label: 'Speech & Story',
+    description: 'Content-first talking-head, Vlog, educational and storytelling edit with complete spoken thoughts and relevant cutaways.',
+    suitableFootage: ['transcribed dialogue', 'interviews and narration', 'contextual visual cutaways'],
+    preferredPacing: { minShotUs: 800_000, maxShotUs: 15_000_000, targetShotUs: 5_000_000, rhythmLabel: 'variable' },
+    hookStrategy: 'Start with a compelling complete spoken thought, not a generic introduction or unrelated establishing shot.',
+    storytellingStrategy: 'Preserve the order of the source dialogue and complete ideas; use relevant visual moments sparingly to support the spoken narrative.',
+    aspectRatioPreference: 'source',
+    audioStrategy: 'speech_first',
+    beatSyncPreference: 'none',
+    typography: { requirement: 'optional', styleHint: 'Real transcript-backed captions, no generic invented titles.' },
+    preferredToolIds: ['audio.gain', 'audio.fade', 'color.basic'],
+    guidance: 'Keep dialogue natural, trim dead pauses where supported, avoid cutting words or crossfading spoken sentences, and do not force a gym montage.'
+  },
+  {
     id: 'custom',
     category: 'general',
     label: 'Custom Format',
