@@ -1,4 +1,5 @@
 import { buildEditorialBudget, validateEditorialBudget } from '@shared/editorialBudget'
+import { materializeWithEditorialRepair } from '@shared/editorialRepair'
 import { validateStoryRoleOrdering, type CanonicalStoryRole } from '@shared/creativeEditPlan'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -167,6 +168,98 @@ function makeFixture() {
   }
   return { project, understanding, a1, a2, curve }
 }
+
+
+function makeLongGameplayFixture() {
+  const { project, understanding, a1 } = makeFixture()
+  const durationUs = 923_000_000
+  const segments = Array.from({length:20}, (_,i) => {
+    const startUs = 10_000_000 + i * 40_000_000
+    const endUs = startUs + 6_500_000
+    return { ...makeSeg(a1.assetId, `game_${i}`, startUs, endUs),
+      contextCategories: [], description: 'Observed gameplay action', mergedDescriptions: ['Gameplay action'],
+      labels: ['gameplay'], actionMoment: 'Gameplay sequence', isGymContent: false, summaryLine: 'Gameplay',
+      modelInterpretation: {
+        provider: 'ollama' as const, model: 'test', promptVersion: '1', isGymContent: false,
+        blur: i === 19, poorExposure: false, cameraShake: false, occlusion: false,
+        framingQuality: 'good' as const, duplicateOrRedundant: false, qualityNotes: null
+      }
+    }
+  })
+  const asset = { ...a1, assetFileName:'gameplay.mp4', sourceDurationUs:durationUs, gymContentDetected:false,
+    segments, sceneBoundaries:segments.map(s=>({sceneId:s.sceneId!,startUs:s.startUs,endUs:s.endUs})) }
+  project.assets = [{ ...project.assets[0]!, durationUs }]
+  Object.assign(understanding, { assets:[asset], gymContentDetected:false, assetCount:1, availableAssetCount:1,
+    totalDurationUs:durationUs, totalSegmentCount:segments.length, contextBreakdown:{}, recomputedAssetIds:[asset.assetId] })
+  const formatProfile = DEFAULT_CONTENT_FORMAT_REGISTRY.get('custom')!
+  const catalog = buildPlanningCandidateCatalog({ project, understanding, formatProfile,
+    maxCandidates:20, maxMomentsPerScene:2, diversifyTemporally:true, allowRepeatedSceneSlices:false })
+  const budget = buildEditorialBudget({ candidates:catalog.candidates, formatId:'custom', targetShotUs:formatProfile.preferredPacing.targetShotUs })
+  return { project, understanding, catalog, budget }
+}
+
+describe('Automatic editorial repair for long gaming footage', () => {
+  const metadata = {
+    planTitle:'Gaming highlights', creativeConcept:'Gameplay story', intendedAudience:'Game viewers',
+    emotionalTone:'Energetic', openingHook:'Opening action', pacingStrategy:'Dynamic cuts',
+    audioStrategy:'ambient' as const, rationale:'Select observed gameplay.', confidence:0.9, warnings:[]
+  }
+  it('repairs the reported 52-second plan into the unchanged 12–18 second auto range without repeating footage', () => {
+    const f = makeLongGameplayFixture()
+    expect(f.budget.minUs).toBe(12_000_000)
+    expect(f.budget.maxUs).toBe(18_000_000)
+    const clean = f.catalog.candidates.filter(c=>!c.walkAwayOrBlurRisk).slice(0,8)
+    expect(clean).toHaveLength(8)
+    const selections = clean.map((c,i)=>({
+      candidateId:c.candidateId, role:(i===0?'hook':i===7?'ending':'main') as CanonicalStoryRole, playbackRate:1,
+      rationale:'Observed action', recommendedEffects:[]
+    }))
+    const input = {...f,selection:{...metadata,selections},repairStoryRoles:true}
+    const raw = materializePlanFromCandidates(input)
+    expect(raw.ok && raw.estimatedOutputDurationUs).toBe(52_000_000)
+    const repaired = materializeWithEditorialRepair(input)
+    expect(repaired.repaired).toBe(true)
+    expect(repaired.materialized.ok).toBe(true)
+    if (!repaired.materialized.ok) throw new Error(repaired.materialized.errors.join('; '))
+    expect(repaired.materialized.estimatedOutputDurationUs).toBeGreaterThanOrEqual(f.budget.minUs!)
+    expect(repaired.materialized.estimatedOutputDurationUs).toBeLessThanOrEqual(f.budget.maxUs!)
+    expect(repaired.materialized.warnings.join(' ')).toContain('Adjusted AI shot selection')
+    const selected = repaired.selection.selections.map(s=>f.catalog.byId.get(s.candidateId)!)
+    expect(new Set(selected.map(c=>c.candidateId)).size).toBe(selected.length)
+    expect(repaired.materialized.aiPlanOutput.shotSelections.map(s=>[s.sourceStartUs,s.sourceEndUs]))
+      .toEqual(selected.map(c=>[c.sourceStartUs,c.sourceEndUs]))
+    expect(selected.every(c=>!c.walkAwayOrBlurRisk)).toBe(true)
+    expect(validateEditorialBudget({budget:f.budget,actualDurationUs:repaired.materialized.estimatedOutputDurationUs,selectedCandidates:selected}).errors).toEqual([])
+  })
+
+  it('replaces a blur-flagged ending and retains a valid existing selection unchanged', () => {
+    const f = makeLongGameplayFixture()
+    const clean = f.catalog.candidates.filter(c=>!c.walkAwayOrBlurRisk)
+    const risk = f.catalog.candidates.find(c=>c.walkAwayOrBlurRisk)!
+    expect(risk).toBeDefined()
+    const pick = (c:PlanningCandidate, role:CanonicalStoryRole) =>
+      ({candidateId:c.candidateId,role,playbackRate:1,rationale:'Observed action',recommendedEffects:[]})
+    const invalid = {...metadata,selections:[pick(clean[0]!,'hook'),pick(risk,'ending')]}
+    const input = {...f,selection:invalid,repairStoryRoles:true}
+    const repaired = materializeWithEditorialRepair(input)
+    expect(repaired.repaired).toBe(true)
+    expect(repaired.materialized.ok).toBe(true)
+    expect(repaired.selection.selections.every(s=>!f.catalog.byId.get(s.candidateId)!.walkAwayOrBlurRisk)).toBe(true)
+    const valid = {...metadata,selections:[pick(clean[0]!,'hook'),pick(clean[1]!,'ending')]}
+    const unchanged = materializeWithEditorialRepair({...input,selection:valid})
+    expect(unchanged.repaired).toBe(false)
+    expect(unchanged.materialized.ok).toBe(true)
+    expect(unchanged.selection).toEqual(valid)
+    const duplicate = {...metadata,selections:[pick(clean[0]!,'hook'),pick(clean[0]!,'ending')]}
+    const rejected = materializeWithEditorialRepair({...input,selection:duplicate})
+    expect(rejected.repaired).toBe(false)
+    expect(rejected.materialized.ok).toBe(false)
+    const invalidFx = { ...invalid, selections: invalid.selections.map((s,i)=>i===1?{
+      ...s,recommendedEffects:[{toolId:'not-a-tool',params:{x:1},rationale:'Invalid'}]
+    }:s) }
+    expect(materializeWithEditorialRepair({...input,selection:invalidFx}).repaired).toBe(false)
+  })
+})
 
 it('normalizes the nine-shot story-order failure reported in AI Studio', () => {
   for (const roles of [
@@ -812,6 +905,25 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       const fmtEnum = ((r3[0]!.jsonSchema as Record<string, any>).properties.selectedFormatId.enum) as string[]
       expect(fmtEnum).toContain('custom')
       expect(fmtEnum).not.toContain('workout_montage')
+
+      // Regression: a schema-valid overlong model selection on a 15-minute source must
+      // produce a validated 12–18s edit instead of exhausting all three AI retries.
+      const gameplay = makeLongGameplayFixture()
+      const { service: s4, recorded: r4 } = makeAutoService((req) => {
+        if ((req.systemPrompt ?? '').includes('Step 1: Format Selection')) {
+          return JSON.stringify({ selectedFormatId: 'custom', rationale: 'Gameplay footage.' })
+        }
+        const allowedIds = ((req.jsonSchema as any).properties.selections.items.properties.candidateId.enum as string[])
+        return JSON.stringify({ ...baseAuto, planTitle:'Gameplay highlights', audioStrategy:'ambient',
+          selections: allowedIds.slice(0,8).map((candidateId,i)=>({candidateId,role:i===0?'hook':i===7?'ending':'main',
+            playbackRate:1,rationale:'Observed action',recommendedEffects:[]})) })
+      }, gameplay.understanding)
+      const gameplayPlan = await s4.generateAutoPlan({ project:gameplay.project, provider:'ollama',model:'qwen3:4b' })
+      expect(gameplayPlan.estimatedOutputDurationUs).toBeGreaterThanOrEqual(12_000_000)
+      expect(gameplayPlan.estimatedOutputDurationUs).toBeLessThanOrEqual(18_000_000)
+      expect(gameplayPlan.warnings.join(' ')).toContain('Adjusted AI shot selection')
+      expect(r4).toHaveLength(2)
+
       expect(fmtEnum).not.toContain('gym_vlog')
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true })

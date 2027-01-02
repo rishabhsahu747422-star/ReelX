@@ -37,7 +37,7 @@ export function buildEditorialBudget(params: {
     : null
   const clean = params.candidates.filter((c) => !c.walkAwayOrBlurRisk)
   const pool = clean.length ? clean : params.candidates
-  const maxShots = Math.min(MAX_EDIT_SELECTIONS, params.candidates.length)
+  const maxShots = Math.min(MAX_EDIT_SELECTIONS, pool.length)
   const rankedDurations = pool.map((c) => c.durationUs).sort((a, b) => b - a).slice(0, maxShots)
   const capacityUs = rankedDurations.reduce((sum, duration) => sum + duration, 0)
 
@@ -53,7 +53,11 @@ export function buildEditorialBudget(params: {
   const toleranceUs = goalUs === null ? 0 : Math.max(1_000_000, Math.round(goalUs * (requestedUs ? 0.12 : 0.20)))
   const minUs = goalUs === null ? null : Math.max(1, goalUs - toleranceUs)
   const maxUs = goalUs === null ? null : goalUs + toleranceUs
-  let minShots = Math.min(2, maxShots)
+  // A short attainable target may support a single clean source moment only.
+  // Do not force two shots when even the two shortest candidates exceed the ceiling.
+  const shortest = pool.map(c => c.durationUs).sort((a,b) => a - b)
+  const twoFit = maxUs === null || (shortest.length >= 2 && shortest[0]! + shortest[1]! <= maxUs)
+  let minShots = Math.min(twoFit ? 2 : 1, maxShots)
   if (minUs !== null) {
     let total = 0
     let count = 0

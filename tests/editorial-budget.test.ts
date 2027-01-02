@@ -54,6 +54,21 @@ describe('Actual editorial duration and diversity budgets', () => {
     expect(narrow.minExerciseAssets).toBe(0)
   })
 
+  it('does not require a risky second endpoint when only one clean candidate exists', () => {
+    const pool = candidates(3).map((c,i)=>({...c,walkAwayOrBlurRisk:i!==0}))
+    const budget = buildEditorialBudget({ candidates:pool, requestedUs:15_000_000, formatId:'custom', targetShotUs:3_000_000 })
+    expect(budget.minShots).toBe(1)
+    expect(budget.maxShots).toBe(1)
+    expect(validateEditorialBudget({budget, actualDurationUs:pool[0]!.durationUs, selectedCandidates:pool.slice(0,1)}).errors).toEqual([])
+  })
+
+  it('allows one shot when adding even the shortest second shot exceeds the duration ceiling', () => {
+    const pool = candidates(6, 13_000_000)
+    const budget = buildEditorialBudget({ candidates:pool, formatId:'custom', targetShotUs:3_000_000 })
+    expect(budget.minShots).toBe(1)
+    expect(validateEditorialBudget({budget,actualDurationUs:13_000_000,selectedCandidates:pool.slice(0,1)}).errors).toEqual([])
+  })
+
   it('handles an isolated candidate without asking the model for nonexistent shots', () => {
     const pool = candidates(1)
     const budget = buildEditorialBudget({ candidates: pool, formatId: 'custom', targetShotUs: 3_000_000 })

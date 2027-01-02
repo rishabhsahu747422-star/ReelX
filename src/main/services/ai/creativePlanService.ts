@@ -20,8 +20,7 @@ import {
   buildCandidateSelectionJsonSchema,
   buildCandidateSelectionOutputSchema,
   buildPlanningCandidateCatalog,
-  formatCandidateCatalogPrompt,
-  materializePlanFromCandidates
+  formatCandidateCatalogPrompt
 } from '@shared/candidatePlanning'
 import {
   AI_CREATIVE_DIRECTIONS_JSON_SCHEMA,
@@ -34,6 +33,7 @@ import {
   type CreativeEditPlanListEntry
 } from '@shared/creativeEditPlan'
 import { buildEditorialBudget, describeEditorialBudget, validateEditorialBudget, MAX_EDIT_CANDIDATES } from '@shared/editorialBudget'
+import { materializeWithEditorialRepair } from '@shared/editorialRepair'
 import { getAiDiscoverableToolsSummary } from '@shared/editingTools'
 import {
   findMomentsByContext,
@@ -834,8 +834,8 @@ export class CreativePlanService {
             break
           }
 
-          const materialized = materializePlanFromCandidates({
-            selection: parsed.data,
+          const { materialized, selection: validatedSelection, repaired } = materializeWithEditorialRepair({
+            selection: parsed.data, budget,
             repairStoryRoles: true,
             catalog,
             project: params.project,
@@ -857,7 +857,7 @@ export class CreativePlanService {
                 ...(aiRes.text.trim() ? [{ role: 'assistant' as const, content: aiRes.text.slice(0, 1400) }] : []),
                 {
                   role: 'user',
-                  content: `VALIDATION ERRORS:\n- ${materialized.errors.slice(0, 6).join('\n- ')}\nUse distinct IDs from [${idList}] with forward story roles (hook -> setup -> main -> peak -> ending) and valid numeric effect params. Return ONLY the corrected JSON object.`
+                  content: `VALIDATION ERRORS:\n- ${materialized.errors.slice(0, 6).join('\n- ')}\n${describeEditorialBudget(budget)} Use distinct IDs from [${idList}] with forward story roles (hook -> setup -> main -> peak -> ending) and valid numeric effect params. Return ONLY the corrected JSON object.`
                 }
               )
               continue
@@ -868,19 +868,20 @@ export class CreativePlanService {
           const quality = validateEditorialBudget({
             budget,
             actualDurationUs: materialized.estimatedOutputDurationUs,
-            selectedCandidates: parsed.data.selections.map((sel) => catalog.byId.get(sel.candidateId)!)
+            selectedCandidates: validatedSelection.selections.map((sel) => catalog.byId.get(sel.candidateId)!)
           })
           if (quality.errors.length > 0) {
             diagnostics.push(`Attempt ${attempt + 1} editorial budget: ${quality.errors.join('; ')}`)
             if (attempt < this.maxCorrectionRetries) {
               messages.splice(1, messages.length - 1, {
                 role: 'user',
-                content: `EDITORIAL CORRECTION: ${quality.errors.join(' ')} ${describeEditorialBudget(budget)} Return only the corrected JSON.`
+                content: `EDITORIAL CORRECTION: ${quality.errors.join(' ')} ${describeEditorialBudget(budget)} Sum the selected durations after playback and crossfades, not the number of shots. Candidate durations: ${catalog.candidates.map(c => `${c.candidateId}=${(c.durationUs / 1e6).toFixed(2)}s${c.walkAwayOrBlurRisk ? ' (RISK)' : ''}`).join(', ')}. Return only the corrected JSON.`
               })
               continue
             }
             break
           }
+          if (repaired) logger.info('creative-plans', 'Repaired editorial selection using validated catalog', { shots: validatedSelection.selections.length, durationUs: materialized.estimatedOutputDurationUs })
           const { aiPlanOutput, estimatedOutputDurationUs, unsupportedCapabilityWarnings } = materialized
           const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings]))
           const assetIds = Array.from(new Set(aiPlanOutput.shotSelections.map((s) => s.assetId)))
@@ -1128,8 +1129,8 @@ export class CreativePlanService {
             break
           }
 
-          const materialized = materializePlanFromCandidates({
-            selection: parsed.data,
+          const { materialized, selection: validatedSelection, repaired } = materializeWithEditorialRepair({
+            selection: parsed.data, budget,
             repairStoryRoles: true,
             catalog,
             project: params.project,
@@ -1151,7 +1152,7 @@ export class CreativePlanService {
                 ...(aiRes.text.trim() ? [{ role: 'assistant' as const, content: aiRes.text.slice(0, 1400) }] : []),
                 {
                   role: 'user',
-                  content: `VALIDATION ERRORS:\n- ${materialized.errors.slice(0, 6).join('\n- ')}\nUse distinct IDs from [${idList}] with forward story roles (hook -> setup -> main -> peak -> ending) and valid numeric effect params. Return ONLY the corrected JSON object.`
+                  content: `VALIDATION ERRORS:\n- ${materialized.errors.slice(0, 6).join('\n- ')}\n${describeEditorialBudget(budget)} Use distinct IDs from [${idList}] with forward story roles (hook -> setup -> main -> peak -> ending) and valid numeric effect params. Return ONLY the corrected JSON object.`
                 }
               )
               continue
@@ -1162,19 +1163,20 @@ export class CreativePlanService {
           const quality = validateEditorialBudget({
             budget,
             actualDurationUs: materialized.estimatedOutputDurationUs,
-            selectedCandidates: parsed.data.selections.map((sel) => catalog.byId.get(sel.candidateId)!)
+            selectedCandidates: validatedSelection.selections.map((sel) => catalog.byId.get(sel.candidateId)!)
           })
           if (quality.errors.length > 0) {
             diagnostics.push(`Attempt ${attempt + 1} editorial budget: ${quality.errors.join('; ')}`)
             if (attempt < this.maxCorrectionRetries) {
               messages.splice(1, messages.length - 1, {
                 role: 'user',
-                content: `EDITORIAL CORRECTION: ${quality.errors.join(' ')} ${describeEditorialBudget(budget)} Return only the corrected JSON.`
+                content: `EDITORIAL CORRECTION: ${quality.errors.join(' ')} ${describeEditorialBudget(budget)} Sum the selected durations after playback and crossfades, not the number of shots. Candidate durations: ${catalog.candidates.map(c => `${c.candidateId}=${(c.durationUs / 1e6).toFixed(2)}s${c.walkAwayOrBlurRisk ? ' (RISK)' : ''}`).join(', ')}. Return only the corrected JSON.`
               })
               continue
             }
             break
           }
+          if (repaired) logger.info('creative-plans', 'Repaired editorial selection using validated catalog', { shots: validatedSelection.selections.length, durationUs: materialized.estimatedOutputDurationUs })
           const { aiPlanOutput, estimatedOutputDurationUs, unsupportedCapabilityWarnings } = materialized
           const warnings = Array.from(new Set([...materialized.warnings, ...quality.warnings]))
           const assetIds = Array.from(new Set(aiPlanOutput.shotSelections.map((s) => s.assetId)))
