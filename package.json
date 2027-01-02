@@ -2,7 +2,7 @@
   "name": "reelx",
   "version": "0.1.0",
   "private": true,
-  "description": "ReelX — Local-first Windows desktop video editor (Phase 1 complete, M1–M8)",
+  "description": "ReelX — Local-first AI video editor for gym and fitness content",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

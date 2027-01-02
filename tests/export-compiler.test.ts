@@ -175,6 +175,17 @@ describe('Export render-plan compiler, filtergraph builder, and progress parser'
     expect(buildAtempoChain(1.5)).toEqual(['atempo=1.500000'])
   })
 
+  it('honors muted video-track audio without hiding its visual clip', () => {
+    const project = makeSampleProject()
+    project.tracks[0]!.muted = true
+    const result = compileRenderPlan(project, baseSettings)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.plan.visualSegments.some((seg) => seg.clipId === 'c_top')).toBe(true)
+    expect(result.plan.audioSegments.some((seg) => seg.clipId === 'c_top')).toBe(false)
+    expect(result.plan.visualSegments.find((seg) => seg.clipId === 'c_top')?.hasEmbeddedAudio).toBe(false)
+  })
+
   it('compiles deterministic visual segments, overlaps, gaps, hidden/muted tracks, and audio mix', () => {
     const project = makeSampleProject()
     const result = compileRenderPlan(project, baseSettings)

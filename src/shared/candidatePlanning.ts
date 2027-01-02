@@ -6,8 +6,11 @@ import {
   SAFE_MAX_PLAYBACK_RATE,
   SAFE_MIN_PLAYBACK_RATE,
   containsForbiddenCommandPattern,
+  computeShotTimings,
   estimateCreativePlanDurationUs,
   validateCreativeEditPlanSemantics,
+  validateStoryRoleOrdering,
+  type CanonicalStoryRole,
   type AiCreativePlanOutput,
   type CreativeDirectionProposal,
   type CreativeShotSelection,
@@ -19,8 +22,9 @@ import {
   validateSceneBoundaryIntegrity,
   type EditorialMomentCandidate
 } from './editorialMoments'
-import type { ProjectFootageUnderstanding } from './footageUnderstanding'
+import { findOverlappingUnifiedSegment, type ProjectFootageUnderstanding } from './footageUnderstanding'
 import type { Project } from './project'
+import { MAX_EDIT_CANDIDATES, MAX_EDIT_SELECTIONS } from './editorialBudget'
 
 /**
  * M19.12 — Candidate-Constrained Creative Planning (Stage 2).
@@ -88,7 +92,7 @@ const SafeText = (maxLen: number) =>
 
 export const CandidateTextSuggestionSchema = z
   .object({
-    selectionIndex: z.number().int().min(0).max(11),
+    selectionIndex: z.number().int().min(0).max(MAX_EDIT_SELECTIONS - 1),
     kind: z.enum(['quote', 'caption', 'title', 'callout']),
     text: SafeText(140),
     rationale: SafeText(200)
@@ -308,8 +312,10 @@ export function buildPlanningCandidateCatalog(params: {
   maxMomentsPerScene?: number
   /** When true, spread seeded candidates across temporal buckets and round-robin across assets (used by Auto Edit). */
   diversifyTemporally?: boolean
+  /** Longer projects may use distinct non-overlapping moments from the same scene. */
+  allowRepeatedSceneSlices?: boolean
 }): PlanningCandidateCatalog {
-  const maxCandidates = Math.max(2, Math.min(20, params.maxCandidates ?? 14))
+  const maxCandidates = Math.max(2, Math.min(MAX_EDIT_CANDIDATES, params.maxCandidates ?? 14))
   const assetMap = new Map(params.project.assets.map((a) => [a.id, a]))
   const preferredAssets = new Set(params.selectedDirection?.evidenceAssetIds ?? [])
 
@@ -359,9 +365,7 @@ export function buildPlanningCandidateCatalog(params: {
       })
       if (!check.valid) continue
       // Only expose pacing-eligible candidates inside Stage 2 catalog (skip extreme uncut overruns if trimmed moments exist).
-      const seg = m.sceneId !== null
-        ? assetUnd.segments.find((s) => s.sceneId === m.sceneId)
-        : assetUnd.segments.find((s) => s.endUs > m.startUs && s.startUs < m.endUs)
+      const seg = findOverlappingUnifiedSegment(assetUnd.segments, m.sceneId, m.startUs, m.endUs)
       const description = (seg?.description ?? 'Observed clip segment').replace(/\s+/g, ' ').trim().slice(0, 120)
       const contextCategories = seg?.contextCategories ?? []
       const shotType = seg?.shotType ?? 'unknown'
@@ -446,6 +450,7 @@ export function buildPlanningCandidateCatalog(params: {
   )
   // With two or more clean exercise assets, offer one slice per exercise scene to favour variety.
   const oneSlicePerScene =
+    !params.allowRepeatedSceneSlices &&
     EXERCISE_FORMATS_REQUIRING_MAJORITY.has(params.formatProfile.id) &&
     new Set(ranked.filter((r) => r.isExercise && !r.walkAwayOrBlurRisk).map((r) => r.moment.assetId))
       .size >= 2
@@ -647,7 +652,7 @@ export function buildCandidateSelectionOutputSchema(catalog: PlanningCandidateCa
             .strict()
         )
         .min(1)
-        .max(12),
+        .max(MAX_EDIT_SELECTIONS),
       textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
     })
@@ -725,7 +730,7 @@ export function buildAutoCandidateSelectionOutputSchema(catalog: PlanningCandida
             .strict()
         )
         .min(1)
-        .max(12),
+        .max(MAX_EDIT_SELECTIONS),
       requestedUnsupportedCapabilities: z.array(SafeText(160)).max(8).default([]),
       textSuggestions: z.array(CandidateTextSuggestionSchema).max(6).optional(),
       warnings: z.array(SafeText(300)).max(15)
@@ -738,9 +743,10 @@ export type AutoCandidateSelectionOutput = z.infer<
 >
 
 export function buildAutoCandidateSelectionJsonSchema(
-  catalog: PlanningCandidateCatalog
+  catalog: PlanningCandidateCatalog,
+  bounds?: { minShots: number; maxShots: number }
 ): Record<string, unknown> {
-  const base = buildCandidateSelectionJsonSchema(catalog)
+  const base = buildCandidateSelectionJsonSchema(catalog, bounds)
   const props = { ...(base.properties as Record<string, unknown>) }
   const selSchema = { ...(props.selections as Record<string, unknown>) }
   const selItem = { ...(selSchema.items as Record<string, unknown>) }
@@ -750,20 +756,6 @@ export function buildAutoCandidateSelectionJsonSchema(
   selSchema.items = selItem
   props.selections = selSchema
   props.requestedUnsupportedCapabilities = { type: 'array', items: { type: 'string' } }
-  props.textSuggestions = {
-    type: 'array',
-    items: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['selectionIndex', 'kind', 'text', 'rationale'],
-      properties: {
-        selectionIndex: { type: 'integer' },
-        kind: { type: 'string', enum: ['quote', 'caption', 'title', 'callout'] },
-        text: { type: 'string' },
-        rationale: { type: 'string' }
-      }
-    }
-  }
   return { ...base, properties: props }
 }
 
@@ -773,7 +765,8 @@ export function buildAutoCandidateSelectionJsonSchema(
  * constrains effect `params` values to strictly numeric values.
  */
 export function buildCandidateSelectionJsonSchema(
-  catalog: PlanningCandidateCatalog
+  catalog: PlanningCandidateCatalog,
+  bounds?: { minShots: number; maxShots: number }
 ): Record<string, unknown> {
   const candidateIds = catalog.candidates.map((c) => c.candidateId)
   return {
@@ -804,6 +797,8 @@ export function buildCandidateSelectionJsonSchema(
       confidence: { type: 'number' },
       selections: {
         type: 'array',
+        minItems: bounds?.minShots ?? 1,
+        maxItems: Math.min(bounds?.maxShots ?? MAX_EDIT_SELECTIONS, candidateIds.length),
         items: {
           type: 'object',
           additionalProperties: false,
@@ -829,6 +824,19 @@ export function buildCandidateSelectionJsonSchema(
           }
         }
       },
+      textSuggestions: {
+        type: 'array', maxItems: 6,
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['selectionIndex', 'kind', 'text', 'rationale'],
+          properties: {
+            selectionIndex: { type: 'integer', minimum: 0, maximum: MAX_EDIT_SELECTIONS - 1 },
+            kind: { type: 'string', enum: ['quote', 'caption', 'title', 'callout'] },
+            text: { type: 'string', maxLength: 140 },
+            rationale: { type: 'string', maxLength: 200 }
+          }
+        }
+      },
       warnings: { type: 'array', items: { type: 'string' } }
     }
   }
@@ -843,12 +851,13 @@ export function formatCandidateCatalogPrompt(catalog: PlanningCandidateCatalog):
   ]
   for (const c of catalog.candidates) {
     const durSec = (c.durationUs / 1e6).toFixed(2)
+    const sourceRange = `${(c.sourceStartUs / 1e6).toFixed(1)}–${(c.sourceEndUs / 1e6).toFixed(1)}s`
     const speech = c.speechText ? ` speech="${c.speechText.replace(/\s+/g, ' ').slice(0, 75)}"` : ''
     const excl = c.excludedRegionSummary ? ` avoided=[${c.excludedRegionSummary}]` : ''
     const exTag = c.isExercise ? ' type=EXERCISE' : c.speechText ? ' type=SPEECH' : ''
     const riskTag = c.walkAwayOrBlurRisk ? ` RISK="${c.qualityRiskNote ?? 'blur/walkaway'}"` : ''
     lines.push(
-      `- ${c.candidateId} | asset=${c.assetId} | dur=${durSec}s | kind=${c.momentKind}${exTag} | shot=${c.shotType} | score=${c.score.toFixed(2)}${riskTag} | ${c.description.slice(0, 80)}${speech}${excl}`
+      `- ${c.candidateId} | asset=${c.assetId} | source=${sourceRange} | dur=${durSec}s | kind=${c.momentKind}${exTag} | shot=${c.shotType} | score=${c.score.toFixed(2)}${riskTag} | ${c.description.slice(0, 80)}${speech}${excl}`
     )
   }
   lines.push('</untrusted_media_data>')
@@ -869,6 +878,43 @@ export interface MaterializePlanError {
 }
 
 /**
+ * Small models sometimes put 'ending' halfway through an otherwise usable edit,
+ * or repeat 'hook'. Normalize only the story-role metadata, using the minimum
+ * number of label changes among forward sequences. Never change candidate IDs,
+ * source ranges, order, playback rates, effects or suggested text.
+ */
+export function normalizeCandidateStoryRoles(
+  roles: readonly CanonicalStoryRole[],
+  formatId: string
+): CanonicalStoryRole[] {
+  const asShots = (values: readonly CanonicalStoryRole[]) =>
+    values.map((role, i) => ({ shotId: `selection_${i + 1}`, role }))
+  if (validateStoryRoleOrdering(asShots(roles), formatId).errors.length === 0) return [...roles]
+  const n = roles.length
+  type State = { cost: number; roles: CanonicalStoryRole[] }
+  let states = new Map<number, State>([[-1, { cost: 0, roles: [] }]])
+  for (let i = 0; i < n; i += 1) {
+    const next = new Map<number, State>()
+    for (const [previous, state] of states) {
+      for (let index = Math.max(0, previous); index < CANONICAL_STORY_ROLES.length; index += 1) {
+        const role = CANONICAL_STORY_ROLES[index]!
+        if (i > 0 && role === 'hook') continue
+        if (i < n - 1 && role === 'ending') continue
+        if (n > 1 && i === 0 && role !== 'hook') continue
+        if (n > 1 && i === n - 1 && role !== 'ending') continue
+        const changed = roles[i] !== role
+        // Label changes dominate. Distance breaks ties without pushing main shots into early setup.
+        const cost = state.cost + (changed ? 10 + Math.abs(index - CANONICAL_STORY_ROLES.indexOf(roles[i]!)) : 0)
+        if (!next.has(index) || cost < next.get(index)!.cost) next.set(index, { cost, roles: [...state.roles, role] })
+      }
+    }
+    states = next
+  }
+  const best = [...states.values()].sort((a, b) => a.cost - b.cost)[0]?.roles
+  return best && validateStoryRoleOrdering(asShots(best), formatId).errors.length === 0 ? best : [...roles]
+}
+
+/**
  * Deterministically materializes an authoritative `AiCreativePlanOutput` from candidate selections.
  * Rejects unknown/duplicate candidate IDs, pacing violations, invalid effects, role order errors,
  * and cross-scene/asset violations — NEVER fabricates or silently overrides candidate timestamps.
@@ -885,10 +931,21 @@ export function materializePlanFromCandidates(params: {
   catalog: PlanningCandidateCatalog
   project: Pick<Project, 'assets'>
   understanding: ProjectFootageUnderstanding
+  repairStoryRoles?: boolean
   activityCurvesByAssetId?: Readonly<Record<string, VisualActivityCurve | null | undefined>>
   silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
 }): MaterializePlanResult | MaterializePlanError {
-  const { selection, catalog, project, understanding } = params
+  const { catalog, project, understanding } = params
+  const rawSelection = params.selection
+  const correctedRoles = params.repairStoryRoles
+    ? normalizeCandidateStoryRoles(rawSelection.selections.map((sel) => sel.role), catalog.formatProfile.id)
+    : rawSelection.selections.map((sel) => sel.role)
+  const roleCorrections = correctedRoles.flatMap((role, i) =>
+    role === rawSelection.selections[i]!.role ? [] : [`#${i + 1}: ${rawSelection.selections[i]!.role} → ${role}`])
+  const selection = {
+    ...rawSelection,
+    selections: rawSelection.selections.map((sel, i) => ({ ...sel, role: correctedRoles[i]! }))
+  }
   const errors: string[] = []
   const seenCandidateIds = new Set<string>()
   const shotSelections: CreativeShotSelection[] = []
@@ -935,7 +992,7 @@ export function materializePlanFromCandidates(params: {
 
     // Rule 3: Never allow a motion-blurred or walk-away-risk candidate as hook or ending
     // when at least one clean candidate exists in the catalog.
-    if (hasCleanCandidate && cand.walkAwayOrBlurRisk && (sel.role === 'hook' || sel.role === 'ending')) {
+    if (hasCleanCandidate && cand.walkAwayOrBlurRisk && (sel.role === 'hook' || sel.role === 'ending' || (params.repairStoryRoles && (i === 0 || i === selection.selections.length - 1)))) {
       errors.push(
         `Candidate "${cand.candidateId}" has blur/walk-away risk (${cand.qualityRiskNote ?? 'high motion or sharpness drop'}) and cannot be used as "${sel.role}". Pick a clean candidate from [${cleanCandidateIds.slice(0, 8).join(', ')}].`
       )
@@ -1038,15 +1095,20 @@ export function materializePlanFromCandidates(params: {
     .slice(0, 15)
     .map((fileName) => `No shot was used from "${fileName}".`)
 
+  if (roleCorrections.length > 0) {
+    codeWarnings.push(`Normalized story labels (${roleCorrections.slice(0, 8).join(', ')}${roleCorrections.length > 8 ? ` and ${roleCorrections.length - 8} more` : ''}). Original AI-selected shots, order, timing and effects were preserved.`)
+  }
+
   // Materialize optional grounded textSuggestions anchored to exact compiled shot timeline offsets.
   const materializedText: CreativeTextSuggestion[] = []
   const rawText = selection.textSuggestions ?? []
   if (rawText.length > 0 && shotSelections.length > 0) {
     const shotTimelineStarts: number[] = []
     let cursorUs = 0
-    for (const s of shotSelections) {
+    for (const timing of computeShotTimings(shotSelections).shots) {
+      cursorUs -= timing.overlapInUs
       shotTimelineStarts.push(cursorUs)
-      cursorUs += Math.max(1, Math.round((s.sourceEndUs - s.sourceStartUs) / s.playbackRate))
+      cursorUs += timing.rawDurationUs
     }
     for (let i = 0; i < rawText.length; i += 1) {
       const ts = rawText[i]!
@@ -1054,7 +1116,7 @@ export function materializePlanFromCandidates(params: {
       const targetShot = shotSelections[ts.selectionIndex]!
       const startUs = shotTimelineStarts[ts.selectionIndex]!
       const shotDurUs = Math.max(
-        500_000,
+        1,
         Math.round((targetShot.sourceEndUs - targetShot.sourceStartUs) / targetShot.playbackRate)
       )
       materializedText.push({

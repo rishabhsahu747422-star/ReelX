@@ -38,6 +38,13 @@ export interface TimelineEvaluation {
   allActiveClipIds: string[]
 }
 
+/** Solo is a playback-only audition; never modify canonical track mute flags. */
+export function projectForAudioSolo(project: Project, soloTrackIds: readonly string[]): Project {
+  const solo = new Set(soloTrackIds.filter((id) => project.tracks.some((t) => t.id === id && t.type === 'audio')))
+  if (solo.size === 0) return project
+  return { ...project, tracks: project.tracks.map((track) => ({ ...track, muted: !solo.has(track.id) })) }
+}
+
 export function clampTimelineTimeUs(timeUs: number, totalDurationUs: number): number {
   if (!Number.isFinite(timeUs) || timeUs <= 0) return 0
   if (!Number.isFinite(totalDurationUs) || totalDurationUs <= 0) return 0

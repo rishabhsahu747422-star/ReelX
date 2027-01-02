@@ -3,7 +3,7 @@
  *
  * Security invariants:
  * - Zero shell/FFmpeg calls.
- * - `buildFfmpegDuckingVolumeExpr` emits strictly numeric FFmpeg expressions with O(1) recursion depth.
+ * - `buildFfmpegDuckingVolumeExpr` emits strictly numeric FFmpeg expressions with logarithmic expression nesting.
  * - `evaluateDuckingMultiplier` gives exact preview parity with exported FFmpeg attenuation.
  */
 
@@ -107,34 +107,35 @@ export function buildFfmpegDuckingVolumeFilter(
   const rampUs = Math.max(10_000, Math.round(options?.rampUs ?? DEFAULT_DUCK_RAMP_US))
   const clipEndUs = clipStartUs + Math.max(1, clipDurationUs)
 
-  // Convert overlapping timeline intervals into clip-local seconds.
+  // Preserve negative/overrunning boundaries: the clip may start or end within
+  // an attack/release ramp. Clamping the interval to the clip would change it.
   const localIntervals = speechIntervalsTimelineUs
-    .filter((iv) => iv.endUs + rampUs > clipStartUs && iv.startUs - rampUs < clipEndUs)
+    .filter((iv) => iv.endUs > iv.startUs && iv.endUs + rampUs > clipStartUs && iv.startUs - rampUs < clipEndUs)
     .map((iv) => ({
-      startSec: Math.max(0, (iv.startUs - clipStartUs) / 1_000_000),
-      endSec: Math.min(clipDurationUs / 1_000_000, (iv.endUs - clipStartUs) / 1_000_000)
+      startSec: (iv.startUs - clipStartUs) / 1_000_000,
+      endSec: (iv.endUs - clipStartUs) / 1_000_000
     }))
-    .filter((iv) => iv.endSec > iv.startSec)
-    .slice(0, 48) // bound FFmpeg expression length for safety
 
   if (localIntervals.length === 0) return null
 
-  const dropStr = (1 - duckGain).toFixed(4)
-  const duckStr = duckGain.toFixed(4)
-  const rampSec = (rampUs / 1_000_000).toFixed(4)
-  const terms: string[] = []
-  for (const iv of localIntervals) {
-    const a = iv.startSec.toFixed(4)
-    const b = iv.endSec.toFixed(4)
-    // Smooth trapezoid attenuation envelope per interval: max attenuation wins without stacking below duckGain.
-    terms.push(
-      `gte(t,${a})*lte(t,${b})`,
-      `gte(t,max(0,${a}-${rampSec}))*lt(t,${a})*((t-(${a}-${rampSec}))/${rampSec})`,
-      `gt(t,${b})*lte(t,${b}+${rampSec})*(1-(t-${b})/${rampSec})`
-    )
+  const dropStr = (1 - duckGain).toFixed(6)
+  const duckStr = duckGain.toFixed(6)
+  const rampSec = (rampUs / 1_000_000).toFixed(6)
+  // Each trapezoid is independent; strongest attenuation wins (as in preview).
+  // A balanced tree avoids linear nesting depth and never drops later intervals.
+  let terms = localIntervals.map((iv) => {
+    const start = iv.startSec.toFixed(6)
+    const end = iv.endSec.toFixed(6)
+    return `max(0,min(1,min((t-(${start})+${rampSec})/${rampSec},((${end})+${rampSec}-t)/${rampSec})))`
+  })
+  while (terms.length > 1) {
+    const next: string[] = []
+    for (let i = 0; i < terms.length; i += 2) {
+      next.push(i + 1 < terms.length ? `max(${terms[i]},${terms[i + 1]})` : terms[i]!)
+    }
+    terms = next
   }
-
-  const expr = `max(${duckStr},min(1,1-${dropStr}*min(1,${terms.join('+')})))`
+  const expr = `max(${duckStr},min(1,1-${dropStr}*(${terms[0]})))`
   return `volume='${expr}':eval=frame`
 }
 

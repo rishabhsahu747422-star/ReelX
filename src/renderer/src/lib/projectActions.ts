@@ -151,20 +151,9 @@ export const projectActions = {
     useProjectStore.getState().setSaving(true)
     useProjectStore.getState().setError(null)
     try {
-      // Preserve pre-solo mute state when persisting so saving while soloed never permanently mutes other tracks.
-      const ts = useTimelineStore.getState()
-      const projectToSave =
-        ts.soloTrackIds.length > 0
-          ? {
-              ...activeProject,
-              tracks: activeProject.tracks.map((t) =>
-                t.type === 'audio' ? { ...t, muted: ts.preSoloMutedByTrackId[t.id] ?? false } : t
-              )
-            }
-          : activeProject
       const result = await bridge.project.save({
         filePath: activeFilePath,
-        project: projectToSave
+        project: activeProject
       })
       if (!result.ok) {
         useProjectStore.getState().setError(result.error.message)
@@ -196,11 +185,9 @@ export const projectActions = {
         hour: '2-digit',
         minute: '2-digit'
       })
-      const savedView =
-        ts.soloTrackIds.length > 0 ? { ...result.data.project, tracks: activeProject.tracks } : result.data.project
       useProjectStore
         .getState()
-        .markSaved(savedView, result.data.filePath, `Saved at ${timeLabel}`)
+        .markSaved(result.data.project, result.data.filePath, `Saved at ${timeLabel}`)
       void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true
@@ -221,19 +208,9 @@ export const projectActions = {
     useProjectStore.getState().setSaving(true)
     useProjectStore.getState().setError(null)
     try {
-      const ts = useTimelineStore.getState()
-      const projectToSave =
-        ts.soloTrackIds.length > 0
-          ? {
-              ...activeProject,
-              tracks: activeProject.tracks.map((t) =>
-                t.type === 'audio' ? { ...t, muted: ts.preSoloMutedByTrackId[t.id] ?? false } : t
-              )
-            }
-          : activeProject
       const result = await bridge.project.saveAs({
         currentFilePath: activeFilePath,
-        project: projectToSave
+        project: activeProject
       })
       if (!result.ok) {
         useProjectStore.getState().setError(result.error.message)
@@ -268,11 +245,9 @@ export const projectActions = {
         hour: '2-digit',
         minute: '2-digit'
       })
-      const savedView =
-        ts.soloTrackIds.length > 0 ? { ...result.data.project, tracks: activeProject.tracks } : result.data.project
       useProjectStore
         .getState()
-        .markSaved(savedView, result.data.filePath, `Saved copy at ${timeLabel}`)
+        .markSaved(result.data.project, result.data.filePath, `Saved copy at ${timeLabel}`)
       void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true

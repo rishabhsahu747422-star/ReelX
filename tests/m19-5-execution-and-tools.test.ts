@@ -6,10 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildFfmpegArgs,
   compileRenderPlan,
+  mapClipBoundOverlaysForRender,
   type ExportSettings
 } from '@shared/export'
 import {
   compilePreviewTransformStyle,
+  compilePreviewAudioGain,
   getRequiredFfmpegFilters
 } from '@shared/effectStack'
 import {
@@ -20,6 +22,7 @@ import {
 } from '@shared/textOverlays'
 import { compileCreativeEditPlanToDraft } from '@shared/creativeTimelineDraft'
 import { computeProjectRevision } from '@shared/timelineDraft'
+import type { AssetFootageUnderstanding } from '@shared/footageUnderstanding'
 import type { CreativeEditPlan } from '@shared/creativeEditPlan'
 import type { ClipEffectsMap } from '@shared/editingTools'
 import type { MediaAsset, Project } from '@shared/project'
@@ -120,6 +123,91 @@ let exportCaps: Awaited<ReturnType<ExportService['checkCapabilities']>> | null =
 
 const FINGERPRINT_A = 'a'.repeat(64)
 const FINGERPRINT_B = 'b'.repeat(64)
+
+function makeMockAssetUnderstanding(
+  assetId: string,
+  fileName: string,
+  gymContentDetected: boolean | null
+): AssetFootageUnderstanding {
+  return {
+    schemaVersion: 1,
+    aggregatorVersion: '1.0.0',
+    projectId: 'proj_m195_test',
+    assetId,
+    assetFileName: fileName,
+    assetFingerprint: 'a'.repeat(64),
+    datasetFingerprint: 'a'.repeat(64),
+    sourceAvailable: true,
+    computedAt: new Date().toISOString(),
+    fromCache: false,
+    metadata: null,
+    statuses: {
+      scenes: 'completed',
+      visual: 'completed',
+      sceneUnderstanding: 'completed',
+      speech: 'not_started',
+      audio: 'not_started'
+    },
+    sourceDurationUs: 3_000_000,
+    gymContentDetected,
+    gymConfidence: gymContentDetected === null ? null : 0.9,
+    speechCoverageRatio: 0,
+    audioMetrics: null,
+    sceneBoundaries: [{ sceneId: 'sc_0001', startUs: 0, endUs: 3_000_000 }],
+    segments: [
+      {
+        segmentId: `${assetId}_seg_0001`,
+        assetId,
+        sceneId: 'sc_0001',
+        startUs: 0,
+        endUs: 3_000_000,
+        durationUs: 3_000_000,
+        shotType: 'medium',
+        contextCategories: gymContentDetected ? ['workout_activity'] : ['non_gym'],
+        description: gymContentDetected ? 'Gym dumbbell exercise' : 'Gameplay video clip',
+        mergedDescriptions: [gymContentDetected ? 'Gym dumbbell exercise' : 'Gameplay video clip'],
+        actionMoment: gymContentDetected ? 'workout set' : 'gameplay',
+        labels: gymContentDetected ? ['dumbbell'] : ['gameplay'],
+        isGymContent: gymContentDetected,
+        confidence: 0.9,
+        uncertain: false,
+        uncertaintyReasons: [],
+        mergedObservationIds: ['obs_1'],
+        sourceFrameRefs: [],
+        representativeDhash: null,
+        observedFacts: null,
+        modelInterpretation: null,
+        speechSegments: [],
+        hasSpeech: false,
+        audioProfile: {
+          hasAudio: false,
+          silenceOverlapRatio: 0,
+          lowVolumeOverlapRatio: 0,
+          usefulAudio: false,
+          clippingDetected: false,
+          integratedLufs: null,
+          rmsLevelDb: null
+        },
+        repetitive: false,
+        repetitiveGroupId: null,
+        qualityScores: {
+          framingScore: 0.85,
+          sharpnessScore: 0.85,
+          exposureScore: 0.8,
+          confidenceScore: 0.9,
+          actionOrContextBonus: gymContentDetected ? 0.1 : 0,
+          speechAudioBonus: 0,
+          repetitionPenalty: 0,
+          uncertaintyPenalty: 0,
+          compositeScore: 0.85
+        },
+        summaryLine: 'Summary'
+      }
+    ],
+    warnings: [],
+    assetSummary: 'Summary'
+  }
+}
 
 function makeFixtureProject(assets: MediaAsset[], tracks?: Project['tracks']): Project {
   const now = new Date().toISOString()
@@ -633,6 +721,57 @@ describe('M19.5 — Real FFmpeg Renders & FFprobe Verification', () => {
     })
   }
 
+  it('compiles real editable speech captions and a selected music bed, then renders the resulting project', async () => {
+    if (!hasFfmpeg) return
+    const project = makeFixtureProject(makeAssets())
+    const a = makeMockAssetUnderstanding('asset_a', 'a.mp4', true)
+    const b = makeMockAssetUnderstanding('asset_b', 'b.mp4', true)
+    const speech = { segmentId: 'speech1', startUs: 700_000, endUs: 1_300_000,
+      text: 'Keep moving', language: 'en' }
+    a.segments[0]!.speechSegments = [speech, speech]
+    a.segments[0]!.hasSpeech = true
+    b.segments[0]!.speechSegments = [{ segmentId: 'speech2', startUs: 1_000_000, endUs: 1_500_000, text: 'आगे बढ़ो', language: 'hi' }]
+    b.segments[0]!.hasSpeech = true
+    const plan = makeCreativePlan({ textSuggestions: [] })
+    // This test isolates finishing from editorial effect requests.
+    plan.shotSelections.forEach((shot) => { shot.recommendedEffects = [] })
+    const request = { plan, project, currentProjectFingerprint: FINGERPRINT_A,
+      assetUnderstandingsByAssetId: { asset_a: a, asset_b: b },
+      finishingOptions: { autoCaptions: true, musicAssetId: 'asset_audio' } }
+    const result = compileCreativeEditPlanToDraft(request)
+    if (!result.ok) throw new Error(result.errors.join('; '))
+    const { draft } = result
+    expect(compileCreativeEditPlanToDraft(request)).toEqual(result)
+    expect(draft.executionReport.generatedCaptionCount).toBe(2)
+    expect(draft.proposedTextOverlays.map((o) => o.text)).toEqual(['Keep moving', 'आगे बढ़ो'])
+    expect(draft.proposedTextOverlays[0]!.startUs).toBe(700_000)
+    // Expected timestamp uses the actual frame-aligned source and 0.5x clip rate.
+    const second = draft.proposedClips[1]!
+    expect(draft.proposedTextOverlays[1]!.startUs).toBe(second.timelineStartUs + Math.round((1_000_000 - second.sourceStartUs) / second.playbackRate))
+    expect(draft.proposedTextOverlays[1]!.endUs).toBe(second.timelineStartUs + Math.round((1_500_000 - second.sourceStartUs) / second.playbackRate))
+    const bed = draft.proposedNextTracks.find((t) => t.name === 'AI music bed')!
+    expect(bed.clips[0]?.assetId).toBe('asset_audio')
+    const fx = draft.proposedNextClipEffects[bed.clips[0]!.id]
+    expect(compilePreviewAudioGain(fx, 1_000_000, 3_000_000).rawGain).toBeCloseTo(0.08)
+    expect(compilePreviewAudioGain(fx, 2_000_000, 3_000_000).rawGain).toBeCloseTo(0.32)
+    const out = path.join(tempDir, 'out_ai_finish.mp4')
+    const edited = { ...project, tracks: draft.proposedNextTracks }
+    const settings: ExportSettings = {
+      outputPath: out, width: 640, height: 360, fpsNumerator: 30, fpsDenominator: 1,
+      quality: 'fast', audioSampleRate: 48000, audioBitrateKbps: 128, overwriteConfirmed: true
+    }
+    const rp = compileRenderPlan(edited, settings)
+    if (!rp.ok) throw new Error(rp.message)
+    expect(rp.plan.audioSegments.some((seg) => seg.assetId === 'asset_audio')).toBe(true)
+    const res = await waitExport(new ExportService(), { project: edited, settings,
+      clipEffectsByClipId: draft.proposedNextClipEffects, textOverlays: draft.proposedTextOverlays })
+    expect(res.error).toBeNull()
+    expect(res.status).toBe('completed')
+    const meta = await analyzeMediaFile(out)
+    expect(meta.audioCodec).toBeTruthy()
+    expect(meta.durationUs).toBeGreaterThan(5_800_000)
+  }, 30_000)
+
   it('exports 16:9 landscape clip into real 9:16 portrait (360x640) fill/crop with ZERO black bars', async () => {
     if (!hasFfmpeg) return
     const [a] = makeAssets()
@@ -797,6 +936,15 @@ describe('M19.5 — Real FFmpeg Renders & FFprobe Verification', () => {
       const built = buildFfmpegArgs(planRes.plan, settings.outputPath, effects, exportCaps?.filters)
       expect(built.filterComplex).toContain('xfade=transition=fade')
       expect(built.effectiveDurationUs).toBe(3_500_000)
+      const caption: TextOverlay = {
+        id: 'caption_after_xfade', clipId: 'c2', startUs: 2_500_000, endUs: 3_500_000,
+        kind: 'caption', text: 'After cut', fontFamily: 'Arial', fontSize: 42, colorHex: '#FFFFFF',
+        backgroundHex: '#000000', backgroundOpacity: 0.4, positionX: 0.5, positionY: 0.8,
+        alignment: 'center', fadeInUs: 0, fadeOutUs: 0, enabled: true
+      }
+      expect(mapClipBoundOverlaysForRender(planRes.plan, [caption], effects)[0]).toMatchObject({
+        startUs: 2_000_000, endUs: 3_000_000
+      })
     }
 
     const res = await waitExport(new ExportService(), { project, settings, clipEffectsByClipId: effects })

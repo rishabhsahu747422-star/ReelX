@@ -168,6 +168,26 @@ describe('M19.2 Gym Scene & Action Understanding', () => {
     expect(windows[1]?.endUs).toBe(6_000_000)
   })
 
+  it('covers the beginning, middle and end of a 48-minute single physical scene without labeling unsampled gaps', () => {
+    const durationUs = 48 * 60 * 1_000_000
+    const frames = Array.from({ length: 108 }, (_, i) => ({
+      frameId: `vf_${i}`, index: i, timestampUs: 10_000_000 + Math.round((durationUs - 20_000_000) * i / 107),
+      sceneId: 'sc_long', fileName: `vf_${i}.jpg`, width: 320, height: 180,
+      dhash: '1111111111111111', meanLuma: 100, stdLuma: 30, sharpnessVar: 120,
+      motionScore: null, overexposedRatio: 0, underexposedRatio: 0, isBlackFallback: false, isUsable: true
+    }))
+    const windows = buildUnderstandingWindows({
+      frames, sceneBoundaries: [{sceneId: 'sc_long', startUs: 0, endUs: durationUs}],
+      sourceDurationUs: durationUs, maxWindows: 36, framesPerWindow: 2
+    })
+    expect(windows).toHaveLength(36)
+    expect(windows[0]!.startUs).toBeLessThan(30_000_000)
+    expect(windows[18]!.startUs).toBeGreaterThan(durationUs * 0.4)
+    expect(windows[35]!.endUs).toBeGreaterThan(durationUs - 30_000_000)
+    expect(windows.every((window) => window.endUs - window.startUs <= 18_000_000)).toBe(true)
+    expect(windows.every((window) => window.sceneId === 'sc_long' && window.frames.length <= 2)).toBe(true)
+  })
+
   it('rejects non-vision models, Groq image payloads, and malformed vision JSON without fabricating results', async () => {
     let sentBody: Record<string, unknown> | null = null
     const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {

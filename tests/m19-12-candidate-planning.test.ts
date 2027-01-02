@@ -1,3 +1,5 @@
+import { buildEditorialBudget, validateEditorialBudget } from '@shared/editorialBudget'
+import { validateStoryRoleOrdering, type CanonicalStoryRole } from '@shared/creativeEditPlan'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,6 +14,7 @@ import {
   buildPlanningCandidateCatalog,
   isExerciseCandidate,
   materializePlanFromCandidates,
+  normalizeCandidateStoryRoles,
   sanitizeUserFacingWarnings,
   scoreCandidateVisualQuality,
   type PlanningCandidate,
@@ -163,6 +166,24 @@ function makeFixture() {
   return { project, understanding, a1, a2, curve }
 }
 
+it('normalizes the nine-shot story-order failure reported in AI Studio', () => {
+  for (const roles of [
+    ['hook', 'setup', 'context', 'main', 'main', 'peak', 'ending', 'main', 'main'],
+    ['hook', 'setup', 'main', 'main', 'peak', 'ending', 'hook', 'setup', 'context'],
+    ['hook', 'setup', 'main', 'main', 'peak', 'ending', 'context', 'main', 'peak']
+  ] as CanonicalStoryRole[][]) {
+    const toShots = (labels: CanonicalStoryRole[]) => labels.map((role, i) => ({ shotId: String(i), role }))
+    expect(validateStoryRoleOrdering(toShots(roles), 'gym_vlog').errors.length).toBeGreaterThan(0)
+    const repaired = normalizeCandidateStoryRoles(roles, 'gym_vlog')
+    expect(validateStoryRoleOrdering(toShots(repaired), 'gym_vlog').errors).toEqual([])
+    expect(repaired).toHaveLength(9)
+    expect(repaired[0]).toBe('hook')
+    expect(repaired[8]).toBe('ending')
+  }
+  const valid: CanonicalStoryRole[] = ['hook', 'setup', 'main', 'main', 'ending']
+  expect(normalizeCandidateStoryRoles(valid, 'gym_vlog')).toEqual(valid)
+})
+
 describe('M19.12 Candidate-Constrained Creative Planning', () => {
   it('builds a dynamic enum JSON schema strictly bound to catalog candidate IDs and rejects overrides/unknowns', () => {
     const { project, understanding, curve } = makeFixture()
@@ -174,6 +195,23 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       activityCurvesByAssetId: { gym_shoulder_press: curve, gym_lateral_raises: curve }
     })
     expect(catalog.candidates.length).toBeGreaterThanOrEqual(2)
+
+    const expanded = buildPlanningCandidateCatalog({
+      project, understanding, formatProfile,
+      activityCurvesByAssetId: { gym_shoulder_press: curve, gym_lateral_raises: curve },
+      maxMomentsPerScene: 8, maxCandidates: 36, allowRepeatedSceneSlices: true
+    })
+    expect(expanded.candidates.length).toBeGreaterThan(catalog.candidates.length)
+    for (const old of catalog.allEditorialMoments) {
+      expect(expanded.allEditorialMoments).toContainEqual(old)
+    }
+    for (const candidate of expanded.candidates) {
+      for (const other of expanded.candidates) {
+        if (candidate.candidateId === other.candidateId || candidate.assetId !== other.assetId) continue
+        expect(Math.min(candidate.sourceEndUs, other.sourceEndUs) - Math.max(candidate.sourceStartUs, other.sourceStartUs)).toBeLessThanOrEqual(0)
+      }
+    }
+
 
     const schema = buildCandidateSelectionOutputSchema(catalog)
     const jsonSchema = buildCandidateSelectionJsonSchema(catalog)
@@ -260,6 +298,25 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       rationale: 'Selected distinct action peaks.',
       confidence: 0.92,
       warnings: ['Excluded gym_shoulder_press: should be dropped automatically because included']
+    }
+
+    // Screenshot-style invalid story labels are repaired on AI output only;
+    // all other validation remains strict. The selected candidate intervals are untouched.
+    const badRoleSelection = { ...base, selections: [
+      { candidateId: c1.candidateId, role: 'ending' as const, playbackRate: 1, rationale: 'First', recommendedEffects: [] },
+      { candidateId: c2.candidateId, role: 'hook' as const, playbackRate: 1, rationale: 'Last', recommendedEffects: [] }
+    ] }
+    const repaired = materializePlanFromCandidates({
+      selection: badRoleSelection, catalog, project, understanding, repairStoryRoles: true,
+      activityCurvesByAssetId: { gym_shoulder_press: curve, gym_lateral_raises: curve }
+    })
+    expect(repaired.ok).toBe(true)
+    if (repaired.ok) {
+      expect(repaired.aiPlanOutput.shotSelections.map((shot) => [shot.role, shot.assetId, shot.sourceStartUs, shot.sourceEndUs])).toEqual([
+        ['hook', c1.assetId, c1.sourceStartUs, c1.sourceEndUs],
+        ['ending', c2.assetId, c2.sourceStartUs, c2.sourceEndUs]
+      ])
+      expect(repaired.warnings.some((warning) => warning.includes('Normalized story labels'))).toBe(true)
     }
 
     // Duplicate candidateId rejected
@@ -378,6 +435,62 @@ describe('M19.12 Candidate-Constrained Creative Planning', () => {
       expect(clip.sourceStartUs).toBeGreaterThanOrEqual(clip.originalSceneStartUs!)
       expect(clip.sourceEndUs).toBeLessThanOrEqual(clip.originalSceneEndUs!)
     }
+  })
+
+  it('compiles a 60-second nine-shot edit from separated observed windows of one 48-minute physical scene', () => {
+    const { project, understanding, a1 } = makeFixture()
+    const durationUs = 2_897_000_000
+    const sceneId = 'sc_long'
+    project.assets = [{ ...project.assets[0]!, durationUs }]
+    const asset = {
+      ...a1, sourceDurationUs: durationUs,
+      sceneBoundaries: [{ sceneId, startUs: 0, endUs: durationUs }],
+      segments: Array.from({ length: 36 }, (_, i) => ({
+        ...makeSeg(a1.assetId, sceneId, 10_000_000 + i * 80_000_000, 16_666_667 + i * 80_000_000),
+        segmentId: `useg_${i}`,
+        description: `Observed exercise ${i}`
+      }))
+    }
+    understanding.assets = [asset]
+    understanding.assetCount = 1
+    understanding.totalDurationUs = durationUs
+    const format = DEFAULT_CONTENT_FORMAT_REGISTRY.get('gym_vlog')!
+    const catalog = buildPlanningCandidateCatalog({ project, understanding, formatProfile: format,
+      maxCandidates: 36, maxMomentsPerScene: 4, diversifyTemporally: true, allowRepeatedSceneSlices: true })
+    expect(catalog.candidates.length).toBeGreaterThanOrEqual(9)
+    expect(new Set(catalog.candidates.map((cand) => cand.momentId)).size).toBe(catalog.candidates.length)
+    const chosen = catalog.candidates.slice(0, 9)
+    const invalidRoles: CanonicalStoryRole[] = ['hook', 'setup', 'context', 'main', 'peak', 'ending', 'context', 'main', 'peak']
+    const materialized = materializePlanFromCandidates({
+      selection: {
+        planTitle: 'Long workout', creativeConcept: 'Workout progression', intendedAudience: 'Fitness',
+        emotionalTone: 'Focused', openingHook: 'Exercise opening', pacingStrategy: 'Steady gym progression',
+        audioStrategy: 'speech_first', rationale: 'Select different observed workout moments.', confidence: 0.9,
+        selections: chosen.map((cand, i) => ({ candidateId: cand.candidateId, role: invalidRoles[i]!,
+          playbackRate: 1, rationale: 'Observed workout', recommendedEffects: [] })), warnings: []
+      },
+      catalog, project, understanding, repairStoryRoles: true
+    })
+    if (!materialized.ok) throw new Error(materialized.errors.join('; '))
+    expect(materialized.aiPlanOutput.shotSelections.map((s) => [s.sourceStartUs, s.sourceEndUs]))
+      .toEqual(chosen.map((c) => [c.sourceStartUs, c.sourceEndUs]))
+    expect(materialized.estimatedOutputDurationUs / 1_000_000).toBeCloseTo(60, 1)
+    const budget = buildEditorialBudget({ candidates: catalog.candidates, requestedUs: 60_000_000, formatId: format.id, targetShotUs: 4_500_000 })
+    expect(validateEditorialBudget({ budget, actualDurationUs: materialized.estimatedOutputDurationUs, selectedCandidates: chosen }).errors).toEqual([])
+    const plan = {
+      ...materialized.aiPlanOutput, schemaVersion: 1 as const, planId: 'long_test_plan',
+      projectId: project.id, mode: 'auto' as const, selectedDirectionId: null, assetIds: [asset.assetId],
+      customInstructions: '', estimatedOutputDurationUs: materialized.estimatedOutputDurationUs,
+      unsupportedCapabilityWarnings: [], provider: 'ollama' as const, model: 'qwen3:4b',
+      fallbackUsed: false, fallbackFrom: null, fallbackReason: null, projectFingerprint: FP,
+      assetFingerprints: { [asset.assetId]: FP }, generatedAt: new Date().toISOString()
+    }
+    const compiled = compileCreativeEditPlanToDraft({ plan, project, currentProjectFingerprint: FP,
+      assetUnderstandingsByAssetId: { [asset.assetId]: asset } })
+    if (!compiled.ok) throw new Error(compiled.errors.join('; '))
+    expect(compiled.draft.proposedClips).toHaveLength(9)
+    expect(compiled.draft.proposedClips.every((clip) => clip.provenanceStatus === 'verified')).toBe(true)
+    expect(compiled.draft.executionReport.totalOutputDurationUs / 1_000_000).toBeCloseTo(60, 1)
   })
 
   it('diversifies Auto Edit candidates across assets and temporal buckets (head, mid, tail)', () => {

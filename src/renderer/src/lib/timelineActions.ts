@@ -99,46 +99,15 @@ export const timelineActions = {
     useProjectStore.getState().commitTracks(next)
   },
 
-  /**
-   * Audio track Solo: stores pre-solo mute state on first solo so un-soloing the last track
-   * restores every audio track's prior mute state while keeping `.reelx.json` at schemaVersion 1.
-   */
+  /** Audio solo only affects audition, not saved project, undo history or export. */
   toggleTrackSolo(trackId: string): void {
     const project = useProjectStore.getState().activeProject
-    if (!project) return
-    const target = project.tracks.find((t) => t.id === trackId && t.type === 'audio')
-    if (!target) return
-
+    if (!project?.tracks.some((t) => t.id === trackId && t.type === 'audio')) return
     const ts = useTimelineStore.getState()
-    const isCurrentlySolo = ts.soloTrackIds.includes(trackId)
-    const nextSoloIds = isCurrentlySolo
+    ts.setSoloState(ts.soloTrackIds.includes(trackId)
       ? ts.soloTrackIds.filter((id) => id !== trackId)
-      : [...ts.soloTrackIds, trackId]
-
-    let savedMuted = ts.preSoloMutedByTrackId
-    if (ts.soloTrackIds.length === 0 && !isCurrentlySolo) {
-      savedMuted = {}
-      for (const t of project.tracks) {
-        if (t.type === 'audio') savedMuted[t.id] = t.muted
-      }
-    }
-
-    const nextTracks =
-      nextSoloIds.length === 0
-        ? project.tracks.map((t) =>
-            t.type === 'audio' ? { ...t, muted: savedMuted[t.id] ?? false } : t
-          )
-        : project.tracks.map((t) =>
-            t.type === 'audio' ? { ...t, muted: !nextSoloIds.includes(t.id) } : t
-          )
-
-    const commit = useProjectStore.getState().commitTracks(nextTracks)
-    if (commit.ok) {
-      ts.setSoloState(nextSoloIds, nextSoloIds.length === 0 ? {} : savedMuted)
-      useProjectStore.getState().setError(null)
-    } else {
-      useProjectStore.getState().setError(commit.reason)
-    }
+      : [...ts.soloTrackIds, trackId], {})
+    useProjectStore.getState().setError(null)
   },
 
   toggleTrackHidden(trackId: string): void {

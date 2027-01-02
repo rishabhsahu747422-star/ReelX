@@ -376,6 +376,7 @@ const api: ReelXPreloadApi = {
     generateAutoCreativePlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       targetDurationUs?: number | null
       provider?: AiProviderId
@@ -385,6 +386,7 @@ const api: ReelXPreloadApi = {
     proposeCreativeDirections: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       provider?: AiProviderId
       model?: string
@@ -401,6 +403,7 @@ const api: ReelXPreloadApi = {
     generateCreativeExecutionPlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       selectedDirection: CreativeDirectionProposal
       customInstructions?: string
       targetDurationUs?: number | null

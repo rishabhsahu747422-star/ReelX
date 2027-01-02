@@ -131,8 +131,8 @@ function computeIsDirty(
   effects: Readonly<ClipEffectsMap>,
   savedProjectSnapshot: string | null,
   savedEffectsSnapshot: string | null,
-  overlays: readonly TextOverlay[] = [],
-  savedOverlaysSnapshot: string | null = '[]'
+  overlays: readonly TextOverlay[],
+  savedOverlaysSnapshot: string | null
 ): boolean {
   const projectDirty = savedProjectSnapshot !== computeProjectSnapshot(project)
   const effectsDirty = (savedEffectsSnapshot ?? '{}') !== serializeEffects(effects)
@@ -326,7 +326,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -343,7 +345,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -386,7 +390,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -436,7 +442,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       error: null,
       notice: null
@@ -476,7 +484,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -538,7 +548,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         parsedEffects.data,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -562,7 +574,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
           current,
           currentEffects,
           get().lastSavedSnapshot,
-          get().lastSavedEffectsSnapshot
+          get().lastSavedEffectsSnapshot,
+          get().textOverlays,
+          get().lastSavedOverlaysSnapshot
         )
       })
       return false
@@ -588,7 +602,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         currentEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -610,7 +626,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         gesture.effects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       )
     })
   },
@@ -619,6 +637,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().activeProject
     if (!current) {
       return { ok: false, reason: 'No active project.' }
+    }
+    if (nextTextOverlays && nextTextOverlays.length > 200) {
+      return { ok: false, reason: 'The project supports up to 200 text overlays. Remove unused overlays or replace the previous edit.' }
     }
     if (get().activeEffectsGesture) {
       get().commitEffectsGesture()

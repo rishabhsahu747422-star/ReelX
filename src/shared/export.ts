@@ -8,7 +8,7 @@ import {
   getClipCrossfadeTransition,
   getEffectiveSpeedRampMultiplier
 } from './effectStack'
-import { escapeAssFilterPath } from './textOverlays'
+import { escapeAssFilterPath, type TextOverlay } from './textOverlays'
 import { hasAudioStream } from './media'
 import { getClipTimelineDurationUs, getClipTimelineEndUs, getProjectTimelineDurationUs } from './timeline'
 import { evaluateTimelineAtTime, mapTimelineToSourceTimeUs } from './timelinePlayback'
@@ -145,6 +145,45 @@ export interface RenderPlan {
   x264Preset: 'veryfast' | 'medium' | 'slow'
   visualSegments: VisualRenderSegment[]
   audioSegments: AudioRenderSegment[]
+}
+
+/**
+ * Clip-bound overlays use the canonical timeline; shift them with the rendered visual
+ * segments so captions follow their source clip after export crossfades.
+ */
+export function mapClipBoundOverlaysForRender(
+  plan: RenderPlan,
+  overlays: readonly TextOverlay[],
+  effects: Readonly<Record<string, readonly ClipEffectInstance[]>> = {},
+  crossfadesEnabled = true
+): TextOverlay[] {
+  let shiftUs = 0
+  const segments = plan.visualSegments.map((seg, i) => {
+    const prev = plan.visualSegments[i - 1]
+    const cfg = crossfadesEnabled && prev && prev.kind !== 'gap' && seg.kind !== 'gap' && seg.clipId
+      ? getClipCrossfadeTransition(effects[seg.clipId], { crossfadeOnly: true }) : null
+    const overlap = cfg && prev ? Math.min(cfg.durationUs, Math.floor(prev.durationUs / 2), Math.floor(seg.durationUs / 2)) : 0
+    shiftUs += overlap >= 20_000 ? overlap : 0
+    return { seg, shiftUs }
+  })
+  return overlays.flatMap((overlay) => {
+    if (!overlay.clipId) return [overlay]
+    return segments.flatMap(({ seg, shiftUs: shift }, i) => {
+      if (seg.clipId !== overlay.clipId) return []
+      let startUs = Math.max(seg.timelineStartUs, overlay.startUs) - shift
+      let endUs = Math.min(seg.timelineEndUs, overlay.endUs) - shift
+      // Avoid simultaneously showing two speech captions across the transition.
+      if (overlay.kind === 'caption') {
+        const previous = segments[i - 1]
+        const next = segments[i + 1]
+        if (previous) startUs = Math.max(startUs, seg.timelineStartUs - shift +
+          Math.floor((shift - previous.shiftUs) / 2))
+        if (next) endUs = Math.min(endUs, seg.timelineEndUs - shift -
+          Math.ceil((next.shiftUs - shift) / 2))
+      }
+      return endUs > startUs ? [{ ...overlay, startUs, endUs }] : []
+    })
+  })
 }
 
 export type RenderPlanResult =
@@ -307,7 +346,7 @@ export function compileRenderPlan(
         clipTotalDurationUs: getClipTimelineDurationUs(clip)
       })
     } else if (asset.mediaType === 'video') {
-      const embeddedAudio = hasAudioStream(asset)
+      const embeddedAudio = !visual.track.muted && hasAudioStream(asset)
       const clipTotalDurationUs = getClipTimelineDurationUs(clip)
       rawVisualSegments.push({
         kind: 'video',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppRoute } from '@shared/routes'
 import type { ProjectSettings } from '@shared/project'
 import type { SystemDiagnostics } from '@shared/schemas'
@@ -24,6 +24,12 @@ type PendingAction =
 
 export function App() {
   const [activeRoute, setActiveRoute] = useState<AppRoute>('home')
+  const busyRef = useRef(false)
+  const handleStudioBusyChange = useCallback((busy: boolean) => { busyRef.current = busy }, [])
+  const selectRoute = useCallback((route: AppRoute) => {
+    if (busyRef.current) { useProjectStore.getState().setError('Finish or cancel the active generation/export before leaving the studio.'); return }
+    setActiveRoute(route)
+  }, [])
   const [diagnostics, setDiagnostics] = useState<SystemDiagnostics | null>(null)
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const [isDiagnosticsLoading, setIsDiagnosticsLoading] = useState(true)
@@ -151,6 +157,10 @@ export function App() {
 
   const runWithUnsavedGuard = useCallback(
     (action: PendingAction): void => {
+      if (busyRef.current && action.type !== 'close-window') {
+        useProjectStore.getState().setError('Finish or cancel the active generation/export before changing projects.')
+        return
+      }
       if (useProjectStore.getState().isDirty) {
         setPendingAction(action)
       } else {
@@ -226,6 +236,7 @@ export function App() {
   // Keyboard shortcuts: Ctrl+S/O/N/Z/Y/C/X/V/D/A, Delete/Shift+Delete, S, +/-, [/]
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (busyRef.current) return
       const editingText = isEditableElement(event.target)
 
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -315,7 +326,7 @@ export function App() {
   return (
     <AppShell
       activeRoute={activeRoute}
-      onSelectRoute={setActiveRoute}
+      onSelectRoute={selectRoute}
       diagnostics={diagnostics}
       diagnosticsError={diagnosticsError}
       isDiagnosticsLoading={isDiagnosticsLoading}
@@ -333,7 +344,9 @@ export function App() {
       )}
       {activeRoute === 'editor' && (
         <EditorShellView
-          onBackHome={() => setActiveRoute('home')}
+          key={activeProject?.id ?? 'no-project'}
+          onBackHome={() => selectRoute('home')}
+          onBusyChange={handleStudioBusyChange}
           onSave={() => void handleSave()}
           onSaveAs={() => void handleSaveAs()}
           onNewProject={handleRequestNewProject}

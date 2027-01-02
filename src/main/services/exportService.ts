@@ -13,6 +13,7 @@ import {
   buildAudioOnlyLoudnessArgs,
   buildFfmpegArgs,
   compileRenderPlan,
+  mapClipBoundOverlaysForRender,
   computeExportProgressPercent,
   estimateRemainingMs,
   parseFfmpegProgressLine,
@@ -442,6 +443,7 @@ export class ExportService {
       activeOverlays = ovParsed.data.filter(
         (o) => o.enabled && o.endUs > o.startUs && o.text.trim().length > 0
       )
+      activeOverlays = mapClipBoundOverlaysForRender(plan, activeOverlays, effectsSnapshot, caps.filters.xfade !== false)
       if (activeOverlays.length > 0 && !caps.filters.ass) {
         throw new IpcAppError(
           'TOOL_UNAVAILABLE',

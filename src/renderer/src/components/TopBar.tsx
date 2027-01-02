@@ -4,7 +4,6 @@ import { APP_INFO } from '@shared/constants'
 import { ROUTE_METADATA, type AppRoute } from '@shared/routes'
 import { useProjectStore } from '../store/projectStore'
 import { bridge } from '../lib/bridge'
-import { Badge } from './ui/Badge'
 
 interface TopBarProps {
   activeRoute: AppRoute
@@ -50,9 +49,7 @@ export function TopBar({ activeRoute }: TopBarProps) {
           {ROUTE_METADATA[activeRoute].label}
         </span>
 
-        <Badge tone="accent" className="hidden sm:inline-flex">
-          {APP_INFO.phase} · {APP_INFO.currentMilestone}
-        </Badge>
+
       </div>
 
       {/* Center: Live active project indicator */}

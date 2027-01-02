@@ -1,7 +1,7 @@
 """Real FFmpeg silence detection & audio intelligence engine (M12).
 
 Design guarantees:
-- Single streaming FFmpeg pass using silencedetect + ebur128 + astats filters.
+- Streaming FFmpeg analysis; older builds with unnamed filter logs use separate audio-only threshold passes.
 - Never loads full audio files into RAM.
 - Exact integer microsecond interval timestamps preserved relative to source media.
 - Honest nullable metrics (never fabricates LUFS, peak, RMS, or clipping values).
@@ -20,7 +20,7 @@ from typing import Any
 
 from .protocol import JsonlWriter
 
-AUDIO_ANALYSIS_VERSION = "1.1.0"
+AUDIO_ANALYSIS_VERSION = "1.1.1"
 RHYTHM_SAMPLE_RATE = 8000
 RHYTHM_HOP_SAMPLES = 160  # 20 ms hop (50 Hz envelope)
 RHYTHM_MIN_BPM = 60.0
@@ -30,10 +30,10 @@ MAX_CURVE_POINTS = 400
 MAX_EVENT_TIMESTAMPS = 2000
 
 _SILENCE_START_RE = re.compile(
-    r"\[(?:Parsed_silencedetect_\d+|silencedetect@(reelx_sil|reelx_low))\s+@[^\]]+\]\s*silence_start:\s*([-+]?\d+(?:\.\d+)?)"
+    r"\[(?:Parsed_silencedetect_\d+|silencedetect|silencedetect@(reelx_sil|reelx_low))\s+@[^\]]+\]\s*silence_start:\s*([-+]?\d+(?:\.\d+)?)"
 )
 _SILENCE_END_RE = re.compile(
-    r"\[(?:Parsed_silencedetect_\d+|silencedetect@(reelx_sil|reelx_low))\s+@[^\]]+\]\s*silence_end:\s*([-+]?\d+(?:\.\d+)?)\s*\|\s*silence_duration:\s*([-+]?\d+(?:\.\d+)?)"
+    r"\[(?:Parsed_silencedetect_\d+|silencedetect|silencedetect@(reelx_sil|reelx_low))\s+@[^\]]+\]\s*silence_end:\s*([-+]?\d+(?:\.\d+)?)\s*\|\s*silence_duration:\s*([-+]?\d+(?:\.\d+)?)"
 )
 _EBU_I_RE = re.compile(r"^\s*I:\s*([-+]?(?:\d+(?:\.\d+)?|inf))\s*LUFS", re.IGNORECASE)
 _EBU_LRA_RE = re.compile(r"^\s*LRA:\s*([-+]?(?:\d+(?:\.\d+)?|inf))\s*LU", re.IGNORECASE)
@@ -83,6 +83,82 @@ def _get_ffmpeg_version(ffmpeg_bin: str = "ffmpeg") -> str | None:
         return first[0].strip() if first else None
     except Exception:
         return None
+
+
+def _collect_single_threshold(
+    ffmpeg_bin: str,
+    file_path: str,
+    audio_stream_index: int,
+    threshold_db: float,
+    minimum_sec: float,
+    duration_us: int,
+    cancel_event: threading.Event,
+) -> list[tuple[int, int]]:
+    """Recover exact threshold-specific intervals on FFmpeg versions whose
+    silencedetect messages omit the named filter instance. Audio-only, streaming.
+    """
+    from .handlers import JobCancelledError
+    cmd = [
+        ffmpeg_bin, "-hide_banner", "-nostats", "-i", file_path,
+        "-map", f"0:a:{audio_stream_index}", "-vn",
+        "-af", f"silencedetect=noise={threshold_db}dB:d={minimum_sec:.3f}",
+        "-f", "null", "-",
+    ]
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE, shell=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    events: list[tuple[int, int]] = []
+    open_start: int | None = None
+    tail: list[str] = []
+
+    def read_events() -> None:
+        nonlocal open_start
+        if proc.stderr is None:
+            return
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            tail.append(line)
+            if len(tail) > 5:
+                tail.pop(0)
+            start = _SILENCE_START_RE.search(line)
+            if start:
+                open_start = _to_int_us(float(start.group(2)))
+            end = _SILENCE_END_RE.search(line)
+            if end:
+                end_us = _to_int_us(float(end.group(2)))
+                dur_us = _to_int_us(float(end.group(3)))
+                events.append((open_start if open_start is not None else max(0, end_us - dur_us), end_us))
+                open_start = None
+
+    reader = threading.Thread(target=read_events, daemon=True)
+    reader.start()
+    try:
+        while proc.poll() is None:
+            if cancel_event.is_set():
+                raise JobCancelledError("Audio threshold analysis cancelled.")
+            time.sleep(0.05)
+        reader.join(timeout=3.0)
+        if reader.is_alive():
+            raise RuntimeError("FFmpeg silence event reader did not finish.")
+        if proc.returncode != 0:
+            raise RuntimeError(" | ".join(tail) or "FFmpeg threshold analysis failed.")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(timeout=1.5)
+        if proc.stderr:
+            proc.stderr.close()
+
+    if open_start is not None and open_start < duration_us:
+        events.append((open_start, duration_us))
+    return events
 
 
 def _finalize_intervals(
@@ -456,6 +532,7 @@ def run_audio_analysis(
     sd_events: dict[str, list[tuple[int, int]]] = {"reelx_sil": [], "reelx_low": []}
     sd_open: dict[str, int] = {}
     in_summary = False
+    unnamed_filter_events = False
 
     integrated_lufs: float | None = None
     loudness_range_lu: float | None = None
@@ -468,7 +545,7 @@ def run_audio_analysis(
     stderr_tail: list[str] = []
 
     def _read_stderr() -> None:
-        nonlocal in_summary, integrated_lufs, loudness_range_lu, true_peak_db
+        nonlocal in_summary, integrated_lufs, loudness_range_lu, true_peak_db, unnamed_filter_events
         nonlocal sample_peak_db, rms_level_db, flat_factor, abs_peak_count, sample_count
         if not proc.stderr:
             return
@@ -480,12 +557,18 @@ def run_audio_analysis(
 
             m_start = _SILENCE_START_RE.search(line)
             if m_start:
+                if m_start.group(1) is None and detect_low_vol:
+                    unnamed_filter_events = True
+                    continue
                 label = m_start.group(1) or "reelx_sil"
                 sd_open[label] = _to_int_us(float(m_start.group(2)))
                 continue
 
             m_end = _SILENCE_END_RE.search(line)
             if m_end:
+                if m_end.group(1) is None and detect_low_vol:
+                    unnamed_filter_events = True
+                    continue
                 label = m_end.group(1) or "reelx_sil"
                 end_us = _to_int_us(float(m_end.group(2)))
                 dur_us = _to_int_us(float(m_end.group(3)))
@@ -586,6 +669,19 @@ def run_audio_analysis(
             proc.stdout.close()
         if proc.stderr:
             proc.stderr.close()
+
+    if unnamed_filter_events:
+        # Older FFmpeg releases log both filters as [silencedetect @ ...],
+        # so pointer/order inference would silently confuse two thresholds.
+        writer.progress(request_id, stage="analyzing-audio", percent=95.0,
+                        message="Resolving separate silence and low-volume thresholds…")
+        sd_events["reelx_sil"] = _collect_single_threshold(
+            ffmpeg_bin, file_path, audio_stream_index, noise_db, min_silence_sec, duration_us, cancel_event
+        )
+        sd_events["reelx_low"] = _collect_single_threshold(
+            ffmpeg_bin, file_path, audio_stream_index, low_vol_db, min_low_vol_sec, duration_us, cancel_event
+        )
+        sd_open.clear()
 
     # Close any trailing silence open at EOF cleanly at duration_us.
     for label, open_start_us in list(sd_open.items()):
