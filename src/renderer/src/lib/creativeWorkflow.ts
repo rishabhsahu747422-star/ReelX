@@ -373,7 +373,10 @@ async function runSequentialFootagePreparation(
   const doSceneUnderstanding = options.runSceneUnderstanding ?? true
 
   const perAssetSteps = 3 + (doTranscription ? 1 : 0) + (doSceneUnderstanding ? 1 : 0)
-  const totalStages = selectedAssets.length * perAssetSteps + 1 + extraFinalStages
+  const musicForBeats = options.finishingOptions?.syncMusicBeats
+    ? project.assets.find(a => a.mediaType === 'audio' && a.id === options.finishingOptions?.musicAssetId)
+    : undefined
+  const totalStages = selectedAssets.length * perAssetSteps + 1 + extraFinalStages + (musicForBeats ? 1 : 0)
   let stageIndex = 0
 
   const emit = (
@@ -555,6 +558,26 @@ async function runSequentialFootagePreparation(
             message: `Visual understanding failed for ${fileName}: ${suRes.error}`, warnings }
         }
       }
+    }
+  }
+
+  // Music is a separate authorized project asset, not source video evidence.
+  // Analyze it sequentially so GPU/worker stages never overlap.
+  if (musicForBeats) {
+    stageIndex += 1
+    const fileName = getMediaFileName(musicForBeats.path)
+    emit('audio_analysis', `Analyzing soundtrack beats in ${fileName}…`, musicForBeats.id, fileName)
+    const cancelled = checkCancelled('audio_analysis')
+    if (cancelled) return cancelled
+    const result = await deps.runAnalysisJob({
+      projectId: project.id, assetId: musicForBeats.id, filePath: musicForBeats.path,
+      analysisType: 'audio_analysis', signal, onJobProgress: job => {
+        if (!signal?.aborted) emit('audio_analysis', job.message ?? `Analyzing soundtrack beats in ${fileName}…`, musicForBeats.id, fileName, job.progress)
+      }
+    })
+    if (!result.ok) {
+      if (result.cancelled || signal?.aborted) return { ok: false, cancelled: true, failedStage: 'audio_analysis', message: result.error, warnings }
+      warnings.push(`Soundtrack beat analysis failed for ${fileName}: ${result.error}. Music will be added without beat alignment.`)
     }
   }
 

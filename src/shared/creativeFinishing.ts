@@ -1,8 +1,13 @@
+import { z } from 'zod'
 import type { CreativeDraftProposedClip } from './creativeTimelineDraft'
 import type { AssetFootageUnderstanding } from './footageUnderstanding'
 import type { Keyframe } from './editingTools'
 import { buildSpeechDuckingIntervals, evaluateDuckingMultiplier, DEFAULT_DUCK_RAMP_US } from './audioDucking'
 import { TextOverlaySchema, type TextOverlay } from './textOverlays'
+
+export const CaptionStyleSchema = z.enum(['clean', 'impact', 'boxed'])
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>
+export const CAPTION_STYLES: Record<CaptionStyle, string> = { clean: 'Clean outline', impact: 'Impact yellow', boxed: 'Dark label' }
 
 type CaptionWord = { startUs: number; endUs: number; word: string }
 type EditSpeech = { clipId: string; startUs: number; endUs: number; text: string; words?: CaptionWord[] }
@@ -53,17 +58,20 @@ export function collectEditSpeech(
 export function createSpeechCaptions(
   speech: ReturnType<typeof collectEditSpeech>,
   outputWidth: number,
-  outputHeight = Math.round(outputWidth * 9 / 16)
+  outputHeight = Math.round(outputWidth * 9 / 16),
+  style: CaptionStyle = 'clean'
 ): TextOverlay[] {
   const overlays: TextOverlay[] = []
   const shortSide = Math.min(outputWidth, outputHeight)
-  const fontSize = Math.max(24, Math.min(72, Math.round(shortSide * 0.047)))
+  const fontSize = Math.max(24, Math.min(style === 'impact' ? 84 : 72, Math.round(shortSide * (style === 'impact' ? 0.054 : style === 'boxed' ? 0.043 : 0.047))))
+  const maxWords = style === 'impact' ? 4 : 5
+  const maxChars = style === 'impact' ? 24 : 30
   for (const s of speech) {
     if (!s.text || s.endUs - s.startUs < 250_000) continue
     const groups: CaptionWord[][] = []
     for (const word of s.words ?? []) {
       const group = groups.at(-1)
-      if (!group || group.length >= 5 || (group.map(w => w.word.trim()).join(' ') + ' ' + word.word.trim()).length > 30 ||
+      if (!group || group.length >= maxWords || (group.map(w => w.word.trim()).join(' ') + ' ' + word.word.trim()).length > maxChars ||
         word.startUs - group.at(-1)!.endUs > 500_000) groups.push([word])
       else group.push(word)
     }
@@ -93,9 +101,10 @@ export function createSpeechCaptions(
         fontFamily: /[\u0900-\u097f]/u.test(card.text) ? 'Nirmala UI' : 'Segoe UI',
         fontSize,
         positionY: outputHeight > outputWidth ? 0.80 : 0.85,
-        backgroundHex: null,
-        backgroundOpacity: 0,
-        fadeInUs: 0,
+        colorHex: style === 'impact' ? '#F8D44F' : '#FFFFFF',
+        backgroundHex: style === 'boxed' ? '#111111' : null,
+        backgroundOpacity: style === 'boxed' ? 0.82 : 0,
+        fadeInUs: style === 'impact' && card.endUs - startUs >= 400_000 ? 60_000 : 0,
         fadeOutUs: 0
       }))
     }

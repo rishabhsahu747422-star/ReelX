@@ -1,3 +1,4 @@
+import type { CreativeDraftExecutionReport } from '@shared/creativeTimelineDraft'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppRoute } from '@shared/routes'
 import type { SystemDiagnostics } from '@shared/schemas'
@@ -40,6 +41,7 @@ export function App() {
   const [workflowBusy, setWorkflowBusy] = useState(false)
   const [refineInstructions, setRefineInstructions] = useState('')
   const [generationWarnings, setGenerationWarnings] = useState<string[]>([])
+  const [generationReport, setGenerationReport] = useState<CreativeDraftExecutionReport | null>(null)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [recoveryBanner, setRecoveryBanner] = useState<{
     projectId: string
@@ -143,7 +145,7 @@ export function App() {
       if (result.ok) {
         setStudioMode(action.mode ?? null)
         setRefineInstructions('')
-        setGenerationWarnings([])
+        setGenerationWarnings([]); setGenerationReport(null)
         setActiveRoute(action.mode ? 'workflow' : 'editor')
       }
       return
@@ -152,7 +154,7 @@ export function App() {
       const opened = await projectActions.openProjectWithDialog()
       if (opened) {
         setStudioMode(null)
-        setGenerationWarnings([])
+        setGenerationWarnings([]); setGenerationReport(null)
         setActiveRoute('editor')
       }
       return
@@ -161,7 +163,7 @@ export function App() {
       const opened = await projectActions.openProjectByPath(action.filePath)
       if (opened) {
         setStudioMode(null)
-        setGenerationWarnings([])
+        setGenerationWarnings([]); setGenerationReport(null)
         setActiveRoute('editor')
       }
       return
@@ -348,10 +350,10 @@ export function App() {
       {activeRoute === 'workflow' && studioMode && (
         <WorkflowView key={studioMode + ':' + activeProject?.id} mode={studioMode} initialInstructions={refineInstructions}
           onBack={() => setActiveRoute('home')} onBusy={(busy) => { setWorkflowBusy(busy); busyRef.current = busy }}
-          onComplete={(warnings) => { setGenerationWarnings(warnings); setWorkflowBusy(false); busyRef.current = false; setActiveRoute('studio') }} />
+          onComplete={(warnings, report) => { setGenerationWarnings(warnings); setGenerationReport(report); setWorkflowBusy(false); busyRef.current = false; setActiveRoute('studio') }} />
       )}
       {activeRoute === 'studio' && (
-        <OutputStudioView mode={studioMode} warnings={generationWarnings} onHome={() => selectRoute('home')}
+        <OutputStudioView mode={studioMode} warnings={generationWarnings} report={generationReport} onHome={() => selectRoute('home')}
           onAdvanced={() => selectRoute('editor')}
           onSave={() => void handleSave()} onBusyChange={handleStudioBusyChange} onRefine={(instructions) => {if (busyRef.current) return;useTimelineStore.getState().setIsPlaying(false);setStudioMode('prompt');setRefineInstructions(instructions);setActiveRoute('workflow')}} />
       )}

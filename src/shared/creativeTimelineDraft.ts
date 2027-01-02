@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { getStudioInstructionMode, permitsSuggestedText, TRANSCRIPT_CAPTION_REQUEST } from './studioModes'
-import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes, selectSoundAccentCuts } from './creativeFinishing'
+import { collectEditSpeech, createSpeechCaptions, createMusicGainKeyframes, selectSoundAccentCuts, CaptionStyleSchema } from './creativeFinishing'
+import { buildMotionFinishing, MotionStyleSchema } from './motionFinishing'
+import { alignMusicToCuts } from './musicBeatAlignment'
+import type { AudioRhythmProfile } from './analysis'
 import { sanitizeUserFacingWarnings } from './candidatePlanning'
 import {
   DEFAULT_CONTENT_FORMAT_REGISTRY,
@@ -69,7 +72,10 @@ export const CREATIVE_TIMELINE_DRAFT_SCHEMA_VERSION = 1 as const
 export const CreativeFinishingOptionsSchema = z.object({
   autoCaptions: z.boolean(),
   musicAssetId: z.string().min(1).max(128).nullable(),
-  soundAccentAssetId: z.string().min(1).max(128).nullable().optional()
+  soundAccentAssetId: z.string().min(1).max(128).nullable().optional(),
+  motionStyle: MotionStyleSchema.optional(),
+  captionStyle: CaptionStyleSchema.optional(),
+  syncMusicBeats: z.boolean().optional()
 }).strict()
 export type CreativeFinishingOptions = z.infer<typeof CreativeFinishingOptionsSchema>
 
@@ -165,6 +171,10 @@ export const CreativeDraftExecutionReportSchema = z
     generatedCaptionCount: z.number().int().nonnegative().optional(),
     musicClipCount: z.number().int().nonnegative().optional(),
     soundAccentClipCount: z.number().int().nonnegative().optional(),
+    motionClipCount: z.number().int().nonnegative().optional(),
+    musicBeatAlignedCuts: z.number().int().nonnegative().optional(),
+    musicBeatCandidateCuts: z.number().int().nonnegative().optional(),
+    musicBeatOffsetUs: z.number().int().nonnegative().optional(),
     preservedUnrelatedClipCount: z.number().int().nonnegative(),
     totalOutputDurationUs: z.number().int().nonnegative(),
     rawSequenceDurationUs: z.number().int().nonnegative().optional(),
@@ -326,6 +336,7 @@ export function compileCreativeEditPlanToDraft(params: {
   assetUnderstandingsByAssetId?: Readonly<Record<string, AssetFootageUnderstanding | undefined>>
   activityCurvesByAssetId?: Readonly<Record<string, VisualActivityCurve | null | undefined>>
   silenceIntervalsByAssetId?: Readonly<Record<string, readonly SilenceInterval[] | undefined>>
+  musicRhythm?: AudioRhythmProfile
   formatRegistry?: ContentFormatRegistry
   targetVideoTrackId?: string
   placementMode?: CreativeDraftPlacementMode
@@ -523,6 +534,8 @@ export function compileCreativeEditPlanToDraft(params: {
   const proposedClips: CreativeDraftProposedClip[] = []
   const usedAssetIds = new Set<string>()
   let attachedEffectCount = 0
+  let motionClipCount = 0
+  let lastMotionUs = -Infinity
 
   for (let i = 0; i < plan.shotSelections.length; i += 1) {
     const shot = plan.shotSelections[i]!
@@ -643,7 +656,7 @@ export function compileCreativeEditPlanToDraft(params: {
     const clipDurUs = getClipTimelineDurationUs(timelineClip)
 
     // Validate & attach M18 editing tool effects atomically
-    const clipStack: ClipEffectInstance[] = []
+    let clipStack: ClipEffectInstance[] = []
     for (let fxIdx = 0; fxIdx < shot.recommendedEffects.length; fxIdx += 1) {
       const rec = shot.recommendedEffects[fxIdx]!
       const descriptor = getEditingToolDescriptor(rec.toolId)
@@ -704,6 +717,28 @@ export function compileCreativeEditPlanToDraft(params: {
       }
       clipStack.push(validatedInstance.data)
       attachedEffectCount += 1
+    }
+
+    const motionStyle = params.finishingOptions?.motionStyle
+    // Avoid decorating every cut: small number of intentional accents, using
+    // clip-local timeline keyframes after frame alignment.
+    if (motionStyle && motionStyle !== 'off' && motionClipCount < 8 &&
+        cursorUs - lastMotionUs >= (motionStyle === 'dynamic' ? 2_800_000 : 4_000_000)) {
+      const motion = buildMotionFinishing({
+        style: motionStyle, instructions: plan.customInstructions, formatId: plan.selectedFormatId,
+        role: toConceptualStoryRole(shot.role), durationUs: clipDurUs,
+        sourceWidth: asset.width, sourceHeight: asset.height,
+        outputWidth: project.settings.width, outputHeight: project.settings.height,
+        segment: matchedSeg && Math.min(matchedSeg.endUs, alignedSourceEndUs) - Math.max(matchedSeg.startUs, effectiveStartUs) >=
+          0.75 * (alignedSourceEndUs - effectiveStartUs) ? matchedSeg : undefined,
+        existingEffects: clipStack, effectId: `cfx_${deterministicHashHex(clipId + '|motion')}`, ordinal: motionClipCount
+      })
+      if (motion.preset) {
+        attachedEffectCount += motion.effects.length - clipStack.length
+        clipStack = motion.effects
+        lastMotionUs = cursorUs
+        motionClipCount += 1
+      }
     }
 
     if (clipStack.length > 0) {
@@ -938,7 +973,7 @@ export function compileCreativeEditPlanToDraft(params: {
     ? collectEditSpeech(proposedClips, params.assetUnderstandingsByAssetId ?? {}, nextTargetTrack.muted)
     : []
   const allCaptions = params.finishingOptions?.autoCaptions
-    ? createSpeechCaptions(speech, project.settings.width, project.settings.height)
+    ? createSpeechCaptions(speech, project.settings.width, project.settings.height, params.finishingOptions?.captionStyle)
     : []
   const captions = allCaptions.slice(0, Math.max(0, 200 - plan.textSuggestions.length))
   if (allCaptions.length > captions.length) sanitizedWarnings.push('Caption limit reached (200 overlays per project); some later speech captions were not added.')
@@ -947,13 +982,30 @@ export function compileCreativeEditPlanToDraft(params: {
   }
   const proposedTextOverlays: TextOverlay[] = [...captions]
   let musicClipCount = 0
+  let musicBeatAlignment: ReturnType<typeof alignMusicToCuts> = null
   if (params.finishingOptions?.musicAssetId) {
     const music = project.assets.find((a) => a.id === params.finishingOptions?.musicAssetId)
     if (!music || music.mediaType !== 'audio') {
       return { ok: false, code: 'INVALID_PROJECT', errors: ['Choose an imported audio asset for the music bed.'] }
     }
-    const durationUs = Math.min(rawSequenceDurationUs, music.durationUs,
-      params.authoritativeDurationsByAssetId?.[music.id] ?? music.durationUs)
+    const availableMusicUs = Math.min(music.durationUs, params.authoritativeDurationsByAssetId?.[music.id] ?? music.durationUs)
+    const wantBeatAlignment = params.finishingOptions.syncMusicBeats === true
+    if (wantBeatAlignment) {
+      // Hard cuts must be visible and use the same clock in preview/export.
+      const layeredVideo = nextTracks.some(t => t.id !== nextTargetTrack.id && t.type === 'video' && !t.hidden &&
+        t.clips.some(c => c.timelineStartUs < sequenceStartUs + rawSequenceDurationUs && getClipTimelineEndUs(c) > sequenceStartUs))
+      const ramp = proposedClips.some(c => prunedEffects[c.clipId]?.some(f => f.enabled && f.toolId === 'speed.ramp'))
+      const cuts = proposedClips.slice(1).filter((c, i) => !compiledTransitions.some(tr =>
+        tr.effectiveDurationUs > 0 && (tr.clipId === c.clipId || tr.clipId === proposedClips[i]?.clipId)))
+        .map(c => c.timelineStartUs - sequenceStartUs)
+      if (!layeredVideo && !ramp && totalTransitionOverlapUs === 0) musicBeatAlignment = alignMusicToCuts({
+        cutsUs: cuts, rhythm: params.musicRhythm, musicDurationUs: availableMusicUs, editDurationUs: rawSequenceDurationUs, frameUs
+      })
+      if (!musicBeatAlignment) sanitizedWarnings.push('Music beat alignment skipped: no reliable beat/cut evidence or the edit uses overlapping timing. Music is still added without changing the footage.')
+      else if (musicBeatAlignment.alignedCuts === 0) sanitizedWarnings.push('No nearby music beats aligned with the available hard cuts; music is added without shifting the edit.')
+    }
+    const musicSourceOffsetUs = musicBeatAlignment?.sourceOffsetUs ?? 0
+    const durationUs = Math.min(rawSequenceDurationUs, availableMusicUs - musicSourceOffsetUs)
     if (durationUs <= 0) {
       return { ok: false, code: 'INVALID_PROJECT', errors: ['The selected music file has no usable audio duration.'] }
     }
@@ -969,7 +1021,7 @@ export function compileCreativeEditPlanToDraft(params: {
       hidden: false,
       muted: false,
       clips: [{ id: musicClipId, assetId: music.id, timelineStartUs: sequenceStartUs,
-        sourceStartUs: 0, sourceEndUs: durationUs, playbackRate: 1 }]
+        sourceStartUs: musicSourceOffsetUs, sourceEndUs: musicSourceOffsetUs + durationUs, playbackRate: 1 }]
     })
     // FFmpeg crossfades shorten the visual edit. Align the bed's automation to
     // rendered speech, including its final fade. Preview uses the uncompressed timeline.
@@ -1125,7 +1177,9 @@ export function compileCreativeEditPlanToDraft(params: {
       attachedEffectCount,
       skippedEffectCount: skippedEffects.length,
       textOverlayCount: proposedTextOverlays.length,
-      ...(params.finishingOptions ? { generatedCaptionCount: captions.length, musicClipCount, soundAccentClipCount } : {}),
+      ...(params.finishingOptions ? { generatedCaptionCount: captions.length, musicClipCount, soundAccentClipCount, motionClipCount } : {}),
+      ...(musicBeatAlignment ? { musicBeatAlignedCuts: musicBeatAlignment.alignedCuts,
+        musicBeatCandidateCuts: musicBeatAlignment.candidateCuts, musicBeatOffsetUs: musicBeatAlignment.sourceOffsetUs } : {}),
       preservedUnrelatedClipCount,
       totalOutputDurationUs,
       rawSequenceDurationUs,

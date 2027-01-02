@@ -1,4 +1,4 @@
-import type { AudioAnalysisResult, SilenceInterval, VisualActivityCurve, VisualAnalysisResult } from '@shared/analysis'
+import type { AudioAnalysisResult, AudioRhythmProfile, SilenceInterval, VisualActivityCurve, VisualAnalysisResult } from '@shared/analysis'
 import type { AssetFootageUnderstanding } from '@shared/footageUnderstanding'
 import {
   compileCreativeEditPlanToDraft,
@@ -74,6 +74,18 @@ export class CreativeTimelineDraftService {
     }
 
     return { assetUnderstandingsByAssetId, activityCurvesByAssetId, silenceIntervalsByAssetId }
+  }
+
+  private async musicRhythm(project: CompileCreativeTimelineDraftRequest['project'], options?: CompileCreativeTimelineDraftRequest['finishingOptions']): Promise<AudioRhythmProfile | undefined> {
+    if (!options?.syncMusicBeats || !options.musicAssetId || !this.analysisJobQueue) return undefined
+    const asset = project.assets.find(a => a.id === options.musicAssetId && a.mediaType === 'audio')
+    if (!asset) return undefined
+    try {
+      const overview = await this.analysisJobQueue.getAssetIntelligenceOverview(project.id, asset.id, asset.path)
+      const result = overview.audio.job?.result as AudioAnalysisResult | null
+      if (overview.audio.status === 'completed') return result?.rhythm
+    } catch { /* optional finishing analysis, never guess beats */ }
+    return undefined
   }
 
   private async probeAssetDurations(
@@ -153,6 +165,7 @@ export class CreativeTimelineDraftService {
       silenceIntervalsByAssetId: signals.silenceIntervalsByAssetId,
       targetVideoTrackId: request.targetVideoTrackId,
       placementMode: request.placementMode,
+      musicRhythm: await this.musicRhythm(request.project, request.finishingOptions),
       finishingOptions: request.finishingOptions
     })
 
@@ -246,6 +259,7 @@ export class CreativeTimelineDraftService {
       silenceIntervalsByAssetId: signals.silenceIntervalsByAssetId,
       targetVideoTrackId: draft.targetVideoTrackId,
       placementMode: draft.placementMode,
+      musicRhythm: await this.musicRhythm(project, draft.finishingOptions),
       finishingOptions: draft.finishingOptions
     })
 

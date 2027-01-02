@@ -587,6 +587,7 @@ export function getRequiredFfmpegFilters(
         const zoom = instance.params['zoom'] ?? 1
         if (hasAnimatedKeyframes(instance.keyframes?.['zoom'])) {
           needed.add('zoompan')
+          needed.add('crop')
         } else if (
           mode !== 0 ||
           zoom > 1.001 ||
@@ -826,14 +827,14 @@ export function compileFfmpegTransformChain(
 
   // Animated zoom (Ken Burns / punch-in): use FFmpeg `zoompan` with `d=1` (1 output frame per input frame)
   // so output frame dimensions remain exact (w x h) while zoom AND pan vary smoothly over time.
-  if (zoomExpr.animated && zoompanAllowed) {
+  if (anyAnimated && zoompanAllowed && cropAllowed) {
     const fpsStr = formatBoundedFloat(fpsFloat, 1, 240, 4)
     const timeSub = `(on/${fpsStr})`
-    const zExpr = zoomExpr.expr.replace(/\bt\b/g, timeSub)
+    const zExpr = zoomExpr.animated ? zoomExpr.expr.replace(/\bt\b/g, timeSub) : zoomExpr.expr
     const pxExpr = panXExpr.animated ? panXExpr.expr.replace(/\bt\b/g, timeSub) : panXExpr.expr
     const pyExpr = panYExpr.animated ? panYExpr.expr.replace(/\bt\b/g, timeSub) : panYExpr.expr
     return (
-      `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},` +
+      `fps=${fpsExpr},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},` +
       `zoompan=z='${zExpr}':x='max(0,min(iw-iw/zoom,(iw-iw/zoom)*(0.5+0.5*(${pxExpr}))))':` +
       `y='max(0,min(ih-ih/zoom,(ih-ih/zoom)*(0.5+0.5*(${pyExpr}))))':d=1:s=${w}x${h}:fps=${fpsExpr},setsar=1`
     )
@@ -857,6 +858,10 @@ export function compileFfmpegTransformChain(
       `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,` +
       `crop=${w}:${h}:(iw-ow)*${xRatio}:(ih-oh)*${yRatio},setsar=1`
     )
+  }
+
+  if (zoomExpr.animated) {
+    return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`
   }
 
   // Animated pan at static zoom headroom using dynamic `crop` x/y coordinates.

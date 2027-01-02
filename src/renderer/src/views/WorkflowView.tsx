@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, CheckCircle2, Clapperboard, FileVideo, FolderOpen, Loader2, Sparkles, X, AlertTriangle } from 'lucide-react'
 import { formatDurationUs, getMediaFileName } from '@shared/media'
 import { PROJECT_PRESETS } from '@shared/project'
+import { MOTION_STYLES, type MotionStyle } from '@shared/motionFinishing'
+import { CAPTION_STYLES, type CaptionStyle } from '@shared/creativeFinishing'
+import type { CreativeDraftExecutionReport } from '@shared/creativeTimelineDraft'
 import type { CreativeDirectionProposal } from '@shared/creativeEditPlan'
 import type { ProjectFootageUnderstanding } from '@shared/footageUnderstanding'
 import { useProjectStore } from '../store/projectStore'
@@ -21,7 +24,7 @@ import aesthetic from '../assets/styles/aesthetic.jpg'
 import transformation from '../assets/styles/transformation.jpg'
 const styleImages: Record<string,string> = { 'Gym & Fitness':gym,'Physique & Flex':flex,Cinematic:cinematic,Aesthetic:aesthetic,Travel:travel,Transformation:transformation }
 
-interface Props { mode: StudioMode; initialInstructions: string; onBack:()=>void; onBusy:(busy:boolean)=>void; onComplete:(warnings:string[])=>void }
+interface Props { mode: StudioMode; initialInstructions: string; onBack:()=>void; onBusy:(busy:boolean)=>void; onComplete:(warnings:string[],report:CreativeDraftExecutionReport)=>void }
 export function WorkflowView({mode, initialInstructions, onBack, onBusy, onComplete}:Props) {
   const project=useProjectStore(s=>s.activeProject)
   const importing=useMediaStore(s=>s.isImporting)
@@ -36,6 +39,9 @@ export function WorkflowView({mode, initialInstructions, onBack, onBusy, onCompl
   const [speech,setSpeech]=useState(mode==='quick'||mode==='auto')
   const [vision,setVision]=useState(true)
   const [captions,setCaptions]=useState(true)
+  const [captionStyle,setCaptionStyle]=useState<CaptionStyle>('clean')
+  const [motionStyle,setMotionStyle]=useState<MotionStyle>(mode==='creative'?'dynamic':mode==='prompt'?'off':'subtle')
+  const [syncMusicBeats,setSyncMusicBeats]=useState(true)
   const [musicAssetId,setMusicAssetId]=useState('')
   const [soundAccentAssetId,setSoundAccentAssetId]=useState('')
   const [trimSilence,setTrimSilence]=useState(true)
@@ -56,7 +62,7 @@ export function WorkflowView({mode, initialInstructions, onBack, onBusy, onCompl
   const [selectedDirection,setSelectedDirection]=useState('')
   const [elapsed,setElapsed]=useState(0)
   const mediaSignature=project?.assets.map(a=>a.id).join(',')??''
-  useEffect(()=>{setDirections([]);setUnderstanding(null);setSelectedDirection('')},[mediaSignature,contentType,style,speech,vision,captions,trimSilence,grading,energy,targetSeconds,instructions,musicAssetId,useReferences,soundAccentAssetId])
+  useEffect(()=>{setDirections([]);setUnderstanding(null);setSelectedDirection('')},[mediaSignature,contentType,style,speech,vision,captions,trimSilence,grading,energy,targetSeconds,instructions,musicAssetId,useReferences,soundAccentAssetId,motionStyle,captionStyle,syncMusicBeats])
   const ctrl=useRef<AbortController|null>(null)
   const started=useRef(0)
   const alive=useRef(true)
@@ -75,7 +81,7 @@ export function WorkflowView({mode, initialInstructions, onBack, onBusy, onCompl
     const controller=new AbortController();ctrl.current=controller;started.current=Date.now()
     setElapsed(0);setRunning(true);onBusy(true);setApplying(false);setError('');setProgress(null);setWarnings([])
     const customInstructions=buildModeInstructions(mode,{instructions,contentType,creativeStyle:style,targetSeconds,speech,captions,trimSilence,grading,energy,useReferences})
-    const options={project:current,assetIds:videos.map(a=>a.id),customInstructions,targetDurationUs:targetSeconds==='auto'?null:Number(targetSeconds)*1_000_000,finishingOptions:{autoCaptions:speech&&captions,musicAssetId:audioAssets.some(a=>a.id===musicAssetId)?musicAssetId:null,soundAccentAssetId:accentAssets.some(a=>a.id===soundAccentAssetId)?soundAccentAssetId:null},existingClipEffects:useProjectStore.getState().clipEffects,placementMode:(replace?'replace_timeline':'append') as 'replace_timeline'|'append',runTranscription:speech,runSceneUnderstanding:vision,requireRequestedAnalysis:true,signal:controller.signal,onProgress:(p:CreativeWorkflowProgress)=>{if(alive.current)setProgress(p)}}
+    const options={project:current,assetIds:videos.map(a=>a.id),customInstructions,targetDurationUs:targetSeconds==='auto'?null:Number(targetSeconds)*1_000_000,finishingOptions:{autoCaptions:speech&&captions,captionStyle,motionStyle,syncMusicBeats:syncMusicBeats&&!!musicAssetId,musicAssetId:audioAssets.some(a=>a.id===musicAssetId)?musicAssetId:null,soundAccentAssetId:accentAssets.some(a=>a.id===soundAccentAssetId)?soundAccentAssetId:null},existingClipEffects:useProjectStore.getState().clipEffects,placementMode:(replace?'replace_timeline':'append') as 'replace_timeline'|'append',runTranscription:speech,runSceneUnderstanding:vision,requireRequestedAnalysis:true,signal:controller.signal,onProgress:(p:CreativeWorkflowProgress)=>{if(alive.current)setProgress(p)}}
     try {
       if(mode==='creative'&&!direction){
         const res=await runCreativeDirectionsWorkflow(options)
@@ -92,7 +98,7 @@ export function WorkflowView({mode, initialInstructions, onBack, onBusy, onCompl
       if(!alive.current)return
       useTimelineStore.getState().setPreviewMode('timeline')
       useTimelineStore.getState().setPlayheadUs(result.draft.proposedClips[0]?.timelineStartUs??0)
-      onComplete(result.warnings)
+      onComplete(result.warnings,result.draft.executionReport)
     }catch(e){if(alive.current)setError(e instanceof Error?e.message:'Generation failed.')}
     finally{ctrl.current=null;if(alive.current){setRunning(false);setApplying(false);onBusy(false)}}
   }
@@ -120,8 +126,8 @@ export function WorkflowView({mode, initialInstructions, onBack, onBusy, onCompl
       <aside className="studio-side flex flex-col gap-5 p-6 min-w-0">
         {mode==='quick'&&<><div><h2 className="studio-section-title">Content type</h2>{choices(QUICK_TYPES,contentType,setContentType)}</div><div><h2 className="studio-section-title">Speech & pacing</h2>{toggle('Speech analysis','Use local transcription for spoken content',speech,setSpeech)}{toggle('Smart cuts / silence removal','Ask AI to omit dead air using available evidence',trimSilence,setTrimSilence)}{toggle('Caption overlays','Add editable captions from retained speech',captions,setCaptions)}</div></>}
         {mode==='creative'&&<><div><h2 className="studio-section-title">Creative style</h2><div className="grid grid-cols-3 gap-2">{CREATIVE_STYLES.map(v=><button key={v} onClick={()=>{setStyle(v);setDirections([])}} className={'studio-choice overflow-hidden !p-0 '+(v===style?'selected':'')}>{styleImages[v]&&<img src={styleImages[v]} alt="" className="w-full aspect-video object-cover"/>}<span className="block px-2 py-2 text-xs">{v}</span></button>)}</div></div><div><h2 className="studio-section-title">Editing intensity</h2>{choices(['Calm','Balanced','Dynamic','Energetic'],energy,v=>{setEnergy(v);setDirections([])})}</div></>}
-        <div><h2 className="studio-section-title">Analysis & visuals</h2><p className="studio-muted text-xs mt-2 mb-2">ReelX editing skills active · {indexedReferences} indexed references. Manage examples in Settings.</p>{indexedReferences>0&&toggle('Reference pacing','Use matching analyzed examples as pacing guidance',useReferences,setUseReferences)}{mode!=='quick'&&toggle('Speech analysis','Transcribe spoken moments',speech,v=>{setSpeech(v);setDirections([])})}{mode!=='quick'&&toggle('Caption overlays','Add editable captions from retained speech when speech analysis is enabled',captions,setCaptions)}{toggle('Visual AI analysis','Require local vision analysis when enabled',vision,v=>{setVision(v);setDirections([])})}{toggle('Color grading preference','Request supported color adjustments',grading,v=>{setGrading(v);setDirections([])})}</div>
-        <div><h2 className="studio-section-title">Audio finishing</h2><label className="studio-label">Background music<select className="studio-input w-full" value={audioAssets.some(a=>a.id===musicAssetId)?musicAssetId:''} onChange={e=>setMusicAssetId(e.target.value)}><option value="">No background music</option>{audioAssets.map(a=><option key={a.id} value={a.id}>{getMediaFileName(a.path)}</option>)}</select></label><p className="studio-muted text-xs mt-2">Import your own or licensed audio to add fades and speech-aware volume automation.</p><label className="studio-label mt-3">Sound accents<select className="studio-input w-full" value={accentAssets.some(a=>a.id===soundAccentAssetId)?soundAccentAssetId:''} onChange={e=>setSoundAccentAssetId(e.target.value)}><option value="">No sound accents</option>{accentAssets.map(a=><option key={a.id} value={a.id}>{getMediaFileName(a.path)}</option>)}</select></label><p className="studio-muted text-xs mt-2">Import a separate short sound effect (0.08–2s). ReelX places it on selected hard cuts, away from detected dialogue.</p></div>
+        <div><h2 className="studio-section-title">Analysis & visuals</h2><p className="studio-muted text-xs mt-2 mb-2">ReelX editing skills active · {indexedReferences} indexed references. Manage examples in Settings.</p>{indexedReferences>0&&toggle('Reference pacing','Use matching analyzed examples as pacing guidance',useReferences,setUseReferences)}{mode!=='quick'&&toggle('Speech analysis','Transcribe spoken moments',speech,v=>{setSpeech(v);setDirections([])})}{mode!=='quick'&&toggle('Caption overlays','Add editable captions from retained speech when speech analysis is enabled',captions,setCaptions)}{toggle('Visual AI analysis','Require local vision analysis when enabled',vision,v=>{setVision(v);setDirections([])})}{toggle('Color grading preference','Request supported color adjustments',grading,v=>{setGrading(v);setDirections([])})}<label className="studio-label mt-3">Motion finishing<select className="studio-input w-full" value={motionStyle} onChange={e=>setMotionStyle(e.target.value as MotionStyle)}>{Object.entries(MOTION_STYLES).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><p className="studio-muted text-xs mt-2">Editable camera moves and impact accents on suitable, analyzed shots. Preserves full-body framing.</p>{speech&&captions&&<label className="studio-label mt-3">Caption style<select className="studio-input w-full" value={captionStyle} onChange={e=>setCaptionStyle(e.target.value as CaptionStyle)}>{Object.entries(CAPTION_STYLES).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>}</div>
+        <div><h2 className="studio-section-title">Audio finishing</h2><label className="studio-label">Background music<select className="studio-input w-full" value={audioAssets.some(a=>a.id===musicAssetId)?musicAssetId:''} onChange={e=>setMusicAssetId(e.target.value)}><option value="">No background music</option>{audioAssets.map(a=><option key={a.id} value={a.id}>{getMediaFileName(a.path)}</option>)}</select></label><p className="studio-muted text-xs mt-2">Import your own or licensed audio to add fades and speech-aware volume automation.</p>{musicAssetId&&toggle('Align music beats','Find a soundtrack start offset that matches more hard cuts without changing video timing.',syncMusicBeats,setSyncMusicBeats)}<label className="studio-label mt-3">Sound accents<select className="studio-input w-full" value={accentAssets.some(a=>a.id===soundAccentAssetId)?soundAccentAssetId:''} onChange={e=>setSoundAccentAssetId(e.target.value)}><option value="">No sound accents</option>{accentAssets.map(a=><option key={a.id} value={a.id}>{getMediaFileName(a.path)}</option>)}</select></label><p className="studio-muted text-xs mt-2">Import a separate short sound effect (0.08–2s). ReelX places it on selected hard cuts, away from detected dialogue.</p></div>
         <div><h2 className="studio-section-title">Output preferences</h2><label className="studio-label">Resolution & frame rate<select className="studio-input w-full" value={outputPreset} onChange={e=>{const p=PROJECT_PRESETS.find(p=>p.id===e.target.value);if(p){useProjectStore.getState().updateProjectSettings(p.settings);setDirections([])}}}><option value="custom" disabled>Custom project settings</option>{PROJECT_PRESETS.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label><label className="studio-label mt-3">Target duration<select className="studio-input w-full" value={targetSeconds} onChange={e=>{setTargetSeconds(e.target.value);setDirections([])}}>{['auto','15','30','60','90'].map(t=><option value={t} key={t}>{t==='auto'?'Auto':t+' seconds'}</option>)}</select></label></div>
         {hasTrackClips&&toggle('Replace primary video track','Replaces the primary video track, generated music, sound accents and text overlays. Other manually created tracks remain.',replace,setReplace)}
         {warnings.length>0&&<details className="studio-panel p-3"><summary className="studio-muted">{warnings.length} planning warnings</summary>{warnings.map((w,i)=><p key={i} className="studio-muted mt-2">{w}</p>)}</details>}

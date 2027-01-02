@@ -343,6 +343,7 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
 
   it('enforces strictly sequential GPU/analysis execution (max concurrency = 1) and compiles real draft', async () => {
     const project = makeProject()
+    project.assets.push({id:'music',path:'C:\\fixtures\\beat.wav',mediaType:'audio',durationUs:8_000_000,audioCodec:'pcm_s16le',audioChannels:1,audioSampleRate:48000})
     const understanding = makeUnderstanding(project)
     const plan = makePlan(project)
     let activeCount = 0
@@ -394,7 +395,7 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
       }),
       generateExecutionPlan: async () => ({ ok: true, data: plan }),
       cancelCreativePlan: async () => undefined,
-      compileDraft: ({ project: p, existingClipEffects, targetVideoTrackId, placementMode }) =>
+      compileDraft: ({ project: p, existingClipEffects, targetVideoTrackId, placementMode, finishingOptions }) =>
         track('compile', async () => {
           const compiled = compileCreativeEditPlanToDraft({
             plan,
@@ -402,7 +403,8 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
             existingClipEffects,
             currentProjectFingerprint: FP,
             targetVideoTrackId,
-            placementMode
+            placementMode,
+            finishingOptions
           })
           return compiled.ok
             ? { ok: true as const, data: compiled.draft }
@@ -414,6 +416,7 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
       {
         project,
         assetIds: ['vid_1', 'vid_2'],
+        finishingOptions: {autoCaptions:false,musicAssetId:'music',syncMusicBeats:true},
         runTranscription: true,
         runSceneUnderstanding: true,
         onProgress: (event) => progress.push(event)
@@ -430,11 +433,14 @@ describe('M19.6 — Sequential Auto Edit & Creative Edit Workflow', () => {
     expect(maxConcurrent).toBe(1) // ZERO overlapping heavy stages!
     expect(order.indexOf('end:visual_analysis:vid_1')).toBeLessThan(order.indexOf('start:vlm:vid_1'))
     expect(order.indexOf('end:vlm:vid_1')).toBeLessThan(order.indexOf('start:scene_detection:vid_2'))
+    expect(order.indexOf('end:vlm:vid_2')).toBeLessThan(order.indexOf('start:audio_analysis:music'))
+    expect(order.indexOf('end:audio_analysis:music')).toBeLessThan(order.indexOf('start:fu'))
     expect(order.indexOf('end:fu')).toBeLessThan(order.indexOf('start:auto_plan'))
     expect(order.indexOf('end:auto_plan')).toBeLessThan(order.indexOf('start:compile'))
     if (res.ok) {
       expect(res.draft.executionReport.appliedClipCount).toBe(2)
-      expect(res.draft.executionReport.attachedEffectCount).toBe(2)
+      expect(res.draft.executionReport.attachedEffectCount).toBe(3)
+      expect(res.draft.executionReport.musicClipCount).toBe(1)
       expect(res.draft.executionReport.textOverlayCount).toBe(1)
     }
   })

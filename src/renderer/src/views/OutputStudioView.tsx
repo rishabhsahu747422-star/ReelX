@@ -1,3 +1,4 @@
+import type { CreativeDraftExecutionReport } from '@shared/creativeTimelineDraft'
 import { useState } from 'react'
 import { ArrowLeft, Clapperboard, Download, Redo2, Save, Sparkles, Undo2 } from 'lucide-react'
 import { getProjectTimelineDurationUs, formatTimelineTimecode } from '@shared/timeline'
@@ -10,8 +11,8 @@ import { Button } from '../components/ui/Button'
 import { timelineActions } from '../lib/timelineActions'
 import { MODE_DETAILS, type StudioMode } from '@shared/studioModes'
 
-interface Props { mode:StudioMode|null; warnings:string[]; onHome:()=>void; onAdvanced:()=>void; onRefine:(instructions:string)=>void; onSave:()=>void; onBusyChange:(busy:boolean)=>void }
-export function OutputStudioView({mode,warnings,onHome,onAdvanced,onRefine,onSave,onBusyChange}:Props) {
+interface Props { mode:StudioMode|null; warnings:string[]; report:CreativeDraftExecutionReport|null; onHome:()=>void; onAdvanced:()=>void; onRefine:(instructions:string)=>void; onSave:()=>void; onBusyChange:(busy:boolean)=>void }
+export function OutputStudioView({mode,warnings,report,onHome,onAdvanced,onRefine,onSave,onBusyChange}:Props) {
   const project=useProjectStore(s=>s.activeProject)
   const availability=useMediaStore(s=>s.availability)
   const canUndo=useProjectStore(s=>s.undoStack.length>0)
@@ -27,6 +28,7 @@ export function OutputStudioView({mode,warnings,onHome,onAdvanced,onRefine,onSav
         <div className="studio-panel p-4"><h2 className="flex gap-2 items-center text-base font-semibold"><Sparkles className="studio-accent" size={17}/> AI Refine</h2><p className="studio-muted my-2">Regenerate an edit from the original footage using revised instructions. Review the replacement settings before applying.</p><textarea className="studio-input w-full min-h-28" placeholder="Make the introduction more engaging…" value={instructions} maxLength={3000} onChange={e=>setInstructions(e.target.value)}/><Button className="w-full mt-3" variant="primary" disabled={!project||!instructions.trim()} onClick={()=>onRefine(instructions)}>Configure refinement <Sparkles size={15}/></Button></div>
         <div><h3 className="studio-section-title">Quick adjustments</h3><div className="flex gap-2 flex-wrap">{['Reduce to 20 seconds','Make the pacing smoother','Give it a cinematic look','Tighten the introduction'].map(x=><button key={x} className="studio-choice" onClick={()=>setInstructions(x)}>{x}</button>)}</div></div>
         <div className="studio-panel p-4"><h3 className="studio-section-title">Manual editing tools</h3><p className="studio-muted">Open the advanced editor for clip trimming, text overlays, effects, audio and framing controls.</p><Button className="mt-3 w-full" onClick={onAdvanced}>Open advanced editor</Button></div>
+        {report&&<div className="studio-panel p-4"><h3 className="studio-section-title">Last generated finishing</h3><dl className="grid grid-cols-2 gap-y-2 text-xs"><dt className="studio-muted">Motion clips</dt><dd>{report.motionClipCount??0}</dd><dt className="studio-muted">Speech captions</dt><dd>{report.generatedCaptionCount??0}</dd><dt className="studio-muted">Sound accents</dt><dd>{report.soundAccentClipCount??0}</dd>{report.musicBeatAlignedCuts!==undefined&&<><dt className="studio-muted">Beat-aligned cuts</dt><dd>{report.musicBeatAlignedCuts} / {report.musicBeatCandidateCuts??0}</dd><dt className="studio-muted">Music start offset</dt><dd>{((report.musicBeatOffsetUs??0)/1000).toFixed(0)} ms</dd></>}</dl></div>}
         {warnings.length>0&&<details className="studio-panel p-3"><summary>{warnings.length} generation warnings</summary>{warnings.map((w,i)=><p className="studio-muted mt-2" key={i}>{w}</p>)}</details>}
         {project&&<div className="studio-panel p-4 mt-auto"><h3 className="studio-section-title">Generated timeline</h3><dl className="grid grid-cols-2 gap-y-2 text-xs"><dt className="studio-muted">Duration</dt><dd className="font-mono">{formatTimelineTimecode(duration)}</dd><dt className="studio-muted">Resolution</dt><dd>{project.settings.width} × {project.settings.height}</dd><dt className="studio-muted">Frame rate</dt><dd>{formatFrameRate(project.settings.fpsNumerator,project.settings.fpsDenominator)}</dd><dt className="studio-muted">Clips</dt><dd>{project.tracks.reduce((n,t)=>n+t.clips.length,0)}</dd></dl></div>}
       </aside>

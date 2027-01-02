@@ -806,6 +806,56 @@ describe('M19.5 — Real FFmpeg Renders & FFprobe Verification', () => {
     expect((await analyzeMediaFile(out)).audioCodec).toBeTruthy()
   },30_000)
 
+  it('exports automatic keyframed motion with mixed source FPS, slow motion, captions and beat-aligned audio', async () => {
+    if (!hasFfmpeg) return
+    const files = [path.join(tempDir,'motion_60.mp4'),path.join(tempDir,'motion_24.mp4')]
+    for (const [i, fps] of [60,24].entries()) runFfmpeg([
+      '-f','lavfi','-i',`color=blue:s=640x360:r=${fps}:d=3`,'-vf','drawbox=x=100:y=60:w=440:h=240:color=yellow@1:t=fill',
+      '-c:v','libx264','-pix_fmt','yuv420p','-preset','ultrafast','-threads','2',files[i]!
+    ])
+    const musicPath=path.join(tempDir,'beat_test.wav')
+    runFfmpeg(['-f','lavfi','-i','aevalsrc=0.02*sin(2*PI*170*t)+if(lt(mod(t+0.3\\,0.5)\\,0.04)\\,0.6*sin(2*PI*900*t)\\,0):s=16000:d=9',musicPath])
+    const a={...await analyzeMediaFile(files[0]!),id:'asset_a'}
+    const b={...await analyzeMediaFile(files[1]!),id:'asset_b'}
+    const music={...await analyzeMediaFile(musicPath),id:'asset_music'}
+    const project=makeFixtureProject([a,b,music])
+    const aUnd=makeMockAssetUnderstanding(a.id,'a.mp4',false), bUnd=makeMockAssetUnderstanding(b.id,'b.mp4',false)
+    // Validated visual observations in fixtures; the animation engine never infers framing from names.
+    aUnd.segments[0]!.hasSpeech=true
+    aUnd.segments[0]!.speechSegments=[{segmentId:'one',startUs:200_000,endUs:1_400_000,text:'Focus on quality',language:'en'}]
+    const plan=makeCreativePlan({selectedFormatId:'custom',textSuggestions:[],customInstructions:buildModeInstructions('creative',{
+      instructions:'',contentType:'Vlog',creativeStyle:'Cinematic',targetSeconds:'auto',speech:true,captions:true,trimSilence:true,grading:true,energy:'Dynamic'
+    }),estimatedOutputDurationUs:6_000_000})
+    plan.shotSelections=plan.shotSelections.map((shot,i)=>({...shot,sourceStartUs:0,sourceEndUs:i===0?3_000_000:1_500_000,playbackRate:i===0?1:0.5,recommendedEffects:[]}))
+    const beatTimes=Array.from({length:17},(_,i)=>200_000+i*500_000)
+    const request:Parameters<typeof compileCreativeEditPlanToDraft>[0]={plan,project,currentProjectFingerprint:FINGERPRINT_A,
+      assetUnderstandingsByAssetId:{asset_a:aUnd,asset_b:bUnd},
+      musicRhythm:{windowMs:20,rmsEnergyCurve:[],beatTimestampsUs:beatTimes,onsetTimestampsUs:beatTimes,estimatedBpm:120,bpmConfidence:0.93,dominantContent:'music'},
+      finishingOptions:{autoCaptions:true,captionStyle:'impact',motionStyle:'dynamic',musicAssetId:music.id,syncMusicBeats:true}}
+    const result=compileCreativeEditPlanToDraft(request)
+    if(!result.ok) throw new Error(result.errors.join('; '))
+    const {draft}=result
+    expect(draft.executionReport.motionClipCount).toBe(2)
+    expect(draft.executionReport.musicBeatAlignedCuts).toBe(1)
+    expect(draft.executionReport.musicBeatOffsetUs).toBeCloseTo(200_000,-3)
+    expect(draft.proposedNextTracks.find(t=>t.name==='AI music bed')!.clips[0]!.sourceStartUs).toBe(draft.executionReport.musicBeatOffsetUs)
+    expect(draft.proposedTextOverlays[0]).toMatchObject({text:'Focus on quality',colorHex:'#F8D44F',fadeInUs:60_000})
+    expect(compileCreativeEditPlanToDraft(request)).toEqual(result)
+    const edited={...project,tracks:draft.proposedNextTracks}
+    const out=path.join(tempDir,'out_motion_beats.mp4')
+    const settings:ExportSettings={outputPath:out,width:640,height:360,fpsNumerator:30,fpsDenominator:1,quality:'fast',audioSampleRate:48000,audioBitrateKbps:128,overwriteConfirmed:true}
+    const res=await waitExport(new ExportService(),{project:edited,settings,clipEffectsByClipId:draft.proposedNextClipEffects,textOverlays:draft.proposedTextOverlays})
+    expect(res.error).toBeNull()
+    expect(res.status).toBe('completed')
+    const meta=await analyzeMediaFile(out)
+    expect(Math.abs(meta.durationUs-6_000_000)).toBeLessThan(100_000)
+    expect(meta.fpsNumerator/meta.fpsDenominator).toBeCloseTo(30)
+    // Speaking clip gets a gentle push-in instead of an aggressive punch; the end remains intact.
+    const early=sampleFrameMeanRgb(out,0.03),late=sampleFrameMeanRgb(out,2.0)
+    expect(late[0]+late[1]).toBeGreaterThan(early[0]+early[1]+2)
+    expect(sampleFrameMeanRgb(out,5.9).reduce((s,v)=>s+v,0)).toBeGreaterThan(50)
+  },30_000)
+
   it('exports 16:9 landscape clip into real 9:16 portrait (360x640) fill/crop with ZERO black bars', async () => {
     if (!hasFfmpeg) return
     const [a] = makeAssets()
