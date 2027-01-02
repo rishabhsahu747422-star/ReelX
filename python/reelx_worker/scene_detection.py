@@ -33,8 +33,8 @@ from typing import Any
 
 from .protocol import JsonlWriter
 
-SCENE_DETECTOR_VERSION = "1.0.0"
-KEYFRAME_EXTRACTOR_VERSION = "1.0.0"
+SCENE_DETECTOR_VERSION = "1.0.1"
+KEYFRAME_EXTRACTOR_VERSION = "1.0.1"
 
 NEAR_BLACK_MEAN_LUMA = 18.0
 NEAR_FLAT_STD_LUMA = 8.0
@@ -503,44 +503,46 @@ def _extract_single_keyframe_ffmpeg_seek(
     for ts_us, _ in candidates:
         if cancel_event.is_set():
             return None
-        cmd = [
-            ffmpeg_bin,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            f"{ts_us / 1_000_000.0:.3f}",
-            *decode_prefix,
-            "-i",
-            file_path,
-            "-frames:v",
-            "1",
-            *scale_args,
-            "-an",
-            "-sn",
-            "-dn",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgr24",
-            "pipe:1",
-        ]
-        proc: subprocess.Popen[bytes] | None = None
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                shell=False,
-                creationflags=_creation_flags(),
-            )
-            buf = _read_exact(proc.stdout, frame_bytes)
-            proc.wait(timeout=5.0)
-        except Exception:
-            buf = b""
-        finally:
-            _stop_process(proc)
+        buf = b""
+        # A decoder listed by FFmpeg is not proof its hardware runtime exists.
+        # Retry the same timestamp in software, and keep software for subsequent
+        # timestamps if the preferred decoder cannot produce a complete frame.
+        while True:
+            cmd = [
+                ffmpeg_bin,
+                "-hide_banner", "-loglevel", "error",
+                "-ss", f"{ts_us / 1_000_000.0:.3f}",
+                *decode_prefix, "-i", file_path,
+                "-frames:v", "1",
+                *scale_args,
+                "-an", "-sn", "-dn",
+                "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
+            ]
+            proc: subprocess.Popen[bytes] | None = None
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    shell=False,
+                    creationflags=_creation_flags(),
+                )
+                # Exactly one raw frame is expected. communicate has a real
+                # timeout, whereas reading the pipe first could hang forever.
+                data, _ = proc.communicate(timeout=8.0)
+                if proc.returncode == 0 and len(data) >= frame_bytes:
+                    buf = data[:frame_bytes]
+            except (OSError, subprocess.TimeoutExpired):
+                buf = b""
+            finally:
+                _stop_process(proc)
+            if len(buf) == frame_bytes or not decode_prefix or cancel_event.is_set():
+                break
+            decode_prefix = []
+            scale_args = ["-vf", f"scale={kf_w}:{kf_h}:flags=area"]
+        if cancel_event.is_set():
+            return None
 
         if len(buf) < frame_bytes:
             continue
@@ -1305,9 +1307,11 @@ def run_scene_detection(
                         current_time_us=s_us,
                         keyframes_extracted=len(kf_results),
                     )
-            elif missing_indices:
-                # OpenCV fallback if FFmpeg is unavailable.
-                keyframe_backend = "opencv-seek"
+            missing_indices = [i for i in range(total_scenes) if i not in kf_results]
+            if missing_indices:
+                # Fall back for actual missing frames, including failed FFmpeg
+                # seeks on a host without a working hardware decoder.
+                keyframe_backend = f"{keyframe_backend}+opencv-seek" if kf_results and keyframe_backend else "opencv-seek"
                 cap = cv2.VideoCapture(file_path)
                 try:
                     for idx in missing_indices:

@@ -38,7 +38,7 @@ import {
  */
 
 export const FOOTAGE_UNDERSTANDING_SCHEMA_VERSION = 1 as const
-export const FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION = '1.0.0' as const
+export const FOOTAGE_UNDERSTANDING_AGGREGATOR_VERSION = '1.1.0' as const
 const REPETITIVE_DHASH_MAX_HAMMING = 8
 const OVERLAP_MERGE_RATIO = 0.5
 
@@ -300,9 +300,9 @@ export function mergeOverlappingObservations(
 
   for (const obs of sorted) {
     const match = clusters.find((c) => {
-      if (obs.sceneId && c.sceneId && obs.sceneId === c.sceneId) return true
       const ov = overlapDurationUs(c.startUs, c.endUs, obs.startUs, obs.endUs)
       if (ov <= 0) return false
+      if (obs.sceneId && c.sceneId) return obs.sceneId === c.sceneId
       const minDur = Math.max(1, Math.min(c.endUs - c.startUs, obs.endUs - obs.startUs))
       return ov / minDur >= OVERLAP_MERGE_RATIO
     })
@@ -811,8 +811,11 @@ export function buildProjectFootageUnderstanding(params: {
   const gymFlags = clonedAssets
     .map((a) => a.gymContentDetected)
     .filter((v): v is boolean => v !== null)
+  const gymTrueCount = gymFlags.filter((v) => v).length
+  const gymFalseCount = gymFlags.length - gymTrueCount
+  // Majority rule prevents a single stray false-positive clip from flipping a non-gym project.
   const gymContentDetected: boolean | null =
-    gymFlags.length === 0 ? null : gymFlags.some((v) => v === true)
+    gymFlags.length === 0 ? null : gymTrueCount > 0 && gymTrueCount >= gymFalseCount
 
   const projectSummary = [
     `${clonedAssets.length} asset(s) (${clonedAssets.length - missingAssetIds.length} available)`,
@@ -848,6 +851,16 @@ export function buildProjectFootageUnderstanding(params: {
 }
 
 // --- Stable Query API for Future Creative Intelligence (M19.4+) ---
+
+/** Select the temporal observation actually overlapping a candidate, honoring scene provenance. */
+export function findOverlappingUnifiedSegment(
+  segments: readonly UnifiedSceneSegment[], sceneId: string | null, startUs: number, endUs: number
+): UnifiedSceneSegment | undefined {
+  return segments.filter((segment) => (sceneId === null || segment.sceneId === sceneId) &&
+      segment.endUs > startUs && segment.startUs < endUs)
+    .sort((a, b) => overlapDurationUs(b.startUs, b.endUs, startUs, endUs) -
+      overlapDurationUs(a.startUs, a.endUs, startUs, endUs))[0]
+}
 
 export function listAllUnifiedSegments(
   understanding: ProjectFootageUnderstanding

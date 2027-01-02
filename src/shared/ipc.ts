@@ -154,8 +154,15 @@ export const IPC_CHANNELS = {
     checkCapabilities: 'export:v1:check-capabilities',
     start: 'export:v1:start',
     cancel: 'export:v1:cancel',
+    openOutputFolder: 'export:v1:open-output-folder',
     progress: 'export:v1:progress',
     completed: 'export:v1:completed'
+  },
+  autosave: {
+    saveSnapshot: 'autosave:v1:save-snapshot',
+    listSnapshots: 'autosave:v1:list-snapshots',
+    loadSnapshot: 'autosave:v1:load-snapshot',
+    discardSnapshot: 'autosave:v1:discard-snapshot'
   },
   analysis: {
     getStatus: 'analysis:v1:get-status',
@@ -287,8 +294,53 @@ export interface ReelXPreloadApi {
       >
     start: (payload: StartExportRequest) => Promise<IpcResult<StartExportResponse>>
     cancel: (payload: CancelExportRequest) => Promise<IpcResult<{ cancelled: boolean }>>
+    openOutputFolder: (payload: { filePath: string }) => Promise<IpcResult<{ opened: boolean }>>
     onProgress: (listener: (event: ExportProgressEvent) => void) => () => void
     onCompleted: (listener: (event: ExportCompletedEvent) => void) => () => void
+  }
+  readonly autosave: {
+    saveSnapshot: (payload: {
+      project: Project
+      originalFilePath: string | null
+      clipEffects: ClipEffectsMap
+      textOverlays: TextOverlay[]
+    }) => Promise<
+      IpcResult<{
+        projectId: string
+        projectName: string
+        originalFilePath: string | null
+        savedAt: string
+        clipCount: number
+        overlayCount: number
+      }>
+    >
+    listSnapshots: () => Promise<
+      IpcResult<
+        Array<{
+          projectId: string
+          projectName: string
+          originalFilePath: string | null
+          savedAt: string
+          clipCount: number
+          overlayCount: number
+        }>
+      >
+    >
+    loadSnapshot: (payload: {
+      projectId: string
+    }) => Promise<
+      IpcResult<{
+        schemaVersion: 1
+        projectId: string
+        projectName: string
+        originalFilePath: string | null
+        savedAt: string
+        project: Project
+        clipEffects: ClipEffectsMap
+        textOverlays: TextOverlay[]
+      } | null>
+    >
+    discardSnapshot: (payload: { projectId: string }) => Promise<IpcResult<{ discarded: boolean }>>
   }
   readonly analysis: {
     getStatus: (payload?: GetAnalysisStatusRequest) => Promise<IpcResult<AnalysisStatusResponse>>
@@ -375,13 +427,16 @@ export interface ReelXPreloadApi {
     generateAutoCreativePlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }) => Promise<IpcResult<CreativeEditPlan>>
     proposeCreativeDirections: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       provider?: AiProviderId
       model?: string
@@ -398,8 +453,10 @@ export interface ReelXPreloadApi {
     generateCreativeExecutionPlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       selectedDirection: CreativeDirectionProposal
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }) => Promise<IpcResult<CreativeEditPlan>>

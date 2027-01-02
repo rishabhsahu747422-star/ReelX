@@ -35,7 +35,8 @@ function emptyData(): StoreData {
  */
 export class FootageUnderstandingStore {
   private readonly storePath: string
-  private loaded = false
+  private initPromise: Promise<void> | null = null
+  private opChain: Promise<void> = Promise.resolve()
   private data: StoreData = emptyData()
 
   constructor(storeFilePath: string) {
@@ -46,30 +47,42 @@ export class FootageUnderstandingStore {
     return `${projectId}::${assetId}`
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
-    try {
-      const text = await fs.readFile(this.storePath, 'utf8')
-      const raw: unknown = JSON.parse(text)
-      const parsed = FootageUnderstandingFileSchema.safeParse(raw)
-      if (!parsed.success) {
-        logger.warn('footage-understanding', 'Invalid sidecar schema; recovering empty')
-        this.data = emptyData()
-        return
-      }
-      this.data = parsed.data
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        logger.warn('footage-understanding', 'Failed reading sidecar; recovering empty')
-      }
-      this.data = emptyData()
-    }
+  private runExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(task, task)
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined
+    )
+    return next
   }
 
-  private async persist(): Promise<void> {
+  private ensureLoaded(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        try {
+          const text = await fs.readFile(this.storePath, 'utf8')
+          const raw: unknown = JSON.parse(text)
+          const parsed = FootageUnderstandingFileSchema.safeParse(raw)
+          if (!parsed.success) {
+            logger.warn('footage-understanding', 'Invalid sidecar schema; recovering empty')
+            this.data = emptyData()
+            return
+          }
+          this.data = parsed.data
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            logger.warn('footage-understanding', 'Failed reading sidecar; recovering empty')
+          }
+          this.data = emptyData()
+        }
+      })()
+    }
+    return this.initPromise
+  }
+
+  private async persistSnapshot(snapshot: StoreData): Promise<void> {
     await fs.mkdir(path.dirname(this.storePath), { recursive: true })
-    await atomicWriteJson(this.storePath, this.data)
+    await atomicWriteJson(this.storePath, snapshot)
   }
 
   async getAsset(projectId: string, assetId: string): Promise<AssetFootageUnderstanding | null> {
@@ -82,17 +95,21 @@ export class FootageUnderstandingStore {
     project: ProjectFootageUnderstanding,
     assets: readonly AssetFootageUnderstanding[]
   ): Promise<void> {
-    await this.ensureLoaded()
-    const validatedProj = ProjectFootageUnderstandingSchema.parse(project)
-    this.data.projects[validatedProj.projectId] = validatedProj
-    for (const a of assets) {
-      const validated = AssetFootageUnderstandingSchema.parse(a)
-      this.data.assets[this.assetKey(validated.projectId, validated.assetId)] = {
-        ...validated,
-        fromCache: false
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const validatedProj = ProjectFootageUnderstandingSchema.parse(project)
+      const nextData = structuredClone(this.data) as StoreData
+      nextData.projects[validatedProj.projectId] = validatedProj
+      for (const a of assets) {
+        const validated = AssetFootageUnderstandingSchema.parse(a)
+        nextData.assets[this.assetKey(validated.projectId, validated.assetId)] = {
+          ...validated,
+          fromCache: false
+        }
       }
-    }
-    await this.persist()
+      await this.persistSnapshot(nextData)
+      this.data = nextData
+    })
   }
 
   async getProject(projectId: string): Promise<ProjectFootageUnderstanding | null> {

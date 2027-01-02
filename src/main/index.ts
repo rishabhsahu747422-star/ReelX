@@ -9,6 +9,7 @@ import { ProjectStorageStore, defaultProjectDirectory } from './services/project
 import { ProjectService } from './services/projectService'
 import { ThumbnailService } from './services/thumbnailService'
 import { EditingToolsStore } from './services/editingToolsStore'
+import { AutosaveService } from './services/autosaveService'
 import { ExportService } from './services/exportService'
 import { AnalysisCache } from './services/analysisCache'
 import { AnalysisJobQueue } from './services/analysisJobQueue'
@@ -227,6 +228,9 @@ if (!gotSingleInstanceLock) {
     const editingToolsStore = new EditingToolsStore(
       path.join(app.getPath('userData'), 'editing-tools.json')
     )
+    const autosaveService = new AutosaveService(
+      path.join(app.getPath('userData'), 'recovery')
+    )
 
     registerIpcHandlers({
       projectService,
@@ -234,6 +238,7 @@ if (!gotSingleInstanceLock) {
       mediaStreamRegistry,
       exportService,
       editingToolsStore,
+      autosaveService,
       workerService,
       analysisCache,
       analysisJobQueue,

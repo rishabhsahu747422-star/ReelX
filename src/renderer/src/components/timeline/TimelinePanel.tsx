@@ -672,9 +672,11 @@ export function TimelinePanel() {
     if (!event.dataTransfer.types.includes(REELX_ASSET_DRAG_MIME)) return
     event.preventDefault()
     const isLocked = lockedSet.has(track.id)
+    // Chromium hides getData() during dragover; read the tracked mediaType from timelineStore.
+    const draggedType = useTimelineStore.getState().draggingAssetMediaType
     const assetId = event.dataTransfer.getData(REELX_ASSET_DRAG_MIME)
-    const asset = assetId ? assetMap.get(assetId) : undefined
-    const compatible = !isLocked && (asset ? isAssetCompatibleWithTrack(asset.mediaType, track.type) : true)
+    const mediaType = draggedType ?? (assetId ? assetMap.get(assetId)?.mediaType : undefined)
+    const compatible = !isLocked && (mediaType ? isAssetCompatibleWithTrack(mediaType, track.type) : true)
     event.dataTransfer.dropEffect = compatible ? 'copy' : 'none'
     setDropHoverTrackId(track.id)
     setDropHoverCompatible(compatible)
@@ -1220,7 +1222,7 @@ export function TimelinePanel() {
                                 event.stopPropagation()
                                 timelineActions.toggleTrackSolo(track.id)
                               }}
-                              title={isSolo ? 'Disable solo' : 'Solo audio track'}
+                              title={isSolo ? 'Disable solo' : 'Audition audio track (preview only)'}
                               aria-label={isSolo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
                               aria-pressed={isSolo}
                               className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold ${

@@ -187,6 +187,8 @@ export const bridge = {
       getApi().export.start(payload),
     cancel: (payload: CancelExportRequest): Promise<IpcResult<{ cancelled: boolean }>> =>
       getApi().export.cancel(payload),
+    openOutputFolder: (payload: { filePath: string }): Promise<IpcResult<{ opened: boolean }>> =>
+      getApi().export.openOutputFolder(payload),
     onProgress: (listener: (event: ExportProgressEvent) => void): (() => void) =>
       getApi().export.onProgress(listener),
     onCompleted: (listener: (event: ExportCompletedEvent) => void): (() => void) =>
@@ -318,7 +320,9 @@ export const bridge = {
     generateAutoCreativePlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }): Promise<IpcResult<CreativeEditPlan>> =>
@@ -326,6 +330,7 @@ export const bridge = {
     proposeCreativeDirections: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       customInstructions?: string
       provider?: AiProviderId
       model?: string
@@ -342,8 +347,10 @@ export const bridge = {
     generateCreativeExecutionPlan: (payload: {
       requestId?: string
       project: Project
+      assetIds?: string[]
       selectedDirection: CreativeDirectionProposal
       customInstructions?: string
+      targetDurationUs?: number | null
       provider?: AiProviderId
       model?: string
     }): Promise<IpcResult<CreativeEditPlan>> =>
@@ -395,5 +402,16 @@ export const bridge = {
       getApi().editingTools.deletePreset(payload),
     getCapabilities: (): Promise<IpcResult<EditingFilterCapabilities>> =>
       getApi().editingTools.getCapabilities()
+  },
+  autosave: {
+    saveSnapshot: (payload: {
+      project: Project
+      originalFilePath: string | null
+      clipEffects: ClipEffectsMap
+      textOverlays: TextOverlay[]
+    }) => getApi().autosave.saveSnapshot(payload),
+    listSnapshots: () => getApi().autosave.listSnapshots(),
+    loadSnapshot: (payload: { projectId: string }) => getApi().autosave.loadSnapshot(payload),
+    discardSnapshot: (payload: { projectId: string }) => getApi().autosave.discardSnapshot(payload)
   }
 }

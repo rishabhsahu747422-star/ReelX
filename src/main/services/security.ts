@@ -78,7 +78,7 @@ export function buildContentSecurityPolicy(options: {
  */
 export function isTrustedRendererUrl(
   url: string,
-  options: { isDev: boolean; devServerUrl?: string }
+  options: { isDev: boolean; devServerUrl?: string; prodEntryUrl?: string }
 ): boolean {
   if (!url) return false
 
@@ -89,6 +89,20 @@ export function isTrustedRendererUrl(
       if (candidate.origin === allowed.origin) {
         return true
       }
+    } catch {
+      return false
+    }
+  }
+
+  if (options.prodEntryUrl) {
+    try {
+      const candidate = new URL(url)
+      const expected = new URL(options.prodEntryUrl)
+      return (
+        candidate.protocol === 'file:' &&
+        expected.protocol === 'file:' &&
+        candidate.pathname.toLowerCase() === expected.pathname.toLowerCase()
+      )
     } catch {
       return false
     }

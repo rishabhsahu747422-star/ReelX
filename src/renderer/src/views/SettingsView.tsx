@@ -253,7 +253,7 @@ export function SettingsView({
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-[#C4F135]" />
               <h2 className="text-[13.5px] font-semibold text-[#eef1f6]">
-                Python Analysis Worker (Phase 2 · M9)
+                Local Python Media-Intelligence Worker
               </h2>
             </div>
             <div className="flex items-center gap-2">

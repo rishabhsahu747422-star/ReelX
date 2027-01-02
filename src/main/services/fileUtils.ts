@@ -101,56 +101,101 @@ export async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
+const FILE_WRITE_QUEUES = new Map<string, Promise<void>>()
+const RENAME_RETRY_DELAYS_MS = [25, 60, 120, 220, 400] as const
+
+async function withPerFileWriteLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = FILE_WRITE_QUEUES.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const queued = previous.then(() => gate, () => gate)
+  FILE_WRITE_QUEUES.set(key, queued)
+
+  await previous.catch(() => undefined)
+  try {
+    return await task()
+  } finally {
+    release()
+    if (FILE_WRITE_QUEUES.get(key) === queued) {
+      FILE_WRITE_QUEUES.delete(key)
+    }
+  }
+}
+
+async function renameWithWindowsRetry(tempPath: string, targetPath: string): Promise<void> {
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await fs.rename(tempPath, targetPath)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      const retryable = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+      if (!retryable || attempt >= RENAME_RETRY_DELAYS_MS.length) {
+        throw error
+      }
+      const baseDelay = RENAME_RETRY_DELAYS_MS[attempt]!
+      const jitter = Math.floor(Math.random() * 20)
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter))
+    }
+  }
+}
+
 /**
  * Writes JSON atomically (NFR-004):
- * 1. Serialize & verify JSON round-trip.
- * 2. Write to a uniquely named sibling temp file with exclusive creation ('wx').
- * 3. Flush buffers to disk via fsync.
- * 4. Close handle and rename temp file over the target path.
- * 5. Remove temp file if any step fails so existing files remain untouched.
+ * 1. Serialize per target path so concurrent callers never race on rename.
+ * 2. Serialize & verify JSON round-trip.
+ * 3. Write to a uniquely named sibling temp file with exclusive creation ('wx').
+ * 4. Flush buffers to disk via fsync.
+ * 5. Close handle and rename temp file over the target path (with bounded retry for Windows EPERM/EACCES/EBUSY).
+ * 6. Remove temp file if any step fails so existing files remain untouched.
  */
 export async function atomicWriteJson(targetPath: string, data: unknown): Promise<void> {
   const normalizedTarget = normalizeAbsolutePath(targetPath)
-  const dir = path.dirname(normalizedTarget)
-  const baseName = path.basename(normalizedTarget)
+  const lockKey = pathKey(normalizedTarget)
+  return withPerFileWriteLock(lockKey, async () => {
+    const dir = path.dirname(normalizedTarget)
+    const baseName = path.basename(normalizedTarget)
 
-  let serialized: string
-  try {
-    serialized = `${JSON.stringify(data, null, 2)}\n`
-    JSON.parse(serialized)
-  } catch (error) {
-    throw new IpcAppError(
-      'INTERNAL_ERROR',
-      error instanceof Error ? `Failed to serialize JSON: ${error.message}` : 'Failed to serialize JSON.'
-    )
-  }
-
-  const stat = await fs.stat(dir).catch((error) => {
-    throw mapNodeFsError(error, 'Destination folder is not accessible.')
-  })
-  if (!stat.isDirectory()) {
-    throw new IpcAppError('INVALID_PATH', 'Destination folder must be a directory.')
-  }
-
-  const tempPath = path.join(
-    dir,
-    `.${baseName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
-  )
-
-  let handle: fs.FileHandle | null = null
-  try {
-    handle = await fs.open(tempPath, 'wx')
-    await handle.writeFile(serialized, 'utf8')
-    await handle.sync()
-    await handle.close()
-    handle = null
-
-    await fs.rename(tempPath, normalizedTarget)
-  } catch (error) {
-    if (handle) {
-      await handle.close().catch(() => undefined)
+    let serialized: string
+    try {
+      serialized = `${JSON.stringify(data, null, 2)}\n`
+      JSON.parse(serialized)
+    } catch (error) {
+      throw new IpcAppError(
+        'INTERNAL_ERROR',
+        error instanceof Error ? `Failed to serialize JSON: ${error.message}` : 'Failed to serialize JSON.'
+      )
     }
-    await fs.unlink(tempPath).catch(() => undefined)
-    throw mapNodeFsError(error, 'Failed to write file atomically.')
-  }
+
+    const stat = await fs.stat(dir).catch((error) => {
+      throw mapNodeFsError(error, 'Destination folder is not accessible.')
+    })
+    if (!stat.isDirectory()) {
+      throw new IpcAppError('INVALID_PATH', 'Destination folder must be a directory.')
+    }
+
+    const tempPath = path.join(
+      dir,
+      `.${baseName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    )
+
+    let handle: fs.FileHandle | null = null
+    try {
+      handle = await fs.open(tempPath, 'wx')
+      await handle.writeFile(serialized, 'utf8')
+      await handle.sync()
+      await handle.close()
+      handle = null
+
+      await renameWithWindowsRetry(tempPath, normalizedTarget)
+    } catch (error) {
+      if (handle) {
+        await handle.close().catch(() => undefined)
+      }
+      await fs.unlink(tempPath).catch(() => undefined)
+      throw mapNodeFsError(error, 'Failed to write file atomically.')
+    }
+  })
 }

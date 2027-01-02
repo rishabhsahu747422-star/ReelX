@@ -10,8 +10,8 @@ import { Button } from '../components/ui/Button'
 import { timelineActions } from '../lib/timelineActions'
 import { MODE_DETAILS, type StudioMode } from '@shared/studioModes'
 
-interface Props { mode:StudioMode|null; warnings:string[]; onHome:()=>void; onAdvanced:()=>void; onRefine:(instructions:string)=>void; onSave:()=>void }
-export function OutputStudioView({mode,warnings,onHome,onAdvanced,onRefine,onSave}:Props) {
+interface Props { mode:StudioMode|null; warnings:string[]; onHome:()=>void; onAdvanced:()=>void; onRefine:(instructions:string)=>void; onSave:()=>void; onBusyChange:(busy:boolean)=>void }
+export function OutputStudioView({mode,warnings,onHome,onAdvanced,onRefine,onSave,onBusyChange}:Props) {
   const project=useProjectStore(s=>s.activeProject)
   const availability=useMediaStore(s=>s.availability)
   const canUndo=useProjectStore(s=>s.undoStack.length>0)
@@ -32,6 +32,6 @@ export function OutputStudioView({mode,warnings,onHome,onAdvanced,onRefine,onSav
       </aside>
       <section className="flex-1 min-w-0 flex flex-col p-5"><div className="flex justify-between items-center mb-3"><strong>AI edit preview</strong><span className="studio-muted">Timeline preview</span></div><div className="studio-panel min-h-0 flex flex-1 overflow-hidden"><TimelinePreviewMonitor project={project} availability={availability}/></div></section>
     </div>
-    <ExportDialog isOpen={exportOpen} project={project} onClose={()=>setExportOpen(false)}/>
+    <ExportDialog isOpen={exportOpen} project={project} onClose={()=>setExportOpen(false)} onBusyChange={onBusyChange}/>
   </div>
 }

@@ -1,181 +1,96 @@
-# ReelX — Local-First AI Video Editor
+# ReelX — Local-First AI Desktop Video Editor
 
-ReelX is a local-first Windows desktop video editor built with **Electron**, **React**, **TypeScript**, **Vite (`electron-vite`)**, **Tailwind CSS**, **Zustand**, **Zod**, and **FFmpeg / FFprobe**.
+ReelX is a local-first Windows desktop AI video editor built with **Electron**, **React**, **TypeScript**, **Vite (`electron-vite`)**, **Tailwind CSS**, **Zustand**, **Zod**, **FFmpeg / FFprobe**, a **Python media-intelligence worker**, and **Ollama / Groq** AI providers.
 
-Phase 1 (Milestones **M1–M8**) implements a working desktop shell, project management with atomic persistence, real media import/analysis/thumbnails, token-gated local video preview, a non-destructive multi-track timeline with undo/redo, synchronized timeline playback, and genuine FFmpeg MP4 export.
+> **RAW footage in → AI understanding → Creative editing decisions → Real editable timeline → Preview → Exported MP4.**
 
-## AI editing studio
+---
 
-The original ReelX repository now includes the redesigned AI-first desktop studio. There is no separate Premium application or repository. Auto Detect, Quick Edit, Creative Edit and Prompt Edit share the same project model, validated editing engine, advanced timeline and export pipeline.
+## Core Capabilities
 
-Choose a mode from Home to create a new project automatically and open its media workflow. Windows defaults to `E:\ReelX\Projects`; change the location in **Settings → Project Storage**. Each new project gets a unique name and a starting 1080p/30 fps profile. Existing projects are not moved. If the configured drive is unavailable, choose another writable location in Settings rather than silently saving elsewhere.
+- **Project Management & Crash Recovery**: Canonical `.reelx.json` (`schemaVersion: 1`) with integer-microsecond timing, rational FPS, atomic writes (per-file lock + Windows retry), sidecar persistence for effects and text overlays, missing-media relinking, and non-destructive 30-second autosave recovery (`userData/recovery/`).
+- **Media Intelligence Pipeline (Python Worker + FFmpeg)**:
+  - Media metadata extraction, scene-aware adaptive frame sampling (scales with video duration for long 45+ min recordings), activity/motion curves, silence detection, NumPy rhythm/BPM/beat grid analysis, and `faster-whisper` transcription (`auto`, `en`, `hi`, `hinglish` with duration-weighted dominant language detection).
+- **Local Visual Understanding (Ollama Vision)**: Sequential single-GPU-model scene & action understanding (`qwen3-vl:4b-instruct`), aggregated deterministically into `ProjectFootageUnderstanding` with majority-rule gym/non-gym detection and repetitive-shot detection.
+- **Auto Edit & Guided Creative Edit**:
+  - Data-driven `ContentFormatRegistry` (`gym_vlog`, `physique_flex`, `motivational_quote`, `workout_montage`, `transformation`, `fitness_educational`, `custom`).
+  - Candidate-constrained planning (`candidatePlanning.ts`): models pick ONLY from prevalidated candidate IDs with strict Zod & semantic validation, zero overlapping source intervals, minimum shot durations, motion-blur/walk-away risk down-scoring, >50% exercise-majority enforcement for workout/vlog formats, optional target output duration, and structurally distinct creative directions.
+  - Compiles deterministically into an editable multi-track timeline draft with effects, transitions, and grounded text overlays. AI Studio applies the validated draft in one undoable step by default; optional automatic export starts after a user selects an MP4 destination. Existing files and replacement of existing edits require explicit confirmation.
+- **Professional Timeline & Editing Tools**:
+  - Multi-track drag/drop, multi-select, group move, copy/cut/paste/duplicate, insert/overwrite, ripple/lift delete, frame-accurate stepping, magnetic snapping, zoom/fit, solo/mute/lock/hide, undo/redo.
+  - Registered editing tools: `audio.gain` (with Web Audio `GainNode` boost preview), `audio.fade`, `color.basic`, `color.grade`, `transform.opacity`, `transform.crop_fit`, `transition.fade` (crossfade / fade to black / dip to black), and `speed.ramp` — complete with **Keyframe** animation controls and **Preset** save/apply/delete.
+- **Text & Captions Editor**:
+  - Full UTF-8 support (English, Hindi Devanagari with `Nirmala UI` fallback, Hinglish).
+  - Add/edit/toggle titles, quotes, callouts, and captions; **Generate Captions from Whisper Transcript**; **Import/Export SRT**; safe-area guides (`9:16` / `16:9`) in the preview monitor.
+- **Hardware-Accelerated Export (FFmpeg)**:
+  - Prefers `h264_nvenc` when available with automatic `libx264` CPU fallback; also supports NVENC-only builds.
+  - Fast audio-only two-pass EBU R128 loudness normalization (`-14 LUFS` optional toggle).
+  - Real progress reporting, cancellation with process-tree cleanup, FFprobe post-export verification (resolution, duration, audio stream), and **Open Output Folder**.
 
-Use the existing ReelX checkout and its `main` branch for development. See [AI studio integration notes](docs/PREMIUM_STITCH_UI.md) for current workflow details, supported behavior and remaining limitations.
+---
+
+## First video in ReelX
+
+1. On Home choose **Auto Detect**, **Quick Edit**, **Creative Edit**, or **Prompt Edit**. ReelX creates a unique project automatically, without a project-name or folder dialog. On Windows, the default is `E:\ReelX\Projects`; change it in **Settings → Project Storage**. Existing projects and source media are not relocated.
+2. Import video, choose framing, target duration and analysis preferences. For Creative Edit, choose a creative direction; for Prompt Edit, describe the desired edit. Select an imported, licensed audio asset for optional background music.
+3. Generate the edit. ReelX analyzes the footage, compiles a validated timeline and applies it. Requested analysis failure is reported instead of silently skipping it. When replacing an existing edit, confirm replacement.
+4. Review the output, refine the instructions, open the advanced timeline or export. In the advanced editor, the **AI Studio** workspace also provides the full guided workflow, optional draft review and automatic MP4 export after choosing a destination.
+
+Go to **Settings** for AI providers, Ollama models, project storage and local media toolchain diagnostics.
+
+**Finishing an edit:** the speech transcription option now also creates editable, clip-bound captions from complete transcript segments in selected shots. Partial sentences without word timing are omitted. Import an audio file you own or are licensed to use and select it in **Background music** to add a real audio track with gain automation, speech-aware ducking and fades. Short audio is not automatically looped. Replace mode replaces the earlier generated AI music bed as well as the selected video track and existing overlays; manually created audio tracks are preserved. Solo is preview-only and never changes the saved/exported mix. Crossfade playback still uses the uncompressed live timeline; caption export timestamps and generated music automation use rendered timing. Live visual preview is not yet frame-identical to FFmpeg for all effects.
+
+If generation fails, select **Copy error details** in AI Studio and share the resulting diagnostic text after reviewing it. This includes the failed stage, error, active workflow options and warnings; it does not include API keys or media content.
 
 ---
 
 ## Prerequisites
 
-- **Windows 11 (64-bit)** (development target; core architecture avoids platform-specific hacks outside Windows path/process handling)
+- **Windows 11 (64-bit)** (tested on 16 GB RAM, RTX 3050 4 GB VRAM)
 - **Node.js 22+** (tested on Node `v24.14.0` / npm `11.9.0`)
-- **FFmpeg & FFprobe** installed and available on `PATH` (tested with `9.0.2-full_build-www.gyan.dev` providing `libx264` and `aac`)
-  - ReelX invokes `ffmpeg` and `ffprobe` directly from `PATH`. Check **Settings → System Diagnostics** inside the app to confirm availability.
+- **Python 3.12+** with worker packages from `python/reelx_worker/requirements.txt`
+- **FFmpeg & FFprobe** on `PATH` (tested with `9.0.2-full_build-www.gyan.dev` with `h264_nvenc`, `libx264`, `aac`, `libass`)
+- **Ollama** (optional for local AI/VLM, tested with `qwen3:4b` and `qwen3-vl:4b-instruct` at `http://127.0.0.1:11434`) or a **Groq API key** (stored encrypted via Electron `safeStorage`)
 
 ---
 
-## Development Setup
+## Development & Packaging Commands
 
 ```powershell
 # Install dependencies
 npm install
+pip install -r python/reelx_worker/requirements.txt
 
-# Run in development mode with hot reload
+# Development (clear ELECTRON_RUN_AS_NODE if inherited from an IDE terminal)
+$env:ELECTRON_RUN_AS_NODE = $null
 npm run dev
-```
 
-> **Note for IDE / agent terminals:** If your shell inherits `ELECTRON_RUN_AS_NODE=1`, Electron treats `.` as a Node script instead of launching the GUI. Clear it first in PowerShell:
-> ```powershell
-> $env:ELECTRON_RUN_AS_NODE = $null
-> npm run dev
-> ```
-> Normal Windows Terminal / Command Prompt sessions are unaffected.
-
----
-
-## Scripts
-
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start Electron + Vite dev server |
-| `npm run typecheck` | TypeScript check for both `tsconfig.node.json` and `tsconfig.web.json` |
-| `npm test` | Run all Vitest unit and integration tests |
-| `npm run build` | Build production `out/main`, `out/preload`, and `out/renderer` bundles |
-| `npm run preview` | Preview the built production bundle via `electron-vite preview` |
-| `npm run pack:win` | Build & output unpacked Windows app under `release/win-unpacked/ReelX.exe` |
-| `npm run dist:win` | Build unpacked + portable Windows `.exe` under `release/` |
-
----
-
-## Architecture Overview
-
-ReelX enforces strict process isolation between the Electron main process, preload bridge, and React renderer:
-
-```
-src/
-├── shared/        # Canonical project schema, IPC contracts, Zod validation, pure timeline/playback/export engines
-├── main/          # Window lifecycle, security/CSP, protocol handler, project/media/thumbnail/export services
-├── preload/       # Minimal CommonJS contextBridge exposing typed window.reelx API (sandbox-safe)
-└── renderer/src/  # React 19 UI, Zustand stores, action orchestrators, preview monitors, timeline, export dialog
-```
-
-### Security Model
-- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`
-- Restrictive Content Security Policy (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`)
-- Sender-origin verification and strict Zod runtime schema validation on every IPC handler
-- Custom `reelx-media://asset/<32-hex-token>` streaming protocol with:
-  - Capability-based path allowlist (only assets imported via native picker or loaded from a validated project)
-  - Opaque 128-bit hex tokens (no filesystem paths exposed in URLs)
-  - Strict RFC 9110 HTTP Byte-Range (`206 Partial Content` / `416 Range Not Satisfiable`) streaming via Node read streams (never buffers full videos into RAM)
-- All subprocess calls use `child_process.spawn` with argument arrays, `shell: false`, and `windowsHide: true`
-- Native close guards prevent silently closing during an active project save, active FFmpeg export, or unsaved project edits
-
----
-
-## Canonical Project Data Model (`.reelx.json`)
-
-Projects are stored locally as versioned JSON (`schemaVersion: 1`) using:
-- **Integer microseconds (`Us`)** for all durations, timeline positions, and source in/out ranges (no floating-point drift)
-- **Rational frame rates** (`fpsNumerator` / `fpsDenominator`, e.g. `30000/1001`, `24/1`, `60/1`)
-- **Atomic writes**: serialize & verify → write sibling temp file with exclusive `'wx'` flag → `fsync` → atomic `rename` → cleanup temp file on error
-- **Overwrite protection**: refuses to overwrite existing non-ReelX files
-- **Recent projects list**: stored in Electron `userData/recent-projects.json`; gracefully recovers from corrupt JSON
-- **Missing-media handling**: detects missing source files on open/refresh and supports interactive **Relink Media…** (re-probes replacement via FFprobe, enforces matching media type, preserves original `asset.id` so timeline clips remain intact)
-
----
-
-## Supported Media Formats & Codecs
-
-Media validity is determined by FFprobe stream inspection, not file extension alone:
-
-- **Video:** `.mp4`, `.mov`, `.mkv`, `.webm` (plus MIME mapping for `.m4v` / `.avi` if already referenced in a project)
-- **Audio:** `.mp3`, `.wav`, `.aac`, `.m4a`
-- **Images:** `.png`, `.jpg`, `.jpeg`, `.webp`
-
-> **Playback note:** In-app HTML5 video playback depends on Chromium's built-in codec support (for example, H.264/AAC MP4 and VP9/Opus WebM work reliably; some proprietary codecs inside `.mkv`/`.avi`/`.mov` may import into the Media Bin via FFprobe but fail to decode inside Chromium preview).
-
----
-
-## Timeline Behavior & Limitations
-
-- Non-destructive multi-track timeline with video and audio tracks (default `Video 1` and `Audio 1`)
-- Operations: drag-and-drop / `+` add, select, multi-select, move horizontally and across compatible tracks, left/right trim, split at playhead, delete, track add/rename/reorder/hide/mute/remove
-- Zoom, Fit to Timeline, horizontal scroll, snapping (`Alt` bypass)
-- Bounded undo/redo stack (up to 60 `Track[]` snapshots) with referential integrity checks
-- **Overlap compositing policy:** top-most visible video track (lowest `order`) wins deterministically. Alpha/blend compositing is out of Phase 1 scope. All unmuted audio tracks mix together.
-- **Preview frame stepping:** uses rational project/source FPS; exact frame-by-frame accuracy on variable-frame-rate (VFR) codecs is bounded by Chromium's native HTML5 video seeking.
-
----
-
-## Export Settings & Limitations
-
-- Output format: **MP4** (`H.264 / libx264`, `AAC`, `yuv420p`)
-- Profiles: Project resolution/FPS (default), `1080p`, `720p`; `30 fps` / `60 fps`; Fast / Balanced / High quality presets; AAC bitrate selection using the project's audio sample rate
-- Real progress parsed from FFmpeg `-progress pipe:1`, verified post-render with FFprobe before renaming `*.partial.mp4` to the final destination path
-- Genuine cancellation terminates the FFmpeg process tree (`SIGTERM`, escalating to `taskkill /T /F` on Windows) and cleans up partial files
-- Overwrite protection: prompts before overwriting existing files (native OS Save dialog + inline `Overwrite & Export` safeguard if a file appears later)
-- Single active export at a time (no render queue in Phase 1)
-- Software encoding (`libx264`) only — GPU/NVENC acceleration is not enabled in Phase 1
-
----
-
-## Packaging & Code Signing
-
-Build the Windows application using `electron-builder`:
-
-```powershell
-npm run pack:win   # Unpacked directory: release/win-unpacked/ReelX.exe
-npm run dist:win   # Unpacked + portable .exe in release/
-```
-
-- `signAndEditExecutable: false` is configured because no code-signing certificate is bundled in this repository. Before public distribution, configure Windows Authenticode code signing via `CSC_LINK` / `CSC_KEY_PASSWORD` (or a hardware/cloud HSM) and enable signing.
-- **FFmpeg is not bundled** inside the installer/portable build. Users must have `ffmpeg` and `ffprobe` available on `PATH`.
-
----
-
-## FFmpeg Dependency & Licensing Considerations
-
-ReelX executes external `ffmpeg` and `ffprobe` binaries via `child_process.spawn` rather than statically linking FFmpeg libraries.
-
-- If you choose to **bundle** FFmpeg binaries in a future installer, verify the exact build license:
-  - Builds compiled with `--enable-gpl` (including `libx264` and common `gyan.dev` `full_build` releases) are licensed under **GPL v2/v3**.
-  - Redistribution of GPL FFmpeg binaries carries GPL source-offer and compatibility obligations; review licensing with legal counsel before distributing bundled builds.
-
----
-
-## Testing
-
-```powershell
+# Verification
 npm run typecheck
 npm test
-```
+npm run build
 
-The Vitest suite covers:
-- Project schema validation, migrations, atomic persistence, corrupt file handling, and recent-projects recovery
-- FFprobe metadata parsing, thumbnail caching, and missing-media relink
-- Token-gated `reelx-media://` HTTP Byte-Range streaming & revocation
-- Timeline editing operations, undo/redo, referential integrity, and playback evaluation
-- FFmpeg filtergraph compilation, argument construction, progress parsing, and real FFmpeg MP4 export integration
-- Security config & strict Zod IPC payload validation
-- Real end-to-end pipeline integration (`create → import → edit → save → reopen → evaluate → export → FFprobe verify`) and a 200-clip performance benchmark
+# Windows Packaging
+npm run pack:win   # release/win-unpacked/ReelX.exe
+npm run dist:win   # unpacked + release/ReelX-0.1.0-x64-portable.exe
+```
 
 ---
 
-## Known Issues & Limitations
+## Security Architecture
 
-- Windows Defender SmartScreen will warn on unsigned builds until Authenticode code signing is added.
-- Packaged app relies on system `PATH` for `ffmpeg` and `ffprobe` (not yet bundled).
-- Real-time 4K editing performance depends heavily on codec/hardware; proxy generation is not included in Phase 1.
-- Some non-Chromium codecs (e.g., certain `.mkv`/`.avi` encodings) may import via FFprobe and export via FFmpeg while failing to preview inside HTML5 `<video>`.
-- `vitest.config.ts` emits a non-blocking Vite native config loader warning (CJS/ESM syntax) during `npm test`.
-- Export currently uses software `libx264` encoding and does not include GPU hardware encoders.
-- Alpha blending/picture-in-picture compositing and transitions are not implemented in Phase 1.
+- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, pinned production `file://` entry URL
+- Restrictive Content Security Policy (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`)
+- Sender-origin verification and strict Zod validation on every IPC channel
+- Capability-authorized `reelx-media://asset/<hex-token>` HTTP Byte-Range streaming protocol (also enforced on thumbnail and export IPC paths)
+- All subprocess calls use `child_process.spawn` with argument arrays, `shell: false`, and `windowsHide: true`
+- Arbitrary user/AI text is never interpolated into FFmpeg filter strings or shell commands (text overlays export via sanitized UTF-8 `.ass` temp files)
+
+---
+
+## Known Limitations
+
+- **CUDA `faster-whisper`:** On Windows hosts without `cublas64_12.dll`, `faster-whisper` automatically falls back to CPU `int8` inference. See `python/reelx_worker/requirements-optional.txt` for GPU setup notes.
+- **Music library:** ReelX does not bundle or download copyrighted music; users import their own licensed audio tracks.
+- **Code signing:** Portable and unpacked Windows builds are currently unsigned.
+- **Single-project / single-export queue:** One project and one active export job at a time.

@@ -132,7 +132,7 @@ export class CreativeTimelineDraftService {
 
     const durations = await this.probeAssetDurations(
       request.project,
-      plan.shotSelections.map((s) => s.assetId)
+      [...plan.shotSelections.map((s) => s.assetId), ...(request.finishingOptions?.musicAssetId ? [request.finishingOptions.musicAssetId] : [])]
     )
 
     const signals = await this.gatherEditorialSignals(
@@ -152,7 +152,8 @@ export class CreativeTimelineDraftService {
       activityCurvesByAssetId: signals.activityCurvesByAssetId,
       silenceIntervalsByAssetId: signals.silenceIntervalsByAssetId,
       targetVideoTrackId: request.targetVideoTrackId,
-      placementMode: request.placementMode
+      placementMode: request.placementMode,
+      finishingOptions: request.finishingOptions
     })
 
     if (!result.ok) {
@@ -220,7 +221,7 @@ export class CreativeTimelineDraftService {
     try {
       durations = await this.probeAssetDurations(
         project,
-        plan.shotSelections.map((s) => s.assetId)
+        [...plan.shotSelections.map((s) => s.assetId), ...(draft.finishingOptions?.musicAssetId ? [draft.finishingOptions.musicAssetId] : [])]
       )
     } catch (err) {
       errors.push(err instanceof Error ? err.message : 'Unable to probe source media assets.')
@@ -244,7 +245,8 @@ export class CreativeTimelineDraftService {
       activityCurvesByAssetId: signals.activityCurvesByAssetId,
       silenceIntervalsByAssetId: signals.silenceIntervalsByAssetId,
       targetVideoTrackId: draft.targetVideoTrackId,
-      placementMode: draft.placementMode
+      placementMode: draft.placementMode,
+      finishingOptions: draft.finishingOptions
     })
 
     if (!recompiled.ok) {
@@ -254,7 +256,9 @@ export class CreativeTimelineDraftService {
       JSON.stringify(recompiled.draft.proposedNextTracks) !==
         JSON.stringify(draft.proposedNextTracks) ||
       JSON.stringify(recompiled.draft.proposedNextClipEffects) !==
-        JSON.stringify(draft.proposedNextClipEffects)
+        JSON.stringify(draft.proposedNextClipEffects) ||
+      JSON.stringify(recompiled.draft.proposedTextOverlays) !==
+        JSON.stringify(draft.proposedTextOverlays)
     ) {
       errors.push('Creative draft failed integrity verification against current project and plan.')
     }

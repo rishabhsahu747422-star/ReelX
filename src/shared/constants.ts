@@ -1,11 +1,11 @@
 export const APP_INFO = {
   name: 'ReelX',
-  subtitle: 'Desktop Video Editor',
+  subtitle: 'AI Desktop Video Editor',
   version: '0.1.0',
-  phase: 'Phase 3',
-  currentMilestone: 'M18.1',
-  currentMilestoneTitle: 'Editing Tools & AI Auto Edit',
-  nextMilestone: 'M19 — Advanced Effects, Framing & Transitions',
+  phase: 'Local-First AI Video Editor',
+  currentMilestone: 'Release',
+  currentMilestoneTitle: 'AI Auto Edit, Creative Edit, Text/Captions & Export',
+  nextMilestone: 'Ready for Production Use',
   srsVersion: '1.0'
 } as const
 
@@ -22,12 +22,12 @@ export const MILESTONE_STATUS: readonly {
   readonly label: string
   readonly status: MilestoneState
 }[] = [
-  { id: 'M1–M8', label: 'Core editor & export', status: 'done' },
-  { id: 'M9–M13', label: 'Media intelligence', status: 'done' },
-  { id: 'M14', label: 'AI providers', status: 'done' },
-  { id: 'M15', label: 'AI edit plans', status: 'done' },
-  { id: 'M16', label: 'AI auto edit', status: 'done' },
-  { id: 'M17', label: 'Pro timeline', status: 'done' },
-  { id: 'M18', label: 'Editing tools', status: 'done' },
-  { id: 'M18.1', label: 'Stabilization', status: 'active' }
+  { id: 'Editor', label: 'Multi-track timeline', status: 'done' },
+  { id: 'Analysis', label: 'Scenes, audio & BPM', status: 'done' },
+  { id: 'Speech', label: 'Whisper EN/HI/Hinglish', status: 'done' },
+  { id: 'Vision', label: 'Local VLM scenes', status: 'done' },
+  { id: 'AI Edit', label: 'Auto & Creative modes', status: 'done' },
+  { id: 'Effects', label: 'Tools, keyframes & presets', status: 'done' },
+  { id: 'Text', label: 'Captions, SRT & ASS', status: 'done' },
+  { id: 'Export', label: 'NVENC / libx264 + R128', status: 'done' }
 ]

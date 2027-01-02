@@ -169,6 +169,7 @@ export const editingToolsActions = {
       }
       if (ovRes.ok) {
         useProjectStore.getState().setTextOverlays(ovRes.data)
+        useProjectStore.getState().markOverlaysSaved(ovRes.data)
       }
     } catch {
       // Non-fatal: missing/unavailable sidecar leaves `.reelx.json` usable with empty effects/overlays.
@@ -187,6 +188,7 @@ export const editingToolsActions = {
         useProjectStore.getState().setError(res.error.message)
         return false
       }
+      useProjectStore.getState().markOverlaysSaved(res.data)
       return true
     } catch (error) {
       useProjectStore

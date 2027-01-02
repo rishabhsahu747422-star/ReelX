@@ -99,7 +99,7 @@ export const DiagnosticsProbeResultSchema = z
   })
   .strict()
 
-export const SCENE_DETECTION_VERSION = '1.0.0' as const
+export const SCENE_DETECTION_VERSION = '1.0.1' as const
 export const KEYFRAME_EXTRACTOR_VERSION = '1.0.0' as const
 
 export const SCENE_ALGORITHMS = ['content', 'adaptive', 'threshold'] as const
@@ -300,6 +300,17 @@ export const ModelStatusSchema = z
 
 export type ModelStatus = z.infer<typeof ModelStatusSchema>
 
+/**
+ * Select a locally valid model without downloading weights. Prefer the balanced
+ * default, then the next smaller or larger installed multilingual model.
+ */
+export function chooseInstalledWhisperModel(models: readonly ModelStatus[]): WhisperModelSize | null {
+  const preference: readonly WhisperModelSize[] = ['base', 'small', 'medium', 'tiny']
+  return preference.find((size) => models.some((model) =>
+    model.modelSize === size && model.installed && model.valid && Boolean(model.localPath)
+  )) ?? null
+}
+
 export const ModelDownloadProgressSchema = z
   .object({
     modelSize: WhisperModelSizeSchema,
@@ -329,7 +340,7 @@ export const AudioStreamInfoSchema = z
 export type AudioStreamInfo = z.infer<typeof AudioStreamInfoSchema>
 
 export const TranscriptionLanguageSchema = z
-  .enum(['auto', 'en', 'hi'])
+  .enum(['auto', 'en', 'hi', 'hinglish'])
   .default('auto')
 export type TranscriptionLanguage = z.infer<typeof TranscriptionLanguageSchema>
 
@@ -436,7 +447,7 @@ export const KeyframeExtractionResultSchema = z
   })
   .strict()
 
-export const AUDIO_ANALYSIS_VERSION = '1.1.0' as const
+export const AUDIO_ANALYSIS_VERSION = '1.1.1' as const
 
 export const DOMINANT_AUDIO_CLASSES = ['speech', 'music', 'mixed', 'ambient', 'silence'] as const
 export type DominantAudioClass = (typeof DOMINANT_AUDIO_CLASSES)[number]

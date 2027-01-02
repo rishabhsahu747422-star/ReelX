@@ -43,6 +43,7 @@ export interface TimelineStoreState {
   preSoloMutedByTrackId: Record<string, boolean>
   markers: TimelineMarker[]
   clipboardEntries: ClipboardClipEntry[]
+  draggingAssetMediaType: 'video' | 'audio' | 'image' | null
 
   selectClip: (clipId: string, additive?: boolean) => void
   setSelectedClipIds: (clipIds: string[]) => void
@@ -68,6 +69,7 @@ export interface TimelineStoreState {
   addMarker: (marker: TimelineMarker) => void
   removeMarker: (markerId: string) => void
   setClipboardEntries: (entries: ClipboardClipEntry[]) => void
+  setDraggingAssetMediaType: (mediaType: 'video' | 'audio' | 'image' | null) => void
   pruneMissingSelection: (validTrackIds: readonly string[], validClipIds: readonly string[]) => void
   resetForProject: () => void
 }
@@ -97,6 +99,7 @@ export const useTimelineStore = create<TimelineStoreState>((set) => ({
   preSoloMutedByTrackId: {},
   markers: [],
   clipboardEntries: [],
+  draggingAssetMediaType: null,
 
   selectClip: (clipId, additive = false) =>
     set((prev) => {
@@ -166,6 +169,7 @@ export const useTimelineStore = create<TimelineStoreState>((set) => ({
     })),
 
   setClipboardEntries: (entries) => set({ clipboardEntries: entries }),
+  setDraggingAssetMediaType: (mediaType) => set({ draggingAssetMediaType: mediaType }),
 
   pruneMissingSelection: (validTrackIds, validClipIds) =>
     set((prev) => {

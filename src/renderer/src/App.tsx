@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppRoute } from '@shared/routes'
 import type { SystemDiagnostics } from '@shared/schemas'
 import { isEditableElement } from '@shared/preview'
@@ -25,6 +25,14 @@ type PendingAction =
 
 export function App() {
   const [activeRoute, setActiveRoute] = useState<AppRoute>('home')
+  const busyRef = useRef(false)
+  const [editorBusy, setEditorBusy] = useState(false)
+  const handleStudioBusyChange = useCallback((busy: boolean) => { busyRef.current = busy; setEditorBusy(busy) }, [])
+  const selectRoute = useCallback((route: AppRoute) => {
+    if (busyRef.current || useProjectStore.getState().isLoadingProject) { useProjectStore.getState().setError('Finish or cancel the active generation/export before leaving the studio.'); return }
+    useTimelineStore.getState().setIsPlaying(false)
+    setActiveRoute(route)
+  }, [])
   const [diagnostics, setDiagnostics] = useState<SystemDiagnostics | null>(null)
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const [isDiagnosticsLoading, setIsDiagnosticsLoading] = useState(true)
@@ -33,6 +41,13 @@ export function App() {
   const [refineInstructions, setRefineInstructions] = useState('')
   const [generationWarnings, setGenerationWarnings] = useState<string[]>([])
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
+  const [recoveryBanner, setRecoveryBanner] = useState<{
+    projectId: string
+    projectName: string
+    savedAt: string
+    clipCount: number
+    overlayCount: number
+  } | null>(null)
 
   const activeProject = useProjectStore((state) => state.activeProject)
   const isDirty = useProjectStore((state) => state.isDirty)
@@ -61,7 +76,54 @@ export function App() {
   useEffect(() => {
     void loadDiagnostics()
     void projectActions.refreshRecent()
+    void bridge.autosave
+      .listSnapshots()
+      .then((res) => {
+        if (res.ok && res.data.length > 0) {
+          setRecoveryBanner(res.data[0]!)
+        }
+      })
+      .catch(() => undefined)
   }, [loadDiagnostics])
+
+  // Non-destructive crash-recovery autosave every 30s when dirty (never overwrites .reelx.json).
+  useEffect(() => {
+    if (!activeProject || !isDirty) return
+    const timer = window.setInterval(() => {
+      const state = useProjectStore.getState()
+      if (!state.activeProject || !state.isDirty) return
+      void bridge.autosave
+        .saveSnapshot({
+          project: state.activeProject,
+          originalFilePath: state.activeFilePath,
+          clipEffects: state.clipEffects,
+          textOverlays: state.textOverlays
+        })
+        .catch(() => undefined)
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [activeProject, isDirty])
+
+  const handleRestoreRecovery = async (): Promise<void> => {
+    if (!recoveryBanner) return
+    const res = await bridge.autosave.loadSnapshot({ projectId: recoveryBanner.projectId })
+    if (res.ok && res.data) {
+      const snap = res.data
+      useProjectStore.getState().setLoadedProject(snap.project, snap.originalFilePath ?? '', 'Recovered unsaved draft')
+      useProjectStore.getState().setLoadedEffects(snap.clipEffects, true)
+      useProjectStore.getState().setTextOverlays(snap.textOverlays)
+      setRecoveryBanner(null)
+      setActiveRoute('editor')
+    } else {
+      setRecoveryBanner(null)
+    }
+  }
+
+  const handleDiscardRecovery = async (): Promise<void> => {
+    if (!recoveryBanner) return
+    await bridge.autosave.discardSnapshot({ projectId: recoveryBanner.projectId }).catch(() => undefined)
+    setRecoveryBanner(null)
+  }
 
   // Keep main-process close guard synchronized with renderer dirty flag.
   useEffect(() => {
@@ -71,7 +133,7 @@ export function App() {
   // Intercept native window close (X button, Alt+F4, taskbar close) when unsaved changes exist.
   useEffect(() => {
     return bridge.onWindowCloseRequested(() => {
-      if (!workflowBusy) setPendingAction({ type: 'close-window', label: 'closing ReelX' })
+      if (!workflowBusy && !busyRef.current) setPendingAction({ type: 'close-window', label: 'closing ReelX' })
     })
   }, [workflowBusy])
 
@@ -113,6 +175,10 @@ export function App() {
     (action: PendingAction): void => {
       const state = useProjectStore.getState()
       if (state.isLoadingProject || state.isSaving) return
+      if (busyRef.current && action.type !== 'close-window') {
+        useProjectStore.getState().setError('Finish or cancel the active generation/export before changing projects.')
+        return
+      }
       if (state.isDirty) {
         setPendingAction(action)
       } else {
@@ -171,7 +237,7 @@ export function App() {
   // Keyboard shortcuts: Ctrl+S/O/N/Z/Y/C/X/V/D/A, Delete/Shift+Delete, S, +/-, [/]
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (workflowBusy || useProjectStore.getState().isLoadingProject) return
+      if (workflowBusy || busyRef.current || useProjectStore.getState().isLoadingProject) return
       const editingText = isEditableElement(event.target)
 
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -261,15 +327,15 @@ export function App() {
   return (
     <AppShell
       activeRoute={activeRoute}
-      navigationLocked={workflowBusy || isLoadingProject}
-      onSelectRoute={(route) => { if (!workflowBusy && !isLoadingProject) { useTimelineStore.getState().setIsPlaying(false); setActiveRoute(route) } }}
+      navigationLocked={workflowBusy || editorBusy || isLoadingProject}
+      onSelectRoute={selectRoute}
       diagnostics={diagnostics}
       diagnosticsError={diagnosticsError}
       isDiagnosticsLoading={isDiagnosticsLoading}
     >
       {(activeRoute === 'home' || activeRoute === 'library') && (
         <HomeView
-          onNavigate={setActiveRoute}
+          onNavigate={selectRoute}
           onNewProject={handleRequestNewProject}
           onOpenProjectDialog={handleRequestOpenDialog}
           onOpenRecentProject={handleRequestOpenRecent}
@@ -281,18 +347,20 @@ export function App() {
       )}
       {activeRoute === 'workflow' && studioMode && (
         <WorkflowView key={studioMode + ':' + activeProject?.id} mode={studioMode} initialInstructions={refineInstructions}
-          onBack={() => setActiveRoute('home')} onBusy={setWorkflowBusy}
-          onComplete={(warnings) => { setGenerationWarnings(warnings); setWorkflowBusy(false); setActiveRoute('studio') }} />
+          onBack={() => setActiveRoute('home')} onBusy={(busy) => { setWorkflowBusy(busy); busyRef.current = busy }}
+          onComplete={(warnings) => { setGenerationWarnings(warnings); setWorkflowBusy(false); busyRef.current = false; setActiveRoute('studio') }} />
       )}
       {activeRoute === 'studio' && (
-        <OutputStudioView mode={studioMode} warnings={generationWarnings} onHome={() => {useTimelineStore.getState().setIsPlaying(false);setActiveRoute('home')}}
-          onAdvanced={() => {useTimelineStore.getState().setIsPlaying(false);setActiveRoute('editor')}}
-          onSave={() => void handleSave()} onRefine={(instructions) => {useTimelineStore.getState().setIsPlaying(false);setStudioMode('prompt');setRefineInstructions(instructions);setActiveRoute('workflow')}} />
+        <OutputStudioView mode={studioMode} warnings={generationWarnings} onHome={() => selectRoute('home')}
+          onAdvanced={() => selectRoute('editor')}
+          onSave={() => void handleSave()} onBusyChange={handleStudioBusyChange} onRefine={(instructions) => {if (busyRef.current) return;useTimelineStore.getState().setIsPlaying(false);setStudioMode('prompt');setRefineInstructions(instructions);setActiveRoute('workflow')}} />
       )}
       {activeRoute === 'editor' && (
         <EditorShellView
-          onBackHome={() => setActiveRoute('home')}
-          onOutputStudio={() => { useTimelineStore.getState().setIsPlaying(false); setActiveRoute('studio') }}
+          key={activeProject?.id ?? "no-project"}
+          onBackHome={() => selectRoute("home")}
+          onOutputStudio={() => selectRoute("studio")}
+          onBusyChange={handleStudioBusyChange}
           onSave={() => void handleSave()}
           onSaveAs={() => void handleSaveAs()}
           onNewProject={handleRequestNewProject}
@@ -307,6 +375,33 @@ export function App() {
           isLoading={isDiagnosticsLoading}
           onRefresh={() => void loadDiagnostics()}
         />
+      )}
+
+      {recoveryBanner && (
+        <div className="fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2 rounded-xl border border-amber-500/40 bg-[#14171f]/95 p-3.5 text-[12px] text-[#eef1f6] shadow-2xl backdrop-blur">
+          <div className="font-medium text-amber-200">Unsaved session recovered</div>
+          <p className="text-[11px] text-[#aeb8c9]">
+            Found autosave for <strong>{recoveryBanner.projectName}</strong> ({recoveryBanner.clipCount} clips,{' '}
+            {recoveryBanner.overlayCount} overlays) from{' '}
+            {new Date(recoveryBanner.savedAt).toLocaleString()}.
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDiscardRecovery()}
+              className="rounded-md px-2.5 py-1 text-[11px] text-[#98a2b3] hover:bg-white/[0.08] hover:text-white"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRestoreRecovery()}
+              className="rounded-md bg-amber-500/90 px-3 py-1 text-[11px] font-medium text-black hover:bg-amber-400"
+            >
+              Restore
+            </button>
+          </div>
+        </div>
       )}
 
       <UnsavedChangesDialog

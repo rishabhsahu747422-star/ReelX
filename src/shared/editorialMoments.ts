@@ -22,6 +22,8 @@ import type {
  * - Records explicit evidence signals & excluded regions so every trim decision is inspectable.
  */
 
+export const MAX_EDITORIAL_MOMENTS_PER_SCENE = 8
+
 export const EDITORIAL_MOMENT_KINDS = [
   'speech_utterance',
   'steady_action',
@@ -295,7 +297,7 @@ function computeCleanSceneBounds(params: {
   }
 }
 
-function buildSpeechMoments(params: {
+export function buildSpeechMoments(params: {
   segment: UnifiedSceneSegment
   cleanStartUs: number
   cleanEndUs: number
@@ -328,12 +330,19 @@ function buildSpeechMoments(params: {
   }
 
   const out: EditorialMomentCandidate[] = []
+  let prevEndUs = cleanStartUs
   for (let i = 0; i < groups.length && out.length < maxMoments; i += 1) {
     const grp = groups[i]!
-    const rawStart = Math.max(segment.startUs, grp[0]!.startUs - SPEECH_LEAD_PAD_US)
-    const rawEnd = Math.min(segment.endUs, grp[grp.length - 1]!.endUs + SPEECH_TAIL_PAD_US)
+    // Clamp speech padding inside anomaly-trimmed [cleanStartUs, cleanEndUs] and prevent adjacent overlap.
+    const nextGrp = groups[i + 1]
+    const rawStart = Math.max(cleanStartUs, prevEndUs, grp[0]!.startUs - SPEECH_LEAD_PAD_US)
+    const maxAllowedEnd = nextGrp
+      ? Math.max(grp[grp.length - 1]!.endUs, Math.min(cleanEndUs, Math.floor((grp[grp.length - 1]!.endUs + nextGrp[0]!.startUs) / 2)))
+      : cleanEndUs
+    const rawEnd = Math.min(maxAllowedEnd, cleanEndUs, grp[grp.length - 1]!.endUs + SPEECH_TAIL_PAD_US)
     const durUs = rawEnd - rawStart
     if (durUs < Math.min(minShotUs, 800_000)) continue
+    prevEndUs = Math.round(rawEnd)
     const text = grp.map((g) => g.text.trim()).join(' ').slice(0, 240)
     const signals = Array.from(new Set([...baseSignals, 'whisper_sentence_boundary']))
     const trimmed = rawStart > segment.startUs + 50_000 || rawEnd < segment.endUs - 50_000
@@ -464,14 +473,24 @@ function selectActiveSubWindows(params: {
   // Pick top non-overlapping moments (up to maxMoments)
   scored.sort((a, b) => b.score - a.score || a.startUs - b.startUs)
   const picked: typeof scored = []
+  // Preserve the first two legacy moment IDs and their exact source ranges.
+  // Any extra candidates are strictly disjoint from the existing ones and
+  // appended in deterministic ranking order so expanding the catalog cannot
+  // renumber persisted moments or make provenance checks ambiguous.
   for (const cand of scored) {
-    if (picked.length >= maxMoments) break
+    if (picked.length >= Math.min(2, maxMoments)) break
     const overlaps = picked.some(
       (p) => Math.min(p.endUs, cand.endUs) - Math.max(p.startUs, cand.startUs) > desiredWindowUs * 0.25
     )
     if (!overlaps) picked.push(cand)
   }
   picked.sort((a, b) => a.startUs - b.startUs)
+  for (const cand of scored) {
+    if (picked.length >= maxMoments) break
+    if (!picked.some((p) => Math.min(p.endUs, cand.endUs) > Math.max(p.startUs, cand.startUs))) {
+      picked.push(cand)
+    }
+  }
 
   const trimNote = excludedRegions.length
     ? `; excluded ${excludedRegions.map((r) => `${fmtSec(r.startUs)}–${fmtSec(r.endUs)} (${r.reason.replace(/_/g, ' ')})`).join(', ')}`
@@ -507,9 +526,23 @@ function selectActiveSubWindows(params: {
 }
 
 export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): EditorialMomentCandidate[] {
-  const maxPerScene = Math.max(1, Math.min(3, inputs.maxMomentsPerScene ?? 2))
+  const maxPerScene = Math.max(1, Math.min(MAX_EDITORIAL_MOMENTS_PER_SCENE, inputs.maxMomentsPerScene ?? 2))
   const candidates: EditorialMomentCandidate[] = []
 
+  const numSegmentsByScene = new Map<string, number>()
+  for (const segment of inputs.understanding.segments) {
+    if (segment.sceneId) numSegmentsByScene.set(segment.sceneId, (numSegmentsByScene.get(segment.sceneId) ?? 0) + 1)
+  }
+  const withSourceProvenance = (segment: UnifiedSceneSegment, moments: EditorialMomentCandidate[]): EditorialMomentCandidate[] => {
+    const scene = inputs.understanding.sceneBoundaries.find((s) => s.sceneId === segment.sceneId)
+    const splitScene = Boolean(segment.sceneId && (numSegmentsByScene.get(segment.sceneId) ?? 0) > 1)
+    return moments.map((moment) => ({
+      ...moment,
+      momentId: splitScene ? `${moment.momentId}_${segment.segmentId}` : moment.momentId,
+      originalSceneStartUs: scene?.startUs ?? moment.originalSceneStartUs,
+      originalSceneEndUs: scene?.endUs ?? moment.originalSceneEndUs
+    }))
+  }
   for (const segment of inputs.understanding.segments) {
     if (!inputs.understanding.sourceAvailable) continue
     const clean = computeCleanSceneBounds({
@@ -531,7 +564,7 @@ export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): E
         maxMoments: maxPerScene
       })
       if (spMoments.length > 0) {
-        candidates.push(...spMoments)
+        candidates.push(...withSourceProvenance(segment, spMoments))
         continue
       }
     }
@@ -546,7 +579,7 @@ export function buildEditorialMomentsForAsset(inputs: MomentExtractionInputs): E
       formatProfile: inputs.formatProfile,
       maxMoments: maxPerScene
     })
-    candidates.push(...actionMoments)
+    candidates.push(...withSourceProvenance(segment, actionMoments))
   }
 
   return candidates

@@ -377,6 +377,12 @@ export const CancelExportRequestSchema = z
   })
   .strict()
 
+export const OpenExportOutputFolderRequestSchema = z
+  .object({
+    filePath: ValidFilePathSchema
+  })
+  .strict()
+
 export const ExportProgressEventSchema = z
   .object({
     taskId: z.string().min(1),

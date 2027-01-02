@@ -1,14 +1,17 @@
-import { BrowserWindow, dialog } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import {
   CancelExportRequestSchema,
   EmptyPayloadSchema,
+  OpenExportOutputFolderRequestSchema,
   PickExportPathRequestSchema,
   StartExportRequestSchema,
   type PickExportPathResponse,
   type StartExportResponse
 } from '@shared/schemas'
 import type { ExportCapabilities, ExportService } from '../services/exportService'
+import { IpcAppError, fileExists, normalizeAbsolutePath } from '../services/fileUtils'
+import type { MediaStreamRegistry } from '../services/mediaProtocol'
 import { registerValidatedIpcHandler } from './validation'
 
 function resolveTargetWindow(sender: Electron.WebContents): BrowserWindow | undefined {
@@ -26,7 +29,10 @@ function sanitizeMp4Name(raw: string): string {
   return base.toLowerCase().endsWith('.mp4') ? base : `${base}.mp4`
 }
 
-export function registerExportHandlers(exportService: ExportService): void {
+export function registerExportHandlers(
+  exportService: ExportService,
+  mediaStreamRegistry?: MediaStreamRegistry
+): void {
   registerValidatedIpcHandler({
     channel: IPC_CHANNELS.export.checkCapabilities,
     schema: EmptyPayloadSchema,
@@ -62,6 +68,16 @@ export function registerExportHandlers(exportService: ExportService): void {
     channel: IPC_CHANNELS.export.start,
     schema: StartExportRequestSchema,
     handler: async (event, payload): Promise<StartExportResponse> => {
+      if (mediaStreamRegistry) {
+        for (const asset of payload.project.assets) {
+          if (!mediaStreamRegistry.isAuthorizedPath(asset.path)) {
+            throw new IpcAppError(
+              'PERMISSION_DENIED',
+              `Export access denied for unauthorized media path: ${asset.path}`
+            )
+          }
+        }
+      }
       const sender = event.sender
       return exportService.startExport({
         project: payload.project,
@@ -89,5 +105,21 @@ export function registerExportHandlers(exportService: ExportService): void {
     handler: (_event, payload): { cancelled: boolean } => ({
       cancelled: exportService.cancelExport(payload.taskId)
     })
+  })
+
+  registerValidatedIpcHandler({
+    channel: IPC_CHANNELS.export.openOutputFolder,
+    schema: OpenExportOutputFolderRequestSchema,
+    handler: async (_event, payload): Promise<{ opened: boolean }> => {
+      const normalized = normalizeAbsolutePath(payload.filePath)
+      if (!normalized.toLowerCase().endsWith('.mp4')) {
+        throw new IpcAppError('INVALID_PATH', 'Only exported .mp4 output paths can be revealed.')
+      }
+      if (!(await fileExists(normalized))) {
+        throw new IpcAppError('FILE_NOT_FOUND', 'Exported file could not be found on disk.')
+      }
+      shell.showItemInFolder(normalized)
+      return { opened: true }
+    }
   })
 }

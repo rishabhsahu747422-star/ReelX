@@ -18,7 +18,9 @@ import type { WorkerService } from '../services/workerService'
 import { registerAiHandlers } from './aiHandlers'
 import { registerAnalysisHandlers } from './analysisHandlers'
 import { registerAppHandlers } from './appHandlers'
+import { registerAutosaveHandlers } from './autosaveHandlers'
 import { registerEditingToolsHandlers } from './editingToolsHandlers'
+import type { AutosaveService } from '../services/autosaveService'
 import { registerExportHandlers } from './exportHandlers'
 import { registerMediaHandlers } from './mediaHandlers'
 import { registerProjectHandlers } from './projectHandlers'
@@ -30,6 +32,7 @@ export function registerIpcHandlers(options: {
   mediaStreamRegistry: MediaStreamRegistry
   exportService: ExportService
   editingToolsStore: EditingToolsStore
+  autosaveService?: AutosaveService
   workerService: WorkerService
   analysisCache: AnalysisCache
   analysisJobQueue: AnalysisJobQueue
@@ -47,11 +50,14 @@ export function registerIpcHandlers(options: {
   registerWindowHandlers(options.onForceClose)
   registerProjectHandlers(options.projectService)
   registerMediaHandlers(options.thumbnailService, options.mediaStreamRegistry)
-  registerExportHandlers(options.exportService)
+  registerExportHandlers(options.exportService, options.mediaStreamRegistry)
   registerEditingToolsHandlers({
     editingToolsStore: options.editingToolsStore,
     exportService: options.exportService
   })
+  if (options.autosaveService) {
+    registerAutosaveHandlers(options.autosaveService)
+  }
   registerAnalysisHandlers({
     workerService: options.workerService,
     analysisCache: options.analysisCache,

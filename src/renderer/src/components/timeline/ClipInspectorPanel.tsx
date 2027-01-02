@@ -4,8 +4,10 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BookmarkPlus,
   ChevronDown,
   ChevronRight,
+  Diamond,
   Eye,
   EyeOff,
   Link2,
@@ -18,11 +20,14 @@ import {
 } from 'lucide-react'
 import type { MediaAsset, TimelineClip, Track } from '@shared/project'
 import {
+  INTERPOLATION_CURVES,
   formatGainAsDb,
   getEditingToolDescriptor,
   listEditingToolsForMediaType,
   type ClipEffectInstance,
-  type EditingToolParamSpec
+  type EditingToolParamSpec,
+  type InterpolationCurve,
+  type ToolPreset
 } from '@shared/editingTools'
 import { getMediaFileName } from '@shared/media'
 import {
@@ -32,8 +37,10 @@ import {
   getClipTimelineDurationUs,
   isAssetCompatibleWithTrack
 } from '@shared/timeline'
+import { bridge } from '../../lib/bridge'
 import { editingToolsActions } from '../../lib/editingToolsActions'
 import { useProjectStore } from '../../store/projectStore'
+import { useTimelineStore } from '../../store/timelineStore'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
@@ -69,21 +76,37 @@ function formatParamValue(spec: EditingToolParamSpec, value: number): string {
 
 function EffectCard({
   clipId,
+  clipTimelineStartUs,
   effect,
   index,
   total,
-  timelineDurationUs
+  timelineDurationUs,
+  presets,
+  onSavePreset,
+  onDeletePreset
 }: {
   clipId: string
+  clipTimelineStartUs: number
   effect: ClipEffectInstance
   index: number
   total: number
   timelineDurationUs: number
+  presets: readonly ToolPreset[]
+  onSavePreset: (effect: ClipEffectInstance, name: string) => void
+  onDeletePreset: (presetId: string) => void
 }) {
+  const playheadUs = useTimelineStore((s) => s.playheadUs)
+  const setPlayheadUs = useTimelineStore((s) => s.setPlayheadUs)
+  const [kfCurve, setKfCurve] = useState<InterpolationCurve>('linear')
+  const [savingPreset, setSavingPreset] = useState(false)
+  const [presetName, setPresetName] = useState('')
+
   const descriptor = getEditingToolDescriptor(effect.toolId)
   if (!descriptor) return null
   const isBoostedGain =
     effect.toolId === 'audio.gain' && (effect.params['gainLinear'] ?? 1) > 1.0001
+  const localPlayheadUs = Math.max(0, Math.min(timelineDurationUs, playheadUs - clipTimelineStartUs))
+  const matchingPresets = presets.filter((p) => p.toolId === effect.toolId)
 
   return (
     <div
@@ -181,14 +204,57 @@ function EffectCard({
               : spec.max
           const clampedVal = Math.max(spec.min, Math.min(sliderMax, currentVal))
           const pct = sliderMax > spec.min ? ((clampedVal - spec.min) / (sliderMax - spec.min)) * 100 : 0
-          const trackColor = effect.toolId.startsWith('audio.') ? '#34d399' : '#C4F135'
+          const trackColor = effect.toolId.startsWith('audio.') ? '#34d399' : '#5b7fff'
+          const isAnimatable = descriptor.animatableParams.includes(spec.key)
+          const kfList = effect.keyframes?.[spec.key] ?? []
+          const kfAtPlayhead = kfList.find((k) => Math.abs(k.timeUs - localPlayheadUs) <= 50_000)
           return (
-            <label key={spec.key} className="block space-y-1 text-[10.5px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#A3A8B3]">{spec.label}</span>
-                <span className="font-mono tabular-nums text-[#e8ecf4]">
-                  {formatParamValue(spec, currentVal)}
-                </span>
+            <div key={spec.key} className="space-y-1 text-[10.5px]">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[#98a3b5]">{spec.label}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono tabular-nums text-[#e8ecf4]">
+                    {formatParamValue(spec, currentVal)}
+                  </span>
+                  {isAnimatable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (kfAtPlayhead) {
+                          editingToolsActions.removeClipKeyframe(
+                            clipId,
+                            effect.id,
+                            spec.key,
+                            kfAtPlayhead.timeUs
+                          )
+                        } else {
+                          editingToolsActions.addOrUpdateClipKeyframe(clipId, effect.id, spec.key, {
+                            timeUs: localPlayheadUs,
+                            value: Math.max(spec.min, Math.min(spec.max, currentVal)),
+                            interpolation: kfCurve
+                          })
+                        }
+                      }}
+                      title={
+                        kfAtPlayhead
+                          ? `Remove keyframe at ${(kfAtPlayhead.timeUs / 1_000_000).toFixed(2)}s`
+                          : `Add ${kfCurve} keyframe at ${(localPlayheadUs / 1_000_000).toFixed(2)}s`
+                      }
+                      aria-label={
+                        kfAtPlayhead
+                          ? `Remove ${spec.label} keyframe`
+                          : `Add ${spec.label} keyframe at playhead`
+                      }
+                      className={`flex h-4.5 w-4.5 items-center justify-center rounded transition-colors ${
+                        kfAtPlayhead
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'text-[#7c879b] hover:bg-white/[0.08] hover:text-white'
+                      }`}
+                    >
+                      <Diamond className="h-2.5 w-2.5" fill={kfAtPlayhead ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
+                </div>
               </div>
               <input
                 type="range"
@@ -228,12 +294,142 @@ function EffectCard({
                 }}
                 className="w-full cursor-pointer"
               />
-            </label>
+              {isAnimatable && kfList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {kfList.map((kf) => (
+                    <span
+                      key={kf.timeUs}
+                      className="inline-flex items-center gap-0.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 py-0.5 font-mono text-[9px] text-amber-200"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPlayheadUs(clipTimelineStartUs + kf.timeUs)}
+                        title={`Jump to ${(kf.timeUs / 1_000_000).toFixed(2)}s (${kf.interpolation})`}
+                        className="hover:underline"
+                      >
+                        {(kf.timeUs / 1_000_000).toFixed(1)}s:{kf.value.toFixed(2)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          editingToolsActions.removeClipKeyframe(clipId, effect.id, spec.key, kf.timeUs)
+                        }
+                        title="Remove keyframe"
+                        className="ml-0.5 text-amber-300/70 hover:text-red-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           )
         })}
+
+        {/* Keyframe curve selector & Preset controls */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2">
+          {descriptor.animatableParams.length > 0 ? (
+            <select
+              value={kfCurve}
+              onChange={(e) => setKfCurve(e.target.value as InterpolationCurve)}
+              title="Interpolation curve for newly added keyframes"
+              className="h-6 rounded border border-white/[0.08] bg-[#0a0c11] px-1.5 text-[9.5px] text-[#cfd6e3]"
+            >
+              {INTERPOLATION_CURVES.map((c) => (
+                <option key={c} value={c}>
+                  {c.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-1">
+            {matchingPresets.length > 0 && (
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const chosen = matchingPresets.find((p) => p.id === e.target.value)
+                  if (chosen) {
+                    editingToolsActions.applyPresetToClipEffect(clipId, effect.id, chosen)
+                  }
+                  e.target.value = ''
+                }}
+                title="Apply saved preset"
+                className="h-6 max-w-[96px] rounded border border-white/[0.08] bg-[#0a0c11] px-1.5 text-[9.5px] text-[#cfd6e3]"
+              >
+                <option value="">Presets…</option>
+                {matchingPresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSavingPreset((v) => !v)
+                setPresetName(`${descriptor.label} Preset`)
+              }}
+              title="Save current settings as preset"
+              className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.08] text-[#98a3b5] hover:bg-white/[0.08] hover:text-white"
+            >
+              <BookmarkPlus className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        {savingPreset && (
+          <div className="flex items-center gap-1 pt-1">
+            <input
+              type="text"
+              value={presetName}
+              maxLength={60}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder="Preset name…"
+              className="h-6 min-w-0 flex-1 rounded border border-white/[0.1] bg-[#0a0c11] px-1.5 text-[10px] text-[#eef1f6]"
+            />
+            <Button
+              variant="primary"
+              size="xs"
+              disabled={!presetName.trim()}
+              onClick={() => {
+                onSavePreset(effect, presetName.trim())
+                setSavingPreset(false)
+              }}
+            >
+              Save
+            </Button>
+          </div>
+        )}
+
+        {matchingPresets.length > 0 && savingPreset && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {matchingPresets.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[9px] text-[#cfd6e3]"
+              >
+                {p.name}
+                <button
+                  type="button"
+                  onClick={() => onDeletePreset(p.id)}
+                  title={`Delete preset ${p.name}`}
+                  className="text-[#8d98ab] hover:text-red-300"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         {isBoostedGain && (
           <p className="text-[9.5px] text-amber-300/85">
-            Preview clamps at 1.0× (0 dB); full boost exports accurately.
+            Preview uses Web Audio boost up to 4.0×; export matches full gain.
           </p>
         )}
       </div>
@@ -262,6 +458,45 @@ export function ClipInspectorPanel({
   const [effectsOpen, setEffectsOpen] = useState(true)
   const [audioOpen, setAudioOpen] = useState(true)
   const [propsOpen, setPropsOpen] = useState(true)
+  const [presets, setPresets] = useState<ToolPreset[]>([])
+
+  useEffect(() => {
+    let active = true
+    void bridge.editingTools
+      .listPresets()
+      .then((res) => {
+        if (active && res.ok) setPresets(res.data)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleSavePreset = (effect: ClipEffectInstance, name: string): void => {
+    const preset: ToolPreset = {
+      id: `preset_${Date.now().toString(36)}`,
+      name,
+      toolId: effect.toolId,
+      params: { ...effect.params },
+      createdAt: new Date().toISOString()
+    }
+    void bridge.editingTools
+      .savePreset({ preset })
+      .then((res) => {
+        if (res.ok) setPresets((prev) => [...prev.filter((p) => p.id !== res.data.id), res.data])
+      })
+      .catch(() => undefined)
+  }
+
+  const handleDeletePreset = (presetId: string): void => {
+    void bridge.editingTools
+      .deletePreset({ presetId })
+      .then((res) => {
+        if (res.ok && res.data.deleted) setPresets((prev) => prev.filter((p) => p.id !== presetId))
+      })
+      .catch(() => undefined)
+  }
 
   const clipEffects = useProjectStore((state) => state.clipEffects[clip.id]) ?? []
   const availableTools = useMemo(
@@ -269,7 +504,14 @@ export function ClipInspectorPanel({
     [asset]
   )
   const visualTools = useMemo(
-    () => availableTools.filter((t) => t.category === 'color' || t.category === 'transform'),
+    () =>
+      availableTools.filter(
+        (t) =>
+          t.category === 'color' ||
+          t.category === 'transform' ||
+          t.category === 'transition' ||
+          t.category === 'effect'
+      ),
     [availableTools]
   )
   const audioTools = useMemo(
@@ -281,14 +523,14 @@ export function ClipInspectorPanel({
     () =>
       clipEffects
         .map((fx, index) => ({ fx, index }))
-        .filter(({ fx }) => fx.toolId === 'color.basic' || fx.toolId === 'transform.opacity'),
+        .filter(({ fx }) => !fx.toolId.startsWith('audio.')),
     [clipEffects]
   )
   const audioEffects = useMemo(
     () =>
       clipEffects
         .map((fx, index) => ({ fx, index }))
-        .filter(({ fx }) => fx.toolId === 'audio.gain' || fx.toolId === 'audio.fade'),
+        .filter(({ fx }) => fx.toolId.startsWith('audio.')),
     [clipEffects]
   )
 
@@ -430,10 +672,14 @@ export function ClipInspectorPanel({
                     <EffectCard
                       key={fx.id}
                       clipId={clip.id}
+                      clipTimelineStartUs={clip.timelineStartUs}
                       effect={fx}
                       index={index}
                       total={clipEffects.length}
                       timelineDurationUs={timelineDurationUs}
+                      presets={presets}
+                      onSavePreset={handleSavePreset}
+                      onDeletePreset={handleDeletePreset}
                     />
                   ))}
                 </div>
@@ -487,10 +733,14 @@ export function ClipInspectorPanel({
                     <EffectCard
                       key={fx.id}
                       clipId={clip.id}
+                      clipTimelineStartUs={clip.timelineStartUs}
                       effect={fx}
                       index={index}
                       total={clipEffects.length}
                       timelineDurationUs={timelineDurationUs}
+                      presets={presets}
+                      onSavePreset={handleSavePreset}
+                      onDeletePreset={handleDeletePreset}
                     />
                   ))}
                 </div>

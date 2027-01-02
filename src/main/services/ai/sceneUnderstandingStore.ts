@@ -24,57 +24,72 @@ const SceneUnderstandingFileSchema = z
  */
 export class SceneUnderstandingStore {
   private readonly storePath: string
-  private loaded = false
+  private initPromise: Promise<void> | null = null
+  private opChain: Promise<void> = Promise.resolve()
   private results: SceneUnderstandingResult[] = []
 
   constructor(storeFilePath: string) {
     this.storePath = normalizeAbsolutePath(storeFilePath)
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
-    try {
-      const text = await fs.readFile(this.storePath, 'utf8')
-      const raw: unknown = JSON.parse(text)
-      const parsed = SceneUnderstandingFileSchema.safeParse(raw)
-      if (!parsed.success) {
-        logger.warn(
-          'scene-understanding',
-          'Persisted scene-understanding store failed schema validation; recovering empty'
-        )
-        this.results = []
-        return
-      }
-      this.results = parsed.data.results.slice(0, MAX_STORED_RESULTS)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        logger.warn('scene-understanding', 'Unable to read persisted scene-understanding store')
-      }
-      this.results = []
-    }
+  private runExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(task, task)
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined
+    )
+    return next
   }
 
-  private async persist(): Promise<void> {
+  private ensureLoaded(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        try {
+          const text = await fs.readFile(this.storePath, 'utf8')
+          const raw: unknown = JSON.parse(text)
+          const parsed = SceneUnderstandingFileSchema.safeParse(raw)
+          if (!parsed.success) {
+            logger.warn(
+              'scene-understanding',
+              'Persisted scene-understanding store failed schema validation; recovering empty'
+            )
+            this.results = []
+            return
+          }
+          this.results = parsed.data.results.slice(0, MAX_STORED_RESULTS)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            logger.warn('scene-understanding', 'Unable to read persisted scene-understanding store')
+          }
+          this.results = []
+        }
+      })()
+    }
+    return this.initPromise
+  }
+
+  private async persistSnapshot(results: SceneUnderstandingResult[]): Promise<void> {
     await fs.mkdir(path.dirname(this.storePath), { recursive: true })
     await atomicWriteJson(this.storePath, {
       schemaVersion: SCENE_UNDERSTANDING_SCHEMA_VERSION,
-      results: this.results.slice(0, MAX_STORED_RESULTS)
+      results: results.slice(0, MAX_STORED_RESULTS)
     })
   }
 
   async save(result: SceneUnderstandingResult): Promise<SceneUnderstandingResult> {
-    await this.ensureLoaded()
-    const validated = SceneUnderstandingResultSchema.parse(result)
-    // Keep latest per (projectId, assetId) while preserving history for other assets.
-    this.results = [
-      validated,
-      ...this.results.filter(
-        (r) => !(r.projectId === validated.projectId && r.assetId === validated.assetId)
-      )
-    ].slice(0, MAX_STORED_RESULTS)
-    await this.persist()
-    return validated
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const validated = SceneUnderstandingResultSchema.parse(result)
+      const nextResults = [
+        validated,
+        ...this.results.filter(
+          (r) => !(r.projectId === validated.projectId && r.assetId === validated.assetId)
+        )
+      ].slice(0, MAX_STORED_RESULTS)
+      await this.persistSnapshot(nextResults)
+      this.results = nextResults
+      return validated
+    })
   }
 
   async getLatest(projectId: string, assetId: string): Promise<SceneUnderstandingResult | null> {
@@ -83,11 +98,16 @@ export class SceneUnderstandingStore {
   }
 
   async deleteForAsset(projectId: string, assetId: string): Promise<boolean> {
-    await this.ensureLoaded()
-    const before = this.results.length
-    this.results = this.results.filter((r) => !(r.projectId === projectId && r.assetId === assetId))
-    if (this.results.length === before) return false
-    await this.persist()
-    return true
+    return this.runExclusive(async () => {
+      await this.ensureLoaded()
+      const before = this.results.length
+      const nextResults = this.results.filter(
+        (r) => !(r.projectId === projectId && r.assetId === assetId)
+      )
+      if (nextResults.length === before) return false
+      await this.persistSnapshot(nextResults)
+      this.results = nextResults
+      return true
+    })
   }
 }

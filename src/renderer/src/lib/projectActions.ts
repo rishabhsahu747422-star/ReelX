@@ -174,27 +174,26 @@ export const projectActions = {
       }
       const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const [fxResult, ovResult] = await Promise.all([
-        bridge.editingTools.saveProjectEffects({
-          projectId: result.data.project.id,
-          clipEffects,
-          validClipIds
-        }),
-        bridge.editingTools.saveProjectTextOverlays({
-          projectId: result.data.project.id,
-          textOverlays
-        })
-      ])
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
+      const ovResult = await bridge.editingTools.saveProjectTextOverlays({
+        projectId: result.data.project.id,
+        textOverlays
+      })
       if (!ovResult.ok) {
         useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
+      useProjectStore.getState().markOverlaysSaved(ovResult.data)
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit'
@@ -202,6 +201,7 @@ export const projectActions = {
       useProjectStore
         .getState()
         .markSaved(result.data.project, result.data.filePath, `Saved at ${timeLabel}`)
+      void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true
     } catch (error) {
@@ -234,27 +234,26 @@ export const projectActions = {
       }
       const { clipEffects, textOverlays } = useProjectStore.getState()
       const validClipIds = result.data.project.tracks.flatMap((t) => t.clips.map((c) => c.id))
-      const [fxResult, ovResult] = await Promise.all([
-        bridge.editingTools.saveProjectEffects({
-          projectId: result.data.project.id,
-          clipEffects,
-          validClipIds
-        }),
-        bridge.editingTools.saveProjectTextOverlays({
-          projectId: result.data.project.id,
-          textOverlays
-        })
-      ])
+      const fxResult = await bridge.editingTools.saveProjectEffects({
+        projectId: result.data.project.id,
+        clipEffects,
+        validClipIds
+      })
       if (fxResult.ok) {
         useProjectStore.getState().markEffectsSaved(fxResult.data)
       } else {
         useProjectStore.getState().setError(fxResult.error.message)
         return false
       }
+      const ovResult = await bridge.editingTools.saveProjectTextOverlays({
+        projectId: result.data.project.id,
+        textOverlays
+      })
       if (!ovResult.ok) {
         useProjectStore.getState().setError(ovResult.error.message)
         return false
       }
+      useProjectStore.getState().markOverlaysSaved(ovResult.data)
       const timeLabel = new Date(result.data.project.updatedAt).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit'
@@ -262,6 +261,7 @@ export const projectActions = {
       useProjectStore
         .getState()
         .markSaved(result.data.project, result.data.filePath, `Saved copy at ${timeLabel}`)
+      void bridge.autosave.discardSnapshot({ projectId: result.data.project.id }).catch(() => undefined)
       await this.refreshRecent()
       return true
     } catch (error) {

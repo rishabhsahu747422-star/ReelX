@@ -21,6 +21,7 @@ export interface ProjectStoreState {
   activeFilePath: string | null
   lastSavedSnapshot: string | null
   lastSavedEffectsSnapshot: string | null
+  lastSavedOverlaysSnapshot: string | null
   isDirty: boolean
 
   // Sidecar-persisted editing tool effect stacks (M18, keeps `.reelx.json` at schemaVersion: 1)
@@ -57,8 +58,9 @@ export interface ProjectStoreState {
   // Pure state transitions (no filesystem/IPC calls inside store)
   setLoadedProject: (project: Project, filePath: string, notice?: string | null) => void
   setLoadedEffects: (effects: ClipEffectsMap, markClean?: boolean) => void
-  setTextOverlays: (overlays: TextOverlay[]) => void
+  setTextOverlays: (overlays: TextOverlay[], markClean?: boolean) => void
   markEffectsSaved: (effects: ClipEffectsMap) => void
+  markOverlaysSaved: (overlays: TextOverlay[]) => void
   markSaved: (project: Project, filePath: string, notice?: string | null) => void
   clearActiveProject: () => void
   updateProjectName: (name: string) => void
@@ -120,15 +122,22 @@ function serializeEffects(effects: Readonly<ClipEffectsMap>): string {
   return JSON.stringify(canonical)
 }
 
+function serializeOverlays(overlays: readonly TextOverlay[]): string {
+  return JSON.stringify(overlays)
+}
+
 function computeIsDirty(
   project: Project,
   effects: Readonly<ClipEffectsMap>,
   savedProjectSnapshot: string | null,
-  savedEffectsSnapshot: string | null
+  savedEffectsSnapshot: string | null,
+  overlays: readonly TextOverlay[],
+  savedOverlaysSnapshot: string | null
 ): boolean {
   const projectDirty = savedProjectSnapshot !== computeProjectSnapshot(project)
   const effectsDirty = (savedEffectsSnapshot ?? '{}') !== serializeEffects(effects)
-  return projectDirty || effectsDirty
+  const overlaysDirty = (savedOverlaysSnapshot ?? '[]') !== serializeOverlays(overlays)
+  return projectDirty || effectsDirty || overlaysDirty
 }
 
 /**
@@ -140,6 +149,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   activeFilePath: null,
   lastSavedSnapshot: null,
   lastSavedEffectsSnapshot: null,
+  lastSavedOverlaysSnapshot: null,
   isDirty: false,
 
   clipEffects: {},
@@ -168,6 +178,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       activeFilePath: filePath,
       lastSavedSnapshot: snapshot,
       lastSavedEffectsSnapshot: '{}',
+      lastSavedOverlaysSnapshot: '[]',
       clipEffects: {},
       textOverlays: [],
       activeEffectsGesture: null,
@@ -183,9 +194,24 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     })
   },
 
-  setTextOverlays: (overlays) => {
+  setTextOverlays: (overlays, markClean = true) => {
+    const cloned = structuredClone(overlays) as TextOverlay[]
+    const nextSnap = serializeOverlays(cloned)
+    const nextSavedSnap = markClean ? nextSnap : get().lastSavedOverlaysSnapshot
+    const current = get().activeProject
     set({
-      textOverlays: structuredClone(overlays) as TextOverlay[]
+      textOverlays: cloned,
+      lastSavedOverlaysSnapshot: nextSavedSnap,
+      isDirty: current
+        ? computeIsDirty(
+            current,
+            get().clipEffects,
+            get().lastSavedSnapshot,
+            get().lastSavedEffectsSnapshot,
+            cloned,
+            nextSavedSnap
+          )
+        : false
     })
   },
 
@@ -199,7 +225,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       clipEffects: pruned,
       lastSavedEffectsSnapshot: nextSavedEffectsSnap,
-      isDirty: computeIsDirty(current, pruned, get().lastSavedSnapshot, nextSavedEffectsSnap)
+      isDirty: computeIsDirty(
+        current,
+        pruned,
+        get().lastSavedSnapshot,
+        nextSavedEffectsSnap,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
+      )
     })
   },
 
@@ -215,7 +248,29 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         get().clipEffects,
         get().lastSavedSnapshot,
-        nextSavedEffectsSnap
+        nextSavedEffectsSnap,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
+      )
+    })
+  },
+
+  markOverlaysSaved: (overlays) => {
+    const current = get().activeProject
+    const nextSavedOverlaysSnap = serializeOverlays(overlays)
+    if (!current) {
+      set({ lastSavedOverlaysSnapshot: nextSavedOverlaysSnap })
+      return
+    }
+    set({
+      lastSavedOverlaysSnapshot: nextSavedOverlaysSnap,
+      isDirty: computeIsDirty(
+        current,
+        get().clipEffects,
+        get().lastSavedSnapshot,
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        nextSavedOverlaysSnap
       )
     })
   },
@@ -230,7 +285,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         project,
         get().clipEffects,
         snapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       error: null,
       notice
@@ -243,6 +300,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       activeFilePath: null,
       lastSavedSnapshot: null,
       lastSavedEffectsSnapshot: null,
+      lastSavedOverlaysSnapshot: null,
       clipEffects: {},
       textOverlays: [],
       activeEffectsGesture: null,
@@ -268,7 +326,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -285,7 +345,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -328,7 +390,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -378,7 +442,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       error: null,
       notice: null
@@ -418,7 +484,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         next,
         get().clipEffects,
         savedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -480,7 +548,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         parsedEffects.data,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -504,7 +574,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
           current,
           currentEffects,
           get().lastSavedSnapshot,
-          get().lastSavedEffectsSnapshot
+          get().lastSavedEffectsSnapshot,
+          get().textOverlays,
+          get().lastSavedOverlaysSnapshot
         )
       })
       return false
@@ -530,7 +602,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         currentEffects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -552,7 +626,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         current,
         gesture.effects,
         get().lastSavedSnapshot,
-        get().lastSavedEffectsSnapshot
+        get().lastSavedEffectsSnapshot,
+        get().textOverlays,
+        get().lastSavedOverlaysSnapshot
       )
     })
   },
@@ -561,6 +637,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().activeProject
     if (!current) {
       return { ok: false, reason: 'No active project.' }
+    }
+    if (nextTextOverlays && nextTextOverlays.length > 200) {
+      return { ok: false, reason: 'The project supports up to 200 text overlays. Remove unused overlays or replace the previous edit.' }
     }
     if (get().activeEffectsGesture) {
       get().commitEffectsGesture()
@@ -629,7 +708,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         nextProject,
         parsedEffects.data,
         savedSnapshot,
-        savedEffectsSnapshot
+        savedEffectsSnapshot,
+        resolvedOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       notice: null
     })
@@ -693,7 +774,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         nextProject,
         restoredEffects,
         savedSnapshot,
-        savedEffectsSnapshot
+        savedEffectsSnapshot,
+        previousOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       error: null,
       notice: null
@@ -757,7 +840,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         nextProject,
         restoredEffects,
         savedSnapshot,
-        savedEffectsSnapshot
+        savedEffectsSnapshot,
+        restoredOverlays,
+        get().lastSavedOverlaysSnapshot
       ),
       error: null,
       notice: null

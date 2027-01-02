@@ -1,9 +1,10 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   Activity,
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Clapperboard,
   Download,
   FolderOpen,
   FolderPlus,
@@ -25,6 +26,7 @@ import { timelineActions } from '../lib/timelineActions'
 import { MediaBinPanel } from '../components/media/MediaBinPanel'
 import { AssetInspectorPanel } from '../components/media/AssetInspectorPanel'
 import { ClipInspectorPanel } from '../components/timeline/ClipInspectorPanel'
+import { TextOverlaysPanel } from '../components/timeline/TextOverlaysPanel'
 import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { VideoPreviewMonitor } from '../components/preview/VideoPreviewMonitor'
 import { TimelinePreviewMonitor } from '../components/preview/TimelinePreviewMonitor'
@@ -32,6 +34,7 @@ import { ExportDialog } from '../components/export/ExportDialog'
 import { AnalysisDialog } from '../components/analysis/AnalysisDialog'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { AIStudioView } from './AIStudioView'
 
 interface EditorShellViewProps {
   onBackHome: () => void
@@ -41,6 +44,7 @@ interface EditorShellViewProps {
   onNewProject: () => void
   onOpenProjectDialog: () => void
   onImportMedia: () => void
+  onBusyChange?: (busy: boolean) => void
 }
 
 type ResizeTarget = 'left' | 'right' | 'timeline'
@@ -56,7 +60,8 @@ export function EditorShellView({
   onSaveAs,
   onNewProject,
   onOpenProjectDialog,
-  onImportMedia
+  onImportMedia,
+  onBusyChange
 }: EditorShellViewProps) {
   const activeProject = useProjectStore((state) => state.activeProject)
   const activeFilePath = useProjectStore((state) => state.activeFilePath)
@@ -80,7 +85,29 @@ export function EditorShellView({
   const setPreviewMode = useTimelineStore((state) => state.setPreviewMode)
   const clearClipSelection = useTimelineStore((state) => state.clearClipSelection)
 
+  const [workspace, setWorkspace] = useState<'ai' | 'manual'>('manual')
   const [isExportOpen, setIsExportOpen] = useState(false)
+  const [autoOutputPath, setAutoOutputPath] = useState<string | undefined>()
+  const [aiBusy, setAiBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
+  const busy = aiBusy || exportBusy
+  const activityRef = useRef({ ai: false, render: false })
+  const onAiBusyChange = useCallback((value: boolean) => {
+    activityRef.current.ai = value
+    setAiBusy(value)
+    onBusyChange?.(value || activityRef.current.render)
+  }, [onBusyChange])
+  const onExportBusyChange = useCallback((value: boolean) => {
+    activityRef.current.render = value
+    setExportBusy(value)
+    onBusyChange?.(value || activityRef.current.ai)
+  }, [onBusyChange])
+  const openExport = useCallback((path?: string) => {
+    setAutoOutputPath(path)
+    setIsExportOpen(true)
+  }, [])
+  const reviewTimeline = useCallback(() => setWorkspace('manual'), [])
+  const [rightTab, setRightTab] = useState<'inspector' | 'text'>('inspector')
   const [analysisModal, setAnalysisModal] = useState<{
     open: boolean
     initialTab: 'overview' | 'plan' | 'creative'
@@ -153,11 +180,11 @@ export function EditorShellView({
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.065] bg-[#17181C] px-2.5">
         {/* Left: Home & Project Identity */}
         <div className="flex min-w-0 items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onBackHome} title="Return to Home">
+          <Button variant="ghost" size="sm" onClick={onBackHome} disabled={busy} title="Return to Home">
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Home</span>
           </Button>
-          <Button variant="ghost" size="sm" disabled={!totalClipCount} onClick={onOutputStudio}>Output Studio</Button>
+          <Button variant="ghost" size="sm" disabled={busy || !totalClipCount} onClick={onOutputStudio}>Output Studio</Button>
           <span className="h-4 w-px bg-white/[0.08]" aria-hidden="true" />
           {activeProject ? (
             <div className="flex min-w-0 items-center gap-2">
@@ -190,7 +217,7 @@ export function EditorShellView({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            disabled={!canUndo}
+            disabled={busy || !canUndo}
             onClick={() => timelineActions.undo()}
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
@@ -200,7 +227,7 @@ export function EditorShellView({
           </button>
           <button
             type="button"
-            disabled={!canRedo}
+            disabled={busy || !canRedo}
             onClick={() => timelineActions.redo()}
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
@@ -211,21 +238,19 @@ export function EditorShellView({
 
           <span className="mx-1 h-4 w-px bg-white/[0.08]" aria-hidden="true" />
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setAnalysisModal({ open: true, initialTab: 'creative' })}
-            disabled={!activeProject}
-            title="Run Auto Edit or Creative Edit workflow"
-            className="border-[#C4F135]/30 bg-[#C4F135]/12 text-[#D9FA7A] hover:border-[#C4F135]/55 hover:bg-[#C4F135]/22"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#C4F135]" />
-            <span>AI Edit</span>
-          </Button>
+          <div className="rx-workspace-switch" aria-label="Workspace">
+            <button type="button" aria-pressed={workspace === 'ai'} disabled={busy} onClick={() => setWorkspace('ai')}>
+              <Sparkles size={14} /> AI Studio
+            </button>
+            <button type="button" aria-pressed={workspace === 'manual'} disabled={busy} onClick={reviewTimeline}>
+              <Clapperboard size={14} /> Timeline editor
+            </button>
+          </div>
           <Button
             variant="ghost"
             size="sm"
             onClick={() => setAnalysisModal({ open: true, initialTab: 'overview' })}
+            disabled={busy || !activeProject}
             title="Scenes, transcript, audio analysis, and worker status"
           >
             <Activity className="h-3.5 w-3.5" />
@@ -241,7 +266,7 @@ export function EditorShellView({
                 variant="secondary"
                 size="sm"
                 onClick={onSave}
-                disabled={isSaving || !isDirty}
+                disabled={busy || isSaving || !isDirty}
                 title="Save project (Ctrl+S)"
               >
                 <Save className="h-3.5 w-3.5" />
@@ -251,7 +276,7 @@ export function EditorShellView({
                 variant="ghost"
                 size="sm"
                 onClick={onSaveAs}
-                disabled={isSaving}
+                disabled={busy || isSaving}
                 title="Save project copy as… (Ctrl+Shift+S)"
                 aria-label="Save As"
               >
@@ -276,8 +301,8 @@ export function EditorShellView({
           <Button
             variant="primary"
             size="sm"
-            disabled={!activeProject || timelineDurationUs <= 0}
-            onClick={() => setIsExportOpen(true)}
+            disabled={busy || !activeProject || timelineDurationUs <= 0}
+            onClick={() => openExport()}
             title={
               !activeProject
                 ? 'Open a project to export'
@@ -312,6 +337,12 @@ export function EditorShellView({
         </div>
       )}
 
+      {workspace === 'ai' ? (
+        <AIStudioView project={activeProject} busy={busy}
+          onCreateProject={onNewProject} onOpenProject={onOpenProjectDialog}
+          onImportMedia={onImportMedia} onOpenExport={openExport}
+          onReviewTimeline={reviewTimeline} onBusyChange={onAiBusyChange} />
+      ) : <>
       {/* Upper Studio Region: Floating Media Bin | Focal Preview Monitor | Inspector */}
       <div className="flex min-h-0 flex-1 overflow-hidden bg-[#06070a] p-1.5 pb-0">
         {/* Left Panel: Media Bin */}
@@ -409,23 +440,49 @@ export function EditorShellView({
           style={{ width: `${rightWidth}px` }}
           className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.065] bg-[#17181C] shadow-[0_2px_12px_rgba(0,0,0,0.35)]"
         >
-          <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#aeb8c9]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#787E8A]" />
-              Inspector
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-2.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('inspector')}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.05em] transition-colors ${
+                  rightTab === 'inspector'
+                    ? 'bg-white/[0.08] text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#cfd6e3]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Inspector
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('text')}
+                disabled={!activeProject}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.05em] transition-colors disabled:opacity-40 ${
+                  rightTab === 'text'
+                    ? 'bg-white/[0.08] text-[#f1f4f9]'
+                    : 'text-[#7c879b] hover:text-[#cfd6e3]'
+                }`}
+              >
+                Text
+              </button>
             </div>
             <Badge tone={selectedClipLocation || selectedMediaAsset || activeProject ? 'accent' : 'planned'}>
-              {selectedClipLocation
-                ? 'Clip'
-                : selectedMediaAsset
-                  ? 'Asset'
-                  : activeProject
-                    ? 'Project'
-                    : 'Empty'}
+              {rightTab === 'text'
+                ? 'Overlays'
+                : selectedClipLocation
+                  ? 'Clip'
+                  : selectedMediaAsset
+                    ? 'Asset'
+                    : activeProject
+                      ? 'Project'
+                      : 'Empty'}
             </Badge>
           </div>
 
-          {selectedClipLocation && activeProject ? (
+          {rightTab === 'text' && activeProject ? (
+            <TextOverlaysPanel project={activeProject} />
+          ) : selectedClipLocation && activeProject ? (
             <ClipInspectorPanel
               clip={selectedClipLocation.clip}
               track={selectedClipLocation.track}
@@ -648,11 +705,14 @@ export function EditorShellView({
         </div>
       </div>
 
+      </>}
       {/* Export Dialog */}
       <ExportDialog
         isOpen={isExportOpen}
         project={activeProject}
-        onClose={() => setIsExportOpen(false)}
+        autoOutputPath={autoOutputPath}
+        onBusyChange={onExportBusyChange}
+        onClose={() => { setAutoOutputPath(undefined); setIsExportOpen(false) }}
       />
 
       {/* Media Intelligence & AI Edit Dialog */}
@@ -661,7 +721,7 @@ export function EditorShellView({
         project={activeProject}
         selectedAssetId={selectedAssetId}
         initialTab={analysisModal.initialTab}
-        onOpenExport={() => setIsExportOpen(true)}
+        onOpenExport={() => openExport()}
         onClose={() => setAnalysisModal((prev) => ({ ...prev, open: false }))}
       />
     </div>
